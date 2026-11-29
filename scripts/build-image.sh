@@ -138,7 +138,14 @@ if [ "${MELANGE_READY:-0}" = 1 ]; then
     ( cd "$ROOT/apps/$s"
       if [ -f build.conf ]; then
         source build.conf
-        sed -e "$(render "${VERSIONS[${#VERSIONS[@]}-1]}")" melange.yaml > "$sm"
+        v="${VERSIONS[${#VERSIONS[@]}-1]}"
+        # an app needing an older sibling line (gitlab-rails: ruby 3.4) names it in its build.conf
+        # with sibling_line(), matching the line its CI workflow picks
+        if declare -F sibling_line >/dev/null && l="$(sibling_line "$s")" && [ -n "$l" ]; then
+          v="$(printf '%s\n' "${VERSIONS[@]}" | grep "^$l\." | tail -1)"
+          [ -n "$v" ] || { echo "❌ sibling $s has no $l.x version"; exit 1; }
+        fi
+        sed -e "$(render "$v")" melange.yaml > "$sm"
       else
         cp melange.yaml "$sm"
       fi )
