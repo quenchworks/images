@@ -46,8 +46,13 @@ pipeline:
       rm -rf vendor
       # versioninfo's init sets Version from the main module version, "(devel)" for a tarball
       # build, so -X cannot stamp it: name the release in the one place the CLI reads it
-      grep -q 'app.Version = versioninfo.Short()' cmd/smokescreen.go
-      sed -i 's|app.Version = versioninfo.Short()|app.Version = "v${{package.version}}"; _ = versioninfo.Short|' cmd/smokescreen.go
+      # 0.1.x: versioninfo.Short(); 1.0.x: debug.ReadBuildInfo's Main.Version, "(devel)" too
+      if grep -q 'app.Version = versioninfo.Short()' cmd/smokescreen.go; then
+        sed -i 's|app.Version = versioninfo.Short()|app.Version = "v${{package.version}}"; _ = versioninfo.Short|' cmd/smokescreen.go
+      else
+        grep -q 'app.Version = buildInfo.Main.Version' cmd/smokescreen.go
+        sed -i 's|app.Version = buildInfo.Main.Version|app.Version = "v${{package.version}}"; _ = buildInfo|' cmd/smokescreen.go
+      fi
       go build -trimpath -ldflags "-s -w" \
         -o "${{targets.destdir}}/usr/bin/smokescreen" .
       v="$("${{targets.destdir}}/usr/bin/smokescreen" --version 2>&1 || true)"
