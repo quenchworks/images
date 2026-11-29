@@ -253,7 +253,7 @@ var table = map[string]check{
 	"flux-source-watcher":               {src: ghRel("fluxcd/source-watcher"), n: 1},
 	"freshrss":                          {src: ghRel("FreshRSS/FreshRSS"), n: 1},
 	"frp":                               {src: ghRel("fatedier/frp"), n: 1},
-	"frr":                               {src: wolfiPkg("frr-10.6"), n: 1},
+	"frr":                               {src: ghRel("FRRouting/frr"), n: 1, f: filter{keep: prefix("frr-"), clean: trim("frr-")}}, // frr left public Wolfi 2026-11
 	"gatus":                             {src: ghRel("TwiN/gatus"), lines: 2},
 	"ghostunnel":                        {src: ghRel("ghostunnel/ghostunnel"), n: 1},
 	"gitea":                             {src: ghRel("go-gitea/gitea")},
@@ -582,7 +582,7 @@ var table = map[string]check{
 		clean: func(t string) string { return strings.SplitN(t, "-", 2)[0] }}},
 	"coolify-app": {src: ghRel("coollabsio/coolify"), n: 1, f: filter{keep: full(`4\.\d+\.\d+`)}},
 	"coolify-helper": {src: jsonList("https://raw.githubusercontent.com/coollabsio/coolify/main/upstream.json",
-		func(d any) []string { return []string{common.Str(common.Path(d, "helper", "version"))} })},
+		func(d any) []string { return []string{common.Str(common.Path(d, "helper", "v1", "version"))} })},
 	"couchdb":     {src: ghTags("apache/couchdb"), f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"haproxy":     {src: ghTags("haproxy/haproxy"), f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"memcached":   {src: ghTags("memcached/memcached"), f: filter{keep: full(`\d+\.\d+\.\d+`)}},
