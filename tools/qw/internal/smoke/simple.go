@@ -256,7 +256,8 @@ echo tools present`))
 	register("kueue", func(t *T) {
 		u := t.User("1001")
 		t.Contains(t.RunAny("--help"), "-config", "--help")
-		t.WantVersionV(t.RunAny())
+		// 0.20.8 logs its version at V(1), so ask for debug
+		t.WantVersionV(t.RunAny("--zap-log-level=debug"))
 		t.Logf("smoke test passed (kueue %s: CLI, version in startup log, nonroot user %s)", t.Want, u)
 	})
 	register("calico-cni", func(t *T) {
