@@ -1,0 +1,99 @@
+# Builds FRRouting from its release tag with autotools, the daemons under /usr/lib/frr and upstream's
+# docker/alpine/docker-start as the entrypoint (watchfrr over the daemons enabled in /etc/frr/daemons).
+# From source since 2026-11-30: frr left public Wolfi, so the image can no longer install its apk.
+package:
+  name: quench-frr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened FRRouting (BGP, OSPF, IS-IS, BFD and more), built from source on Wolfi"
+  copyright:
+    - license: GPL-2.0-only
+  dependencies:
+    runtime:
+      - bash             # docker-start, frrcommon.sh
+      - iproute2
+      - python-3.13      # frr-reload.py
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - autoconf
+      - automake
+      - bison
+      - build-base
+      - busybox
+      - c-ares-dev
+      - elfutils-dev
+      - flex
+      - json-c-dev
+      - libcap-dev
+      - libtool
+      - libyang-dev<4        # frr 10.7.1 still uses LYD_ANYDATA_VALUETYPE, which libyang 5 and 6 dropped
+      - linenoise-dev
+      - lua5.3
+      - lua5.3-dev
+      - m4
+      - openssl-hardened-dev
+      - patch
+      - pcre2-dev
+      - protobuf-c-dev
+      - python3-dev
+      - readline-dev
+      - rtrlib-dev
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/FRRouting/frr
+      tag: frr-${{package.version}}
+      expected-commit: __COMMIT__
+
+  - runs: autoreconf -vif
+
+  - uses: autoconf/configure
+    with:
+      opts: |
+        --sbindir=/usr/lib/frr \
+        --localstatedir=/var \
+        --sysconfdir=/etc \
+        --mandir=/usr/share/man \
+        --infodir=/usr/share/info \
+        --enable-rpki \
+        --enable-vtysh \
+        --enable-multipath=64 \
+        --enable-vty-group=frrvty \
+        --enable-user=frr \
+        --enable-group=frr \
+        --enable-pcre2posix \
+        --enable-scripting \
+        --with-crypto=openssl
+
+  - uses: autoconf/make
+
+  - uses: autoconf/make-install
+
+  - runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -m 0755 docker/alpine/docker-start "$d/usr/lib/frr/docker-start"
+      install -d "$d/etc/frr"
+      install -m 0644 tools/etc/frr/daemons "$d/etc/frr/daemons"
+      install -d "$d/etc/init.d"
+      ln -s /usr/lib/frr "$d/etc/init.d/frr"
+      # build-time only: headers, static and libtool archives, docs
+      rm -rf "$d/usr/include" "$d/usr/share/man" "$d/usr/share/info" "$d/usr/share/doc"
+      find "$d" \( -name '*.a' -o -name '*.la' \) -delete
+      LD_LIBRARY_PATH="$d/usr/lib" "$d/usr/lib/frr/zebra" --version | grep -q "zebra version ${{package.version}}"
+
+  - uses: strip
+
+test:
+  pipeline:
+    - runs: |
+        test -x /usr/lib/frr/docker-start
+        /usr/lib/frr/bgpd --version | grep -q "bgpd version ${{package.version}}"
+        vtysh --version | grep -q "vtysh version ${{package.version}}"
