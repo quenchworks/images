@@ -52,4 +52,39 @@ func init() {
 		}
 		t.Logf("smoke test passed (kubearmor-init %s: node BTF to vmlinux.h, system_monitor.bpf.o %d bytes in the hostPath)", t.Want, fi.Size())
 	})
+
+	// The controller needs a cluster; without one it must still parse its flags (the webhook and probe ports
+	// the chart sets) and run as the nonroot user.
+	register("kubearmor-controller", func(t *T) {
+		u := t.User("1001")
+		out := t.RunAny("--help")
+		t.Contains(out, "-webhook-port", "--help")
+		t.Contains(out, "-health-probe-bind-address", "--help")
+		t.Logf("smoke test passed (kubearmor-controller %s: flags parse; user %s)", t.Want, u)
+	})
+
+	// The relay stands alone: it must bind its gRPC feed port and start both feed loops; no daemon is needed
+	// for that, the per-node connections retry.
+	register("kubearmor-relay-server", func(t *T) {
+		u := t.User("1001")
+		name := t.Name("")
+		t.Start(name, nil)
+		var logs string
+		for i := 0; ; i++ {
+			logs = t.Logs(name)
+			if strings.Contains(logs, "Started to receive log feeds from each node") {
+				break
+			}
+			if i == 30 {
+				t.Fatalf("relay never started its feeds:\n%s", logs)
+			}
+			time.Sleep(time.Second)
+		}
+		t.Contains(logs, "Created a relay server (:32767)", "gRPC port")
+		time.Sleep(3 * time.Second)
+		if st := t.Docker("inspect", "-f", "{{.State.Running}}", name); !strings.Contains(st, "true") {
+			t.Fatalf("relay exited after start:\n%s", t.Logs(name))
+		}
+		t.Logf("smoke test passed (kubearmor-relay-server %s: gRPC feed on 32767, feeds started, still running; user %s)", t.Want, u)
+	})
 }
