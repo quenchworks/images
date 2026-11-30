@@ -1,0 +1,48 @@
+# Builds the NeuVector manager onto Wolfi: the Angular UI (npm) bundled into the
+# Scala admin server's assembly jar (sbt), run on a Java 17 JRE. The optional Python
+# admin CLI is left out: Wolfi has no cmd2, and the UI and REST API cover it.
+package:
+  name: quench-neuvector-manager
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened NeuVector manager, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - openjdk-17-jre
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - bash
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - npm
+      - openjdk-17-default-jdk
+      - sbt
+      - zip
+  environment:
+    JAVA_HOME: /usr/lib/jvm/java-17-openjdk
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/neuvector/manager/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      set -eu
+      sed -i -e 's#interim.*xxxx#${{package.version}}#' common/src/main/resources/application.conf
+      # the build script runs "ng lint --fix" first; lint is not part of the artifact.
+      # One worker and a heap cap keep ng build under the 5G local gate (OOM-killed at 4.3G RSS).
+      (cd admin/webapp && npm install --legacy-peer-deps --no-audit --no-fund && NG_BUILD_MAX_WORKERS=1 NG_BUILD_PARALLEL_TS=0 NODE_OPTIONS=--max-old-space-size=3072 npx ng build --configuration production)
+      env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch admin/assembly
+      jar=admin/target/scala-3.3.5/admin-assembly-1.0.jar
+      zip -d "$jar" 'rest-management-private-classpath*' || true
+      install -Dm644 "$jar" "${{targets.destdir}}/usr/local/bin/admin-assembly-1.0.jar"
