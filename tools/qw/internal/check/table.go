@@ -532,7 +532,7 @@ var table = map[string]check{
 	"vaultwarden":                       {src: ghRel("dani-garcia/vaultwarden"), n: 1},
 	"vcluster":                          {src: ghRel("loft-sh/vcluster")},
 	"vector":                            {src: ghRel("vectordotdev/vector")},
-	"velero-plugin-for-aws":             {src: ghRel("vmware-tanzu/velero-plugin-for-aws"), n: 1},
+	"velero-plugin-for-aws":             {src: ghRel("vmware-tanzu/velero-plugin-for-aws"), n: 2},
 	"velero":                            {src: ghRel("vmware-tanzu/velero"), n: 1},
 	"versitygw":                         {src: ghRel("versity/versitygw"), lines: 2},
 	"victorialogs":                      {src: ghRel("VictoriaMetrics/VictoriaLogs"), n: 1},
