@@ -1,0 +1,118 @@
+# HydraDB from the release tag, like upstream's Dockerfile: graph-node, graph-indexer and the
+# falkor-dump-import tool, against SuiteSparse GraphBLAS, LAGraph and libcypher-parser built here from
+# pinned sources (Wolfi packages none of them). See build.conf for the pins and the license.
+package:
+  name: quench-hydradb
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened HydraDB (graph database on object storage, OpenCypher over Bolt and HTTP), built from source on Wolfi"
+  copyright:
+    - license: Elastic-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - libgomp
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - clang-21
+      - cmake
+      - curl
+      - libgomp
+      - llvm-21
+      - perl
+      - pkgconf
+      - rust-1.100
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/hydra-db/hydradb/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: SuiteSparse GraphBLAS (shared, JIT off), installed for the build and into the package
+    runs: |
+      set -eu
+      curl -fsSL -o /tmp/graphblas.tar.gz https://github.com/DrTimothyAldenDavis/GraphBLAS/archive/refs/tags/v__GRAPHBLAS_VER__.tar.gz
+      echo "__GRAPHBLAS_SHA256__  /tmp/graphblas.tar.gz" | sha256sum -c -
+      mkdir /tmp/graphblas && tar -xzf /tmp/graphblas.tar.gz -C /tmp/graphblas --strip-components=1
+      # graph-node sets GxB_JIT_C_CONTROL to off at start, so build without the JIT (it would need a C
+      # compiler in the image); the factory kernels stay, they are what it runs
+      cmake -S /tmp/graphblas -B /tmp/graphblas/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DCMAKE_INSTALL_LIBDIR=lib -DGRAPHBLAS_USE_JIT=OFF -DGRAPHBLAS_USE_CUDA=OFF -DSUITESPARSE_USE_CUDA=OFF \
+        -DBUILD_STATIC_LIBS=OFF -DGRAPHBLAS_USE_OPENMP=ON
+      cmake --build /tmp/graphblas/build -j"$(nproc)"
+      cmake --install /tmp/graphblas/build
+      DESTDIR="${{targets.destdir}}" cmake --install /tmp/graphblas/build
+      rm -rf "${{targets.destdir}}/usr/include" "${{targets.destdir}}/usr/lib/cmake" "${{targets.destdir}}/usr/lib/pkgconfig"
+
+  - name: LAGraph, static, as upstream's scripts/install_lagraph.sh builds it
+    runs: |
+      set -eu
+      curl -fsSL -o /tmp/lagraph.tar.gz https://github.com/GraphBLAS/LAGraph/archive/refs/tags/v__LAGRAPH_VER__.tar.gz
+      echo "__LAGRAPH_SHA256__  /tmp/lagraph.tar.gz" | sha256sum -c -
+      mkdir /tmp/lagraph && tar -xzf /tmp/lagraph.tar.gz -C /tmp/lagraph --strip-components=1
+      cmake -S /tmp/lagraph -B /tmp/lagraph/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
+        -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_FLAGS=-fPIC
+      cmake --build /tmp/lagraph/build --target lagraph_static -j"$(nproc)"
+      install -d /opt/lagraph/lib /opt/lagraph/include
+      install -m 0644 /tmp/lagraph/build/liblagraph.a /opt/lagraph/lib/liblagraph.a
+      install -m 0644 /tmp/lagraph/include/LAGraph.h /opt/lagraph/include/LAGraph.h
+
+  - name: libcypher-parser (shared), installed for bindgen and into the package
+    runs: |
+      set -eu
+      curl -fsSL -o /tmp/cypher.tar.gz https://github.com/cleishm/libcypher-parser/releases/download/v__CYPHER_VER__/libcypher-parser-__CYPHER_VER__.tar.gz
+      echo "__CYPHER_SHA256__  /tmp/cypher.tar.gz" | sha256sum -c -
+      mkdir /tmp/cypher && tar -xzf /tmp/cypher.tar.gz -C /tmp/cypher --strip-components=1
+      cd /tmp/cypher
+      ./configure --prefix=/usr --disable-static --disable-tools
+      make -j"$(nproc)"
+      make install
+      make install DESTDIR="${{targets.destdir}}"
+      rm -rf "${{targets.destdir}}/usr/include" "${{targets.destdir}}/usr/lib/pkgconfig" "${{targets.destdir}}/usr/share"
+      find "${{targets.destdir}}" -name '*.la' -delete
+
+  - name: graph-node, graph-indexer and falkor-dump-import
+    runs: |
+      set -eu
+      export CARGO_HOME="$(mktemp -d)" LAGRAPH_LIB_DIR=/opt/lagraph/lib LIBCLANG_PATH=/usr/lib/llvm-21/lib
+      export PATH="/usr/lib/llvm-21/bin:$PATH" GIT_SHA=v${{package.version}} GIT_BRANCH=v${{package.version}}
+      # Wolfi's cargo builds; rust-toolchain.toml's 1.99.0 pin is for rustup only
+      rm -f rust-toolchain.toml
+      # 0-CVE floor: rustls 0.23.42 carries GHSA-2mjx-qc3c-rqvc, -c8m5-c952-6cm4, -h2v8-394m-p7vv, -w44r-93j7-qv28;
+      # 0.23.46 is the same-line fix. (shlex 0.1.1 and atty sit only in libcypher-parser-sys's build-time bindgen.)
+      have=$(awk '/^name = "rustls"$/{getline; print $3}' Cargo.lock | tr -d '"' | sort -V | tail -1)
+      if [ "$(printf '%s\n%s\n' "$have" 0.23.46 | sort -V | head -1)" != 0.23.46 ]; then
+        cargo update -p rustls@"$have" --precise 0.23.46
+      fi
+      ! awk '/^name = "rustls"$/{getline; print $3}' Cargo.lock | tr -d '"' | grep -qE '^0\.23\.([0-3][0-9]|4[0-5])$' || { echo "rustls below 0.23.46"; exit 1; }
+      F=server-runtime,indexer-runtime,experimental-cypher-engine,datafusion-cypher-engine,otlp
+      cargo auditable build --locked --release --features "$F" --bin graph-node --bin graph-indexer
+      cargo auditable build --locked --release -p falkor-dump-import --bin import
+      d="${{targets.destdir}}/usr/bin"
+      install -d "$d"
+      install -m 0755 target/release/graph-node "$d/graph-node"
+      install -m 0755 target/release/graph-indexer "$d/graph-indexer"
+      install -m 0755 target/release/import "$d/falkor-dump-import"
+      # the crate list is embedded, so the scanner sees what the binaries link
+      readelf -S "$d/graph-node" | grep -q '\.dep-v0'
+
+  - uses: strip
+
+test:
+  pipeline:
+    - runs: |
+        test -x /usr/bin/graph-node
+        test -x /usr/bin/graph-indexer
+        test -x /usr/bin/falkor-dump-import
