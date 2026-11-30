@@ -1,5 +1,5 @@
-# Builds the NeuVector manager onto Wolfi: the Angular UI (npm) bundled into the
-# Scala admin server's assembly jar (sbt), run on a Java 17 JRE. The optional Python
+# Builds the NeuVector manager onto Wolfi: the Angular UI (npm) inside the Scala
+# admin server's jar (sbt), with its dependency jars, run on a Java 17 JRE. The optional Python
 # admin CLI is left out: Wolfi has no cmd2, and the UI and REST API cover it.
 package:
   name: quench-neuvector-manager
@@ -44,7 +44,24 @@ pipeline:
       # the build script runs "ng lint --fix" first; lint is not part of the artifact.
       # One worker and a heap cap keep ng build under the 5G local gate (OOM-killed at 4.3G RSS).
       (cd admin/webapp && npm install --legacy-peer-deps --no-audit --no-fund && NG_BUILD_MAX_WORKERS=1 NG_BUILD_PARALLEL_TS=0 NODE_OPTIONS=--max-old-space-size=3072 npx ng build --configuration production)
-      env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch admin/assembly
-      jar=admin/target/scala-3.3.5/admin-assembly-1.0.jar
-      zip -d "$jar" 'rest-management-private-classpath*' || true
-      install -Dm644 "$jar" "${{targets.destdir}}/usr/local/bin/admin-assembly-1.0.jar"
+      # Ship the dependency jars as separate files, not upstream's assembly: a merged jar
+      # carries no pom.properties, so a CVE scan sees nothing in it. The runtime classpath
+      # keeps sbt's order through a java @argfile (a "*" glob would load alphabetically).
+      out="$(env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch "export admin/Runtime/fullClasspathAsJars" | grep '\.jar' | tail -1)"
+      lib="${{targets.destdir}}/usr/local/lib/neuvector-manager"
+      mkdir -p "$lib"
+      cp=""
+      for j in $(echo "$out" | tr ':' ' '); do
+        case "$j" in *.jar) ;; *) echo "not a jar on the classpath: $j"; exit 1 ;; esac
+        n="$(basename "$j")"
+        [ ! -e "$lib/$n" ] || { echo "duplicate jar name $n"; exit 1; }
+        install -m644 "$j" "$lib/$n"
+        cp="${cp:+$cp:}/usr/local/lib/neuvector-manager/$n"
+      done
+      # upstream strips this resource from its assembly; do the same in whichever jar has it
+      for j in "$lib"/*.jar; do
+        if unzip -l "$j" | grep -q 'rest-management-private-classpath'; then zip -d "$j" 'rest-management-private-classpath*'; fi
+      done
+      for j in "$lib"/*.jar; do unzip -l "$j" | grep -q 'com/neu/web/Rest.class' && main=1; done
+      [ "${main:-}" = 1 ] || { echo "no jar on the classpath holds com.neu.web.Rest"; exit 1; }
+      printf -- '-cp %s\n' "$cp" > "$lib/classpath.args"
