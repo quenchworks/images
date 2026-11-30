@@ -46,8 +46,10 @@ pipeline:
       echo "__LIBBPF_SHA256__  /tmp/libbpf.tar.gz" | sha256sum -c -
       rm -rf KubeArmor/BPF/libbpf && mkdir KubeArmor/BPF/libbpf
       tar -xzf /tmp/libbpf.tar.gz -C KubeArmor/BPF/libbpf --strip-components=1
-      # GCC 16 flags btf_dump.c:2303 maybe-uninitialized under libbpf's -Werror; keep the warning, not the error
-      make -C KubeArmor/BPF/libbpf/src -j"$(nproc)" BUILD_STATIC_ONLY=1 CPPFLAGS=-Wno-error=maybe-uninitialized
+      # GCC 16 flags btf_dump.c:2303 maybe-uninitialized under libbpf's -Werror; keep the warning, not the error.
+      # arm64's asm/sigcontext.h (linux-headers 7.x) uses __u128, which libbpf's own include/linux/types.h lacks.
+      make -C KubeArmor/BPF/libbpf/src -j"$(nproc)" BUILD_STATIC_ONLY=1 \
+        CPPFLAGS="-Wno-error=maybe-uninitialized -D__u128=__uint128_t"
       test -f KubeArmor/BPF/libbpf/src/libbpf.a
 
   - runs: |
