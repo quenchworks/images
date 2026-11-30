@@ -79,19 +79,18 @@ pipeline:
       install -m 0644 /tmp/lagraph/build/liblagraph.a /opt/lagraph/lib/liblagraph.a
       install -m 0644 /tmp/lagraph/include/LAGraph.h /opt/lagraph/include/LAGraph.h
 
-  - name: libcypher-parser (shared), installed for bindgen and into the package
+  - name: libcypher-parser (static, as libcypher-parser-sys links it), installed for bindgen and the link
     runs: |
       set -eu
       curl -fsSL -o /tmp/cypher.tar.gz https://github.com/cleishm/libcypher-parser/releases/download/v__CYPHER_VER__/libcypher-parser-__CYPHER_VER__.tar.gz
       echo "__CYPHER_SHA256__  /tmp/cypher.tar.gz" | sha256sum -c -
       mkdir /tmp/cypher && tar -xzf /tmp/cypher.tar.gz -C /tmp/cypher --strip-components=1
       cd /tmp/cypher
-      ./configure --prefix=/usr --disable-static --disable-tools
+      # libcypher-parser-sys links the static archive, so nothing of it ships in the image
+      ./configure --prefix=/usr --enable-static --disable-shared --disable-tools CFLAGS="${CFLAGS:-} -fPIC"
       make -j"$(nproc)"
       make install
-      make install DESTDIR="${{targets.destdir}}"
-      rm -rf "${{targets.destdir}}/usr/include" "${{targets.destdir}}/usr/lib/pkgconfig" "${{targets.destdir}}/usr/share"
-      find "${{targets.destdir}}" -name '*.la' -delete
+      test -f /usr/lib/libcypher-parser.a
 
   - name: graph-node, graph-indexer and falkor-dump-import
     runs: |
