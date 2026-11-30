@@ -1,0 +1,139 @@
+# KubeArmor daemon from the release tag: the Go binary with its bpf2go programs embedded, the
+# system monitor BPF object, the AppArmor profile templates, and apparmor_parser from source.
+# See build.conf for why each BPF object is built the way it is.
+package:
+  name: quench-kubearmor
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened KubeArmor daemon (runtime enforcement with BPF-LSM and AppArmor), built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0 AND GPL-2.0-only
+  dependencies:
+    runtime:
+      - bash
+      - busybox
+      - ca-certificates-bundle
+      - nftables
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - autoconf
+      - autoconf-archive
+      - bash               # AppArmor's common/*.sh generators
+      - automake
+      - bison
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - clang-21
+      - curl
+      - flex
+      - gettext-dev
+      - go-1.26
+      - libbpf-dev
+      - libtool
+      - linux-headers
+      - llvm-21
+      - perl
+      - pkgconf
+      - pkgconf-dev
+      - python3
+      - sed                # GNU sed: libapparmor generates af_protos.h with \U and \L
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/kubearmor/KubeArmor/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: Pinned vmlinux.h (kernel 6.19 BTF, libbpf/vmlinux.h) instead of the builder's kernel
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64)  a=x86_64;  s=__VMLINUX_SHA_X86__ ;;
+        aarch64) a=aarch64; s=__VMLINUX_SHA_ARM__ ;;
+      esac
+      curl -fsSL -o KubeArmor/BPF/vmlinux.h \
+        "https://raw.githubusercontent.com/libbpf/vmlinux.h/__VMLINUX_COMMIT__/include/$a/vmlinux_6.19.h"
+      echo "$s  KubeArmor/BPF/vmlinux.h" | sha256sum -c -
+
+  - name: Daemon (go generate builds the CO-RE bpf2go objects, then the static binary)
+    runs: |
+      set -eu
+      export PATH="/usr/lib/llvm-21/bin:$PATH" GOFLAGS=-mod=mod GOTOOLCHAIN=local CGO_ENABLED=0
+      command -v clang llc opt llvm-dis >/dev/null
+      cd KubeArmor
+      go generate ./...
+      # 0-CVE floor: raise a module only where 1.7.7 links an older one (never a downgrade)
+      FLOOR="github.com/containerd/containerd/v2@v2.3.7 github.com/moby/sys/user@v0.4.1 golang.org/x/net@v0.62.0"
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      need=""
+      for mv in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        vlt "$have" "${mv#*@}" && need="$need $mv"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      pkg=github.com/kubearmor/KubeArmor/KubeArmor/buildinfo
+      go build -trimpath -ldflags "-s -w -X $pkg.GitSummary=v${{package.version}} -X $pkg.GitBranch=v${{package.version}} -X $pkg.BuildDate=1970-01-01T00:00:00Z" -o kubearmor main.go
+      d="${{targets.destdir}}/KubeArmor"
+      install -d "$d/templates"
+      install -m 0755 kubearmor "$d/kubearmor"
+      cp -a templates/. "$d/templates/"
+
+  - name: system_monitor.bpf.o, the fallback object (kubearmor-init rebuilds it per node)
+    runs: |
+      set -eu
+      export PATH="/usr/lib/llvm-21/bin:$PATH"
+      case "$(uname -m)" in x86_64) la=x86 ;; aarch64) la=arm64 ;; esac
+      cd KubeArmor/BPF
+      # BPF/Makefile's flags (Makefile.vars, BTF branch), with Wolfi's libbpf headers for the submodule
+      clang -I . -DBTF_SUPPORTED -DBPF_NO_PRESERVE_ACCESS_INDEX -I/usr/include/bpf \
+        -DLINUX_VERSION_MAJOR=6 -DLINUX_VERSION_PATCHLEVEL=19 -DLINUX_VERSION_SUBLEVEL=0 \
+        -D__KERNEL__ -D__BPF_TRACING__ -D__TARGET_ARCH_$la \
+        -Wunused -Wno-frame-address -Wno-unused-value -Wno-unused-function -Wno-unknown-warning-option \
+        -Wno-pragma-once-outside-header -Wno-pointer-sign -Wno-gnu-variable-sized-type-not-at-end \
+        -Wno-deprecated-declarations -Wno-compare-distinct-pointer-types -Wno-address-of-packed-member \
+        -fno-stack-protector -fno-jump-tables -fno-unwind-tables -fno-asynchronous-unwind-tables \
+        -xc -O2 -g -emit-llvm -Xclang -disable-llvm-passes -c system_monitor.c -o - \
+        | opt -O2 -mtriple=bpf-pc-linux | llvm-dis | llc -march=bpf -mcpu=probe -filetype=obj -o system_monitor.bpf.o
+      install -d "${{targets.destdir}}/opt/kubearmor/BPF"
+      install -m 0644 system_monitor.bpf.o "${{targets.destdir}}/opt/kubearmor/BPF/"
+
+  - name: apparmor_parser from AppArmor source (Wolfi has no apparmor package)
+    runs: |
+      set -eu
+      curl -fsSL -o /tmp/apparmor.tar.gz https://gitlab.com/apparmor/apparmor/-/archive/v__APPARMOR_VER__/apparmor-v__APPARMOR_VER__.tar.gz
+      echo "__APPARMOR_SHA256__  /tmp/apparmor.tar.gz" | sha256sum -c -
+      mkdir /tmp/aa && tar -xzf /tmp/apparmor.tar.gz -C /tmp/aa --strip-components=1
+      cd /tmp/aa/libraries/libapparmor
+      sh autogen.sh
+      ./configure --prefix=/usr --disable-man-pages --with-python=no --with-perl=no --with-ruby=no
+      make -j"$(nproc)"
+      cd /tmp/aa/parser
+      make -j"$(nproc)" apparmor_parser
+      d="${{targets.destdir}}"
+      install -d "$d/usr/bin" "$d/etc/apparmor.d"
+      install -m 0755 apparmor_parser "$d/usr/bin/apparmor_parser"
+      ./apparmor_parser --version | grep -q "__APPARMOR_VER__"
+      # the daemon runs `aa-disable <profile>` then `aa-enforce <profile>` after apparmor_parser -r;
+      # upstream's are Python (apparmor-utils), these do the same unload and reload with the parser
+      printf '#!/bin/sh\nexec /usr/bin/apparmor_parser -R "$@"\n' > "$d/usr/bin/aa-disable"
+      printf '#!/bin/sh\nexec /usr/bin/apparmor_parser -r -W "$@"\n' > "$d/usr/bin/aa-enforce"
+      chmod 0755 "$d/usr/bin/aa-disable" "$d/usr/bin/aa-enforce"
+
+  - uses: strip
+
+test:
+  pipeline:
+    - runs: |
+        test -x /KubeArmor/kubearmor
+        test -s /opt/kubearmor/BPF/system_monitor.bpf.o
+        /usr/bin/apparmor_parser --version

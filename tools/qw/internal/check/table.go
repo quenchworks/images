@@ -334,6 +334,7 @@ var table = map[string]check{
 	"kroxylicious":                      {src: ghRel("kroxylicious/kroxylicious"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"kserve-controller":                 {src: ghRel("kserve/kserve"), n: 1},
 	"kube-state-metrics":                {src: ghRel("kubernetes/kube-state-metrics")},
+	"kubearmor":                         {src: ghRel("kubearmor/KubeArmor"), n: 1},
 	"kube-vip":                          {src: ghRel("kube-vip/kube-vip"), lines: 2},
 	"kubectl":                           {wolfiPrefix: "kubectl-", lines: 2, lineOnly: false},
 	"kube-bench":                        {src: ghRel("aquasecurity/kube-bench"), n: 1},
