@@ -1,0 +1,54 @@
+# Builds the NeuVector scanner from source onto Wolfi: the Go scanner, scannerTask
+# and sigstore-interface, plus the small C monitor that supervises them. The
+# vulnerability DB for the same tag comes from the signed upstream OCI artifact.
+package:
+  name: quench-neuvector-scanner
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened NeuVector scanner, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - procps
+      - grep
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - go
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/neuvector/scanner/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      set -eu
+      # share/system defines SystemTools in a cgo file, so cgo stays on as upstream builds it
+      export CGO_ENABLED=1 GOFLAGS=-mod=vendor GOTOOLCHAIN=local
+      # The DB in Git LFS at the tag is stale (3.544, 2024). Upstream releases ship the
+      # cosign-signed OCI artifact ghcr.io/neuvector/vul/cvedb:<tag>; take its single
+      # layer by digest so the bytes are pinned, and fail on any mismatch.
+      tok="$(wget -qO- 'https://ghcr.io/token?scope=repository:neuvector/vul/cvedb:pull' | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+      wget -q --header "Authorization: Bearer $tok" -O vdb.tgz "https://ghcr.io/v2/neuvector/vul/cvedb/blobs/sha256:__DB_SHA256__"
+      echo "__DB_SHA256__  vdb.tgz" | sha256sum -c
+      mkdir vdb && tar -xzf vdb.tgz -C vdb && rm vdb.tgz
+      go build -trimpath -ldflags "-s -w" -o scanner ./cmd/scanner
+      go build -trimpath -ldflags "-s -w" -o sigstore-interface ./cmd/sigstore-interface
+      (cd task && go build -trimpath -ldflags "-s -w" -o scannerTask)
+      make -C monitor
+      d="${{targets.destdir}}"
+      install -Dm755 scanner sigstore-interface task/scannerTask monitor/monitor -t "$d/usr/local/bin/"
+      install -Dm644 vdb/db/cvedb.regular "$d/etc/neuvector/db/cvedb"
+      install -dm770 "$d/etc/neuvector/certs/internal"
+      install -dm755 "$d/share"
+      touch "$d/share/.nvcontainer"
