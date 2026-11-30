@@ -62,6 +62,11 @@ pipeline:
       curl -fsSL -o /tmp/lagraph.tar.gz https://github.com/GraphBLAS/LAGraph/archive/refs/tags/v__LAGRAPH_VER__.tar.gz
       echo "__LAGRAPH_SHA256__  /tmp/lagraph.tar.gz" | sha256sum -c -
       mkdir /tmp/lagraph && tar -xzf /tmp/lagraph.tar.gz -C /tmp/lagraph --strip-components=1
+      # <complex.h> (pulled in by GraphBLAS.h) defines I as the imaginary unit, and LAGraph names index arrays I
+      # (LG_CC_Boruvka's &I: "lvalue required as unary '&' operand" on GCC 16). LAGraph builds complex values
+      # through GxB_CMPLX and _Complex_I, never I, so drop the macro once LAGraph.h is in, as GraphBLAS 7 did.
+      sed -i 's|^#include "LAGraph.h"$|#include "LAGraph.h"\n#undef I|' /tmp/lagraph/src/utility/LG_internal.h
+      grep -q '^#undef I$' /tmp/lagraph/src/utility/LG_internal.h
       # SuiteSparse puts GraphBLAS.h under include/suitesparse/, which LAGraph's FindGraphBLAS does not search:
       # hand it the directory the install actually used
       gbh="$(find /usr/include -name GraphBLAS.h -print -quit)"; test -n "$gbh"
