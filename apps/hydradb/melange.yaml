@@ -62,10 +62,12 @@ pipeline:
       curl -fsSL -o /tmp/lagraph.tar.gz https://github.com/GraphBLAS/LAGraph/archive/refs/tags/v__LAGRAPH_VER__.tar.gz
       echo "__LAGRAPH_SHA256__  /tmp/lagraph.tar.gz" | sha256sum -c -
       mkdir /tmp/lagraph && tar -xzf /tmp/lagraph.tar.gz -C /tmp/lagraph --strip-components=1
-      # GraphBLAS 10 installs its header under include/suitesparse/, which LAGraph's FindGraphBLAS does not search
+      # SuiteSparse puts GraphBLAS.h under include/suitesparse/, which LAGraph's FindGraphBLAS does not search:
+      # hand it the directory the install actually used
+      gbh="$(find /usr/include -name GraphBLAS.h -print -quit)"; test -n "$gbh"
       cmake -S /tmp/lagraph -B /tmp/lagraph/build -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
         -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DCMAKE_C_FLAGS=-fPIC \
-        -DGRAPHBLAS_INCLUDE_DIR=/usr/include/suitesparse -DGRAPHBLAS_LIBRARY=/usr/lib/libgraphblas.so
+        -DGRAPHBLAS_INCLUDE_DIR="$(dirname "$gbh")" -DGRAPHBLAS_LIBRARY=/usr/lib/libgraphblas.so
       cmake --build /tmp/lagraph/build --target lagraph_static -j"$(nproc)"
       install -d /opt/lagraph/lib /opt/lagraph/include
       install -m 0644 /tmp/lagraph/build/liblagraph.a /opt/lagraph/lib/liblagraph.a
