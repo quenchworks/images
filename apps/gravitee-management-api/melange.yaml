@@ -180,8 +180,23 @@ pipeline:
         f="netty-transport-native-epoll-4.2.17.Final-$1.jar"
         [ -s "$m/$f" ] || curl -fsSL -o "$m/$f" "https://repo1.maven.org/maven2/io/netty/netty-transport-native-epoll/4.2.17.Final/$f"
         echo "$2  $m/$f" | sha256sum -c - >/dev/null
+        # a floor like the list above: a dist that already ships a newer native epoll keeps it, since the native
+        # side must match netty-transport-classes-epoll (4.12.33 ships 4.2.21; replacing it with 4.2.17 paired
+        # 4.2.21 classes with 4.2.17 natives and every backend connect failed with a silent 502)
         find "$home/lib" "$home/plugins" "$home/plugins-expanded" -name "netty-transport-native-epoll-4.2.*.Final-$1.jar" ! -name "$f" | while IFS= read -r j; do
+          v="$(basename "$j" | sed -E 's/^netty-transport-native-epoll-([0-9.]+)\.Final-.*/\1/')"
+          [ "$(printf '%s\n%s\n' "$v" 4.2.17 | sort -V | head -1)" = "$v" ] || { echo "  ${j##*/} kept (newer than 4.2.17)"; continue; }
           rm -f "$j"; cp "$m/$f" "$(dirname "$j")/"; echo "  ${j##*/} -> $f"
+        done
+      done
+      # epoll's native and Java halves must be one netty version
+      for c in $(find "$home/lib" "$home/plugins" "$home/plugins-expanded" -name 'netty-transport-classes-epoll-4.2.*.Final.jar'); do
+        cv="$(basename "$c" | sed -E 's/^netty-transport-classes-epoll-([0-9.]+)\.Final\.jar/\1/')"
+        # the image ships x86_64 and aarch64 only; upstream's riscv64 natives (4.2.18 beside 4.2.21 classes in the
+        # 4.12.33 management API) are dead weight, removed like the macOS ones
+        find "$(dirname "$c")" -maxdepth 1 -name 'netty-transport-native-*-linux-*.jar' ! -name '*-linux-x86_64.jar' ! -name '*-linux-aarch_64.jar' -delete
+        for n in $(find "$(dirname "$c")" -maxdepth 1 -name 'netty-transport-native-epoll-4.2.*.Final-linux-*.jar'); do
+          case "$(basename "$n")" in netty-transport-native-epoll-$cv.Final-*) ;; *) echo "FATAL: ${n##*/} beside classes-epoll $cv"; exit 1 ;; esac
         done
       done
       # OpenTelemetry: only opentelemetry-api (CVE-2026-45292, baggage propagation, which
