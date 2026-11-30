@@ -1,0 +1,108 @@
+# Builds the NeuVector controller onto Wolfi: the Go controller and upgrader, the C
+# monitor that supervises them, and Consul from the neuvector/consul fork. cgo stays
+# on (share/system needs it), as upstream builds it.
+package:
+  name: quench-neuvector-controller
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened NeuVector controller, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0 AND MPL-2.0
+  dependencies:
+    runtime:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - ethtool
+      - gawk
+      - grep
+      - iproute2
+      - iptables
+      - jq
+      - lsof
+      - opa
+      - procps
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - go
+      - jansson-dev
+      - pcre-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/neuvector/neuvector/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: mkdir -p consul
+  - uses: fetch
+    with:
+      uri: https://github.com/neuvector/consul/archive/refs/tags/__CONSUL_TAG__.tar.gz
+      expected-sha256: __CONSUL_SHA256__
+      strip-components: 1
+      directory: consul
+  - runs: |
+      set -eu
+      export GOTOOLCHAIN=local
+      # FLOOR is a floor, never a pin: float only what sits below it, then assert the
+      # shipped binary carries nothing below it (docs/go-module-float.md).
+      below_floor() {
+        awk -v floor="$FLOOR" -v tag="$1" '
+          BEGIN { n = split(floor, f, " ")
+                  for (i = 1; i <= n; i++) { split(f[i], kv, "@"); want[kv[1]] = kv[2] } }
+          ($1 in want) {
+            split(substr($2, 2), g, "."); split(substr(want[$1], 2), w, ".")
+            for (i = 1; i <= 3; i++) {
+              if ((g[i] + 0) > (w[i] + 0)) next
+              if ((g[i] + 0) < (w[i] + 0)) { print $1 "@" want[$1] " (" tag " has " $2 ")"; next }
+            }
+          }'
+      }
+      float() {
+        mods="$(echo "$FLOOR" | tr ' ' '\n' | cut -d@ -f1)"
+        need="$(go list -mod=mod -m -e $mods | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' | below_floor go.mod | awk '{ print $1 }')"
+        if [ -n "$need" ]; then GOFLAGS=-mod=mod go get $need; fi
+        GOFLAGS=-mod=mod go mod tidy
+        [ ! -d vendor ] || GOFLAGS=-mod=mod go mod vendor
+      }
+      check() {
+        bad="$(go version -m "$1" | awk '$1 == "dep" || $1 == "=>" { print $2, $3 }' | below_floor "$1")"
+        [ -z "$bad" ] || { echo "float did not reach $1:"; echo "$bad"; exit 1; }
+      }
+      d="${{targets.destdir}}"
+      OTEL="go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0"
+      XCRYPTO="golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 golang.org/x/net@v0.62.0"
+
+      # ---- Consul (neuvector/consul fork) ----
+      FLOOR="github.com/go-jose/go-jose/v4@v4.1.6 $OTEL $XCRYPTO"
+      (cd consul && float && CGO_ENABLED=0 go build -mod=mod -trimpath -ldflags "-s -w" -o "$d/usr/local/bin/consul" . )
+      check "$d/usr/local/bin/consul"
+
+      # ---- NeuVector controller ----
+      FLOOR="github.com/containerd/containerd/v2@v2.2.10 $OTEL $XCRYPTO"
+      float
+      sed -i -e 's#interim.*xxxx#${{package.version}}#' controller/version.go
+      export CGO_ENABLED=1
+      (cd controller && go build -trimpath -ldflags "-s -w" -o "$d/usr/local/bin/controller")
+      (cd upgrader && go build -trimpath -ldflags "-s -w" -o "$d/usr/local/bin/upgrader")
+      check "$d/usr/local/bin/controller"
+      # base.h typedefs bool, which C23 (the GCC 15 default) makes a keyword; upstream builds on GCC 14
+      make -C monitor CC="gcc -std=gnu17"
+      install -Dm755 monitor/monitor -t "$d/usr/local/bin/"
+      install -Dm755 scripts/teardown.sh -t "$d/usr/local/bin/scripts/"
+      install -Dm644 scripts/sysctl.conf -t "$d/etc/"
+      install -Dm644 templates/podTemplate.json -t "$d/etc/neuvector/templates/"
+      for c in cis-1.6.0 cis-1.23 cis-1.24 cis-1.8.0 cis-k3s-1.8.0; do
+        mkdir -p "$d/usr/local/bin/scripts/cis_yamls"
+        cp -r "agent/nvbench/kubernetes-cis-benchmark/$c" "$d/usr/local/bin/scripts/cis_yamls/"
+      done
+      ln -s /usr/bin/opa "$d/usr/local/bin/opa"
+      touch "$d/usr/local/bin/.nvcontainer"

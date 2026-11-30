@@ -401,6 +401,7 @@ var table = map[string]check{
 	"odyssey":                           {src: ghRel("yandex/odyssey"), n: 1},
 	"ollama":                            {src: ghRel("ollama/ollama")},
 	"opa-gatekeeper":                    {src: ghRel("open-policy-agent/gatekeeper"), lines: 2, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
+	"neuvector-controller":              {src: ghRel("neuvector/neuvector"), n: 1},
 	"neuvector-scanner":                 {src: ghTags("neuvector/scanner"), n: 1},
 	"opa":                               {src: ghRel("open-policy-agent/opa")},
 	"openbao":                           {src: ghRel("openbao/openbao")},
