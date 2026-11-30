@@ -123,6 +123,16 @@ pipeline:
       php -r '$l=json_decode(file_get_contents("composer.lock"),true);
         foreach($l["packages"] as $p) if($p["name"]==="twig/twig") exit(version_compare(ltrim($p["version"],"v"),"3.31.1","<")?1:0);
         exit(1);' || { echo "twig/twig still below 3.31.1"; exit 1; }
+      # symfony 6.4.48..6.4.50 (2026-11-26 Symfony release, CVE-2026-133743 and the rest of that set): 6.4.51 on the same
+      # line. -W keeps the 6.4.* extra.symfony.require; then every listed package at or above 6.4.51.
+      S="http-kernel framework-bundle routing serializer security-core http-client doctrine-bridge expression-language security-http"
+      composer update --no-install --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies $(printf 'symfony/%s ' $S)
+      for n in $S; do
+        php -r '$l=json_decode(file_get_contents("composer.lock"),true);
+          foreach($l["packages"] as $p) if($p["name"]===$argv[1]){ $v=ltrim($p["version"],"v");
+            exit(str_starts_with($v,"6.4.") && version_compare($v,"6.4.51","<") ? 1 : 0); }
+          exit(0);' "symfony/$n" || { echo "symfony/$n still below 6.4.51"; exit 1; }
+      done
       composer install --no-dev --no-interaction --no-progress --optimize-autoloader --no-scripts
       composer dump-autoload --no-dev --optimize --classmap-authoritative --no-scripts
 
