@@ -67,6 +67,7 @@ environment:
     packages:
       - busybox
       - composer
+      - jq
       - php-8.4
       - php-8.4-config
       - php-8.4-fpm
@@ -125,6 +126,16 @@ pipeline:
       set -eu
       export COMPOSER_HOME="$(mktemp -d)" COMPOSER_ALLOW_SUPERUSER=1
       composer install --no-dev --no-interaction --no-progress --optimize-autoloader --classmap-authoritative
+      # symfony 7.4.22/7.4.23 http-kernel, routing, mailer: CVE-2026-133743/-133746/-133751/-133754/-133755, fixed in
+      # 7.4.24 on the same line. Scoped update so nothing else in the lock moves, then a floor check.
+      composer update --no-dev --no-interaction --no-progress --no-scripts --with-dependencies --optimize-autoloader --classmap-authoritative \
+        symfony/http-kernel symfony/routing symfony/mailer
+      for want in symfony/http-kernel=7.4.24 symfony/routing=7.4.24 symfony/mailer=7.4.24; do
+        p=${want%=*} min=${want#*=}
+        have=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' composer.lock | sed 's/^v//')
+        [ -n "$have" ] || continue
+        [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] || { echo "FATAL: $p $have below $min"; exit 1; }
+      done
       grep -qx "v${{package.version}}" version
       app="${{targets.destdir}}/var/www/bookstack"
       install -d -m 0755 "$app"
