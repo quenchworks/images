@@ -87,8 +87,10 @@ pipeline:
       done
       # upstream strips this resource from its assembly; do the same in whichever jar has it
       for j in "$lib"/*.jar; do
-        if unzip -l "$j" | grep -q 'rest-management-private-classpath'; then zip -d "$j" 'rest-management-private-classpath*'; fi
+        if "$JAVA_HOME/bin/jar" tf "$j" | grep -q '^rest-management-private-classpath/'; then zip -d "$j" 'rest-management-private-classpath*'; fi
       done
-      for j in "$lib"/*.jar; do unzip -l "$j" | grep -q 'com/neu/web/Rest.class' && main=1; done
+      # jar(1) from the JDK: the build sandbox's unzip listed nothing on CI
+      for j in "$lib"/*.jar; do "$JAVA_HOME/bin/jar" tf "$j" | grep -q '^com/neu/web/Rest.class$' && main=1; done
+      "$JAVA_HOME/bin/jar" tf "$lib/net.sf.ehcache-ehcache-2.10.9.2.jar" | grep -q '^rest-management-private-classpath/' && { echo "ehcache still embeds its REST stack"; exit 1; }
       [ "${main:-}" = 1 ] || { echo "no jar on the classpath holds com.neu.web.Rest:"; ls "$lib"; exit 1; }
       printf -- '-cp %s\n' "$cp" > "$lib/classpath.args"
