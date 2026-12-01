@@ -53,7 +53,10 @@ pipeline:
       cp=""
       for j in $(echo "$out" | tr ':' ' '); do
         case "$j" in *.jar) ;; *) echo "not a jar on the classpath: $j"; exit 1 ;; esac
-        n="$(basename "$j")"
+        # two artifacts can share a file name (glassfish and com.sun jaxb-core-4.0.5.jar),
+        # so jars from the Maven cache carry their group id
+        g="$(echo "$j" | sed -n 's#.*/maven2/\(.*\)/[^/]*/[^/]*/[^/]*$#\1#p' | tr / .)"
+        n="${g:+$g-}$(basename "$j")"
         [ ! -e "$lib/$n" ] || { echo "duplicate jar name $n"; exit 1; }
         install -m644 "$j" "$lib/$n"
         cp="${cp:+$cp:}/usr/local/lib/neuvector-manager/$n"
