@@ -47,7 +47,24 @@ pipeline:
       # Ship the dependency jars as separate files, not upstream's assembly: a merged jar
       # carries no pom.properties, so a CVE scan sees nothing in it. The runtime classpath
       # keeps sbt's order through a java @argfile (a "*" glob would load alphabetically).
-      out="$(env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch "export admin/Runtime/fullClasspathAsJars" | grep '\.jar' | tail -1)"
+      # Floors for what the scan finds once the jars are visible (bcprov 1.79 CRITICAL,
+      # guava, json-smart 1.1.1 via jsonevent-layout, angus smtp); dependencyOverrides
+      # raises them and the build compiles against the raised set.
+      cat >> build.sbt <<'SBT'
+
+      ThisBuild / dependencyOverrides ++= Seq(
+        "org.bouncycastle"  % "bcprov-jdk18on" % "1.85",
+        "org.bouncycastle"  % "bcpkix-jdk18on" % "1.85",
+        "org.bouncycastle"  % "bctls-jdk18on"  % "1.85",
+        "org.bouncycastle"  % "bcutil-jdk18on" % "1.85",
+        "com.google.guava"  % "guava"          % "33.7.2-jre",
+        "net.minidev"       % "json-smart"     % "2.4.9",
+        "org.eclipse.angus" % "angus-mail"     % "2.0.4"
+      )
+      SBT
+      # admin/build.sbt sets logLevel Warn, which hides export's output
+      out="$(env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch "set admin/logLevel := Level.Info" "export admin/Runtime/fullClasspathAsJars" | grep '\.jar' | tail -1)"
+      [ -n "$out" ] || { echo "sbt printed no classpath"; exit 1; }
       lib="${{targets.destdir}}/usr/local/lib/neuvector-manager"
       mkdir -p "$lib"
       cp=""
