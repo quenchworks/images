@@ -63,8 +63,15 @@ pipeline:
       )
       SBT
       # admin/build.sbt sets logLevel Warn, which hides export's output
-      out="$(env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch "set admin/logLevel := Level.Info" "export admin/Runtime/fullClasspathAsJars" | grep '\.jar' | tail -1)"
-      [ -n "$out" ] || { echo "sbt printed no classpath"; exit 1; }
+      # the sbt launcher fetches sbt from Maven Central and sometimes fails to: retry
+      ok=0
+      for i in 1 2 3; do
+        if env JAVA_OPTS="-Xms1g -Xmx3g" sbt -batch -no-colors "set admin/logLevel := Level.Info" "export admin/Runtime/fullClasspathAsJars" > sbt-export.log 2>&1; then ok=1; break; fi
+        tail -5 sbt-export.log; sleep 20
+      done
+      [ "$ok" = 1 ] || { echo "sbt export failed three times"; exit 1; }
+      out="$(grep '^/.*\.jar' sbt-export.log | tail -1)"
+      [ -n "$out" ] || { echo "sbt printed no classpath:"; tail -20 sbt-export.log; exit 1; }
       lib="${{targets.destdir}}/usr/local/lib/neuvector-manager"
       mkdir -p "$lib"
       cp=""
@@ -83,5 +90,5 @@ pipeline:
         if unzip -l "$j" | grep -q 'rest-management-private-classpath'; then zip -d "$j" 'rest-management-private-classpath*'; fi
       done
       for j in "$lib"/*.jar; do unzip -l "$j" | grep -q 'com/neu/web/Rest.class' && main=1; done
-      [ "${main:-}" = 1 ] || { echo "no jar on the classpath holds com.neu.web.Rest"; exit 1; }
+      [ "${main:-}" = 1 ] || { echo "no jar on the classpath holds com.neu.web.Rest:"; ls "$lib"; exit 1; }
       printf -- '-cp %s\n' "$cp" > "$lib/classpath.args"
