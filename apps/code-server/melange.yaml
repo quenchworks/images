@@ -33,6 +33,8 @@ environment:
       - curl
       - ca-certificates-bundle
       - binutils               # readelf for the Rust .dep-v0 check
+      - nodejs-24              # builds the tar backport (see the tar step); the image ships code-server's own node
+      - npm
 
 pipeline:
   # coder publishes separate amd64/arm64 prebuilt tarballs, so fetch the one matching
@@ -124,7 +126,6 @@ pipeline:
         rm -rf "$1/$2" && mkdir -p "$1/$2"
         cp -a npmpkg/package/. "$1/$2/"
       }
-      patch_pkg "$dest/lib/vscode/node_modules" tar         https://registry.npmjs.org/tar/-/tar-7.5.21.tgz                bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1
       # shell-quote 1.11.0: CVE-2026-102422 (CRITICAL, 2026-10-07) on the 1.9.0 pin; no deps, CJS as before
       patch_pkg "$dest/lib/vscode/node_modules" shell-quote https://registry.npmjs.org/shell-quote/-/shell-quote-1.11.0.tgz 028be526afacb2bf5c6c008a95d5435b5d205135f68bb48afd0bb947610393f1
       patch_pkg "$dest/node_modules"            js-yaml     https://registry.npmjs.org/js-yaml/-/js-yaml-4.3.2.tgz c7b241d2224cf9253ff53854aa4cee87da91bd889c4d0fa3a3ffd1041ecee5b1
@@ -171,6 +172,55 @@ pipeline:
       # 4.144.0 ships 1.16.2 itself while 4.139.1 needs the swap: fail only when the library is gone.
       [ -n "$(find "$dest" -type d -path '*/node_modules/follow-redirects')" ] || { echo "no follow-redirects in the tree; drop this patch"; exit 1; }
       echo "follow-redirects: $n copy(ies) swapped to 1.16.2"
+      # cross-spawn 7.1.2 / 6.0.9 (CVE-2026-137199 CRITICAL) and ws 8.23.0 (CVE-2026-140009), 2026-12-02 scan:
+      # same deps and CommonJS on both; every copy below the fix, keeping its nested node_modules.
+      swapnm() {  # <name> <major> <fixed> <url> <sha256>
+        curl -fsSL -o pkg.tgz "$4"; echo "$5  pkg.tgz" | sha256sum -c -
+        rm -rf npmpkg && mkdir npmpkg && tar -xzf pkg.tgz -C npmpkg
+        n=0
+        for d in $(find "$dest" -type d -path "*/node_modules/$1"); do
+          v=$(grep -o '"version": *"[^"]*"' "$d/package.json" | head -1 | cut -d'"' -f4)
+          case "$v" in "$2".*) ;; *) continue ;; esac
+          [ "$(printf '%s\n' "$v" "$3" | sort -V | head -1)" = "$3" ] && continue
+          rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+          rm -rf "$d" && mkdir -p "$d" && cp -a npmpkg/package/. "$d/"
+          [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+          n=$((n+1))
+        done
+        echo "$1 $2.x: $n copy(ies) swapped to $3"
+      }
+      swapnm cross-spawn 7 7.1.2 https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz 0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101
+      swapnm cross-spawn 6 6.0.9 https://registry.npmjs.org/cross-spawn/-/cross-spawn-6.0.9.tgz 4eec2cdc4fc4d8935b50590b0d4d1fb489049d2594e25e4f527100701a158f77
+      swapnm ws 8 8.23.0 https://registry.npmjs.org/ws/-/ws-8.23.0.tgz b8bd105a274ae9ca114f8c6ce4d9dbb0c764fe5118ba633c557e1703e297c587
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find "$dest" -type d -path '*/node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(process.argv[1]).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+      echo "tar backport swapped into $n copies"
 
       # GHSA-wx77-rp39-c6vg (ReDoS in the `markdown` npm package, fixed: null) is
       # a name-collision false positive, same shape as the npm-extension FP above:
