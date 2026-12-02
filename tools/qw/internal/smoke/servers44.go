@@ -69,7 +69,10 @@ func init() {
 		u := t.User("1001")
 		vol, name := t.Name("state"), t.Name("")
 		t.Cleanup(func() { docker("volume", "rm", vol) })
-		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-v", vol + ":/var/lib/cosmian", "-p", "19998:9998"})
+		// 5.30.0 refuses to start unauthenticated on 0.0.0.0; the smoke test runs it without auth on purpose
+		// (the image default stays secure), and earlier versions ignore the variable
+		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-v", vol + ":/var/lib/cosmian", "-p", "19998:9998",
+			"-e", "KMS_INSECURE_ALLOW_UNAUTHENTICATED=true"})
 		v := t.WaitHTTP(b+"/version", 40, name)
 		t.Match(strings.Trim(v, `"`), `[0-9]+\.[0-9]+\.[0-9]+`, "version endpoint semver")
 		bin := filepath.Join(t.TempDir(), "cosmian_kms")
