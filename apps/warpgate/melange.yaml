@@ -66,7 +66,8 @@ pipeline:
       git -c user.name=quenchworks -c user.email=build@quench-works.com commit -qm "warpgate v${{package.version}}"
       git tag "v${{package.version}}"
       test "$(git describe --tags --always --dirty=-modified --match 'v[0-9]*')" = "v${{package.version}}"
-      cargo auditable build --release --locked --features mysql,postgres,rdp-openssl-tls
+      # 4 jobs: one rustc per host core (16 here) broke the 5 GB local gate cap on meilisearch and vector (2026-12-03)
+      cargo auditable build --release --locked --jobs 4 --features mysql,postgres,rdp-openssl-tls
       install -Dm755 target/release/warpgate "${{targets.destdir}}/usr/bin/warpgate"
       "${{targets.destdir}}/usr/bin/warpgate" version | grep -F "${{package.version}}"
       readelf -S "${{targets.destdir}}/usr/bin/warpgate" | grep -q dep-v0
