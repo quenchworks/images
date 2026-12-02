@@ -63,8 +63,12 @@ pipeline:
       # crate floors (cargo update rewrites Cargo.lock; --locked then holds the build to it)
       # russh 0.65.1: CVE-2026-128087 (two LOW on 0.65.0). Not 0.65.2: it moves to pkcs1 ^0.8, which the
       # vendored picky (ironrdp) pins to =0.8.0-rc.4; 0.65.1 keeps the same rc pins as 0.65.0
-      cargo update -p russh --precise 0.65.1
-      grep -A1 '^name = "russh"$' Cargo.lock | grep -q '^version = "0.65.1"$'
+      # (0.31.0 already requires russh ^0.65.4, so only a lock still on 0.65.0 is moved)
+      if grep -A1 '^name = "russh"$' Cargo.lock | grep -qx 'version = "0.65.0"'; then cargo update -p russh --precise 0.65.1; fi
+      if grep -A1 '^name = "russh"$' Cargo.lock | grep -qx 'version = "0.65.0"'; then echo "russh still 0.65.0"; exit 1; fi
+      # cookie 0.18.3: CVE-2026-140014 on 0.30.6's 0.18.2 (2026-12-03 CI); 0.31.0 locks 0.18.3 already
+      if grep -A1 '^name = "cookie"$' Cargo.lock | grep -qE '^version = "0\.18\.[0-2]"$'; then cargo update -p cookie --precise 0.18.3; fi
+      if grep -A1 '^name = "cookie"$' Cargo.lock | grep -qE '^version = "0\.18\.[0-2]"$'; then echo "cookie still below 0.18.3"; exit 1; fi
       # warpgate stamps its version from `git describe --tags` at compile time (git_version!, fallback
       # "unknown"); the release tarball has no .git, so tag a local commit of the tree as built
       git init -q
