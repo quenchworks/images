@@ -47,12 +47,18 @@ pipeline:
       printf 'strictDepBuilds: false\n' >> pnpm-workspace.yaml
       # next 16.4.5: CVE-2026-119351, CVE-2026-119790 (upstream locks 16.4.2). An override
       # rewrites the lock, so the install cannot be frozen.
-      # upstream already keeps a top-level overrides: block; add next under it
+      # upstream already keeps a top-level overrides: block; add next under it, plus cross-spawn 7.1.2 / 6.0.9
+      # (CVE-2026-137199, 2026-12-02 scan; CommonJS, same deps)
       grep -q '^overrides:$' pnpm-workspace.yaml
-      awk '{ print } /^overrides:$/ { print "  next: 16.4.5"; print "  effect: 3.22.1" }' pnpm-workspace.yaml > pw.tmp && mv pw.tmp pnpm-workspace.yaml
+      awk '{ print } /^overrides:$/ { print "  next: 16.4.5"; print "  effect: 3.22.1"; print "  cross-spawn@7: 7.1.2"; print "  cross-spawn@6: 6.0.9" }' pnpm-workspace.yaml > pw.tmp && mv pw.tmp pnpm-workspace.yaml
       pnpm install --no-frozen-lockfile
       test "$(node -p 'require("next/package.json").version')" = 16.4.5
       cp docker/proxy.ts src/
+      # Next collects page data with one worker per host core minus one (15 here); fifteen node processes broke
+      # the 5 GB gate cap on 3.5.0 (OOM kill 2026-12-02). One worker keeps the peak at one heap, as in apps/sim.
+      test "$(grep -c '^  experimental: {$' next.config.ts)" = 1
+      sed -i 's/^  experimental: {$/  experimental: {\n    cpus: 1,/' next.config.ts
+      grep -q '^    cpus: 1,$' next.config.ts
       pnpm build:docker
 
   - name: Runtime tree
