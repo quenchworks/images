@@ -35,7 +35,11 @@ pipeline:
       export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
       grep -q "\"version\": \"${{package.version}}\"" package.json
       # no lockfile ships in the npm tarball: the CVE gate checks what this resolves to
-      npm install --omit=dev --no-audit --no-fund --no-update-notifier
+      # cross-spawn 7.1.2 (CVE-2026-137199, 2026-12-01; CommonJS, same deps): pinned exactly and exempt from npm 12's
+      # 14-day cooldown on this one command (user decision 2026-10-11); drop the exclude once it is 14 days old
+      node -e 'const f="package.json",p=require("./"+f);(p.overrides=p.overrides||{})["cross-spawn"]="7.1.2";if(typeof p.overrides["engine.io"]==="object")p.overrides["engine.io"]["."]="6.6.12";else p.overrides["engine.io"]="6.6.12";require("fs").writeFileSync(f,JSON.stringify(p,null,2))'
+      npm install --omit=dev --no-audit --no-fund --no-update-notifier --min-release-age-exclude=cross-spawn --min-release-age-exclude=engine.io
+      test "$(find node_modules -path '*/cross-spawn/package.json' -exec node -p 'require(require("path").resolve(process.argv[1])).version' {} \; | sort -u)" = 7.1.2
       d="${{targets.destdir}}/opt/promptfoo"
       install -d "$d" "${{targets.destdir}}/usr/bin"
       cp -a dist node_modules package.json LICENSE README.md "$d/"
