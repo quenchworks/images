@@ -43,7 +43,9 @@ pipeline:
       # today. build-enterprise is vite build + typecheck; the copy into the Go
       # tree is done here rather than by npm's `build` script so the path is
       # visible in this recipe.
-      ( cd ui && npm ci && npm run build-enterprise )
+      # Node's default heap (about 2 GB under the 5 GB gate cap) ran out in build-enterprise's vite build and
+      # typecheck on 2.6.0 (2026-12-02); 3.5 GB leaves room for vite's native workers
+      ( cd ui && npm ci && NODE_OPTIONS=--max-old-space-size=3584 npm run build-enterprise )
       rm -rf transports/bifrost-http/ui
       cp -r ui/out transports/bifrost-http/ui
       # The Go binary embeds that directory. If the copy silently produced
@@ -75,7 +77,8 @@ pipeline:
       # every line carries the same seven, and floating one sibling while leaving
       # otlpmetricgrpc behind is the half-float that keeps coming back. There is
       # no otel/log here, so the 0.x log series stays out of it.
-      FLOOR="golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 google.golang.org/grpc@v1.83.2 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/sdk/metric@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0 github.com/go-jose/go-jose/v4@v4.1.6"
+      # pion/dtls 3.1.16: CVE-2026-135388 (CRITICAL, fixed 3.1.13; 2026-12-01 CI on 3.1.9), same transport/v5 major
+      FLOOR="github.com/pion/dtls/v3@v3.1.16 golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 google.golang.org/grpc@v1.83.2 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/sdk/metric@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0 github.com/go-jose/go-jose/v4@v4.1.6"
       MODS="$(echo "$FLOOR" | tr ' ' '\n' | cut -d@ -f1)"
       below_floor() {
         awk -v floor="$FLOOR" -v tag="$1" '
