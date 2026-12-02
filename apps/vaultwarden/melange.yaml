@@ -61,7 +61,11 @@ pipeline:
       sed -i '/^name = "vaultwarden"$/{n;s/^version = "1.0.0"$/version = "${{package.version}}"/}' Cargo.lock
       grep -A1 '^name = "vaultwarden"$' Cargo.lock | grep -qx 'version = "${{package.version}}"'
       export VW_VERSION="${{package.version}}"
-      cargo auditable build --release --locked --features sqlite,mysql,postgresql
+      # cookie 0.18.3: CVE-2026-140014 (2026-12-02 scan; same 0.18 line)
+      cargo update -p cookie --precise 0.18.3
+      grep -A1 '^name = "cookie"$' Cargo.lock | grep -qx 'version = "0.18.3"'
+      # 4 jobs: one rustc per host core (16 here) broke the 5 GB local gate cap on meilisearch and vector (2026-12-03)
+      cargo auditable build --release --locked --jobs 4 --features sqlite,mysql,postgresql
       readelf -S target/release/vaultwarden | grep dep-v0 >/dev/null || { echo "no .dep-v0 section"; exit 1; }
       install -Dm0755 target/release/vaultwarden "${{targets.destdir}}/usr/bin/vaultwarden"
       "${{targets.destdir}}/usr/bin/vaultwarden" --version | grep -F "${{package.version}}"
