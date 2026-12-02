@@ -122,7 +122,7 @@ pipeline:
                                           // the install. The @3-scoped override below now
                                           // agrees with this spec (same value), so it only
                                           // moves the TRANSITIVE 3.x copies.
-          "ws":"8.21.0",                  // direct 8.20.1 < 8.21.0 (fix)
+          "ws":"8.23.0",                  // direct 8.20.1 < 8.21.0 (fix); 8.23.0 for CVE-2026-140009 (2026-12-02)
           "@modelcontextprotocol/sdk":"1.32.0", // direct 1.26.0, CVE-2026-104850 HIGH, then the 1.31.0 pin itself (2026-10-22 scan)
           "@modelcontextprotocol/server":"2.3.0", // direct 2.0.0 (2026-10-22 scan); ESM like 2.0.0, deps zod + core 2.3.0
                                           // clears 2026-10-12 19:00 UTC (published 09-28 18:59)
@@ -145,10 +145,11 @@ pipeline:
           "@opentelemetry/instrumentation-http":"0.222.0", // CVE-2026-128080 on 0.221.0 (2026-11-14 scan)
           "@azure/identity":"4.14.1",     // 2026-11-01: msal-node 6.0.1 carries CVE-2026-109461 (fix 7.1.0 only); identity 4.14.1 requires ^7.1.0. The 5.1.5 copy under @microsoft/agents-hosting (no release past msal 5.6) is VEXed: it never calls acquireTokenByCode
           "@modelcontextprotocol/node":"2.1.0", // GHSA-f897-62hf-6gxq (2.0.0)
-          "glob@11":"14.0.2",             // CVE-2026-118773 on the 11.1.0 copy too (2026-11-01 CI)
-          "glob@13":"14.0.2",             // CVE-2026-118773 on the 13.0.7 copy under @sentry/bundler-plugins (2.48.7, 2026-11-22 CI)
-          "glob@10":"14.0.2",             // CVE-2026-118773 (fix only 14.0.2); major-scoped so glob 7 consumers keep their callback API
-          "minimatch@10":"11.0.1",        // CVE-2026-118764 (fix only 11.0.1); major-scoped like glob
+          "glob@11":"14.0.6",             // CVE-2026-118773 on the 11.1.0 copy too (2026-11-01 CI)
+          "glob@13":"14.0.6",             // CVE-2026-118773 on the 13.0.7 copy under @sentry/bundler-plugins (2.48.7, 2026-11-22 CI)
+          "glob@10":"14.0.6",             // CVE-2026-118773 (fix only 14.0.2); major-scoped so glob 7 consumers keep their callback API
+          "minimatch@10":"11.0.9",        // CVE-2026-118764 (fix only 11.0.1); major-scoped like glob
+          "glob@14":"14.0.6",             // CVE-2026-137196 (2026-12-01 CI): 14.0.2 to 14.0.5 lack braceExpandMax on ignore patterns
           "adm-zip":"0.6.1",              // transitive; CVE-2026-76845 (symlink arbitrary file
                                           // overwrite). OSVs affected/fixed data for this CVE
                                           // is self-contradictory about 0.6.0; diffing the
@@ -195,7 +196,7 @@ pipeline:
           "@tootallnate/once":"2.0.1",
           "ajv@7":"8.18.0",               // only the 7.x copy
           "axios":"1.20.0",               // transitive 1.16.0; 1.18.0 was the GHSA-gcfj-64vw-6mp9 floor, 1.20.0 the 2026-10-01 one
-          "fast-xml-parser":"5.12.0",      // CVE-2026-126066 (2026-11-11)
+          "fast-xml-parser":"5.12.1",      // CVE-2026-126066 (2026-11-11), CVE-2026-141469 (2026-12-02)
           "form-data":"4.0.6",
           "@hono/node-server":"2.1.6",   // transitive (GHSA-9mqv-5hh9-4cgg; CVE-2026-126210, -126343 fixed in 2.1.6)
           "js-yaml":"4.3.2",              // transitive; CVE-2026-84375 (was completely unpinned)
@@ -261,7 +262,8 @@ pipeline:
           "undici@7":"7.30.1",
           "undici@8":"8.12.2",
           "uuid":"11.1.1",
-          "ws":"8.21.0"
+          "ws":"8.23.0",
+          "cross-spawn@7":"7.1.2"         // CVE-2026-137199 CRITICAL (2026-12-02 scan; CommonJS, same deps)
         });
         fs.writeFileSync("package.json",JSON.stringify(p,null,2));
       '
@@ -283,7 +285,38 @@ pipeline:
       # (CVE-2026-111758 HIGH, published 2026-10-16, same deps as 14.3.2) and sanitize-html 2.18.1
       # (CVE-2026-113650 on 2.18.0, published 2026-10-14, drops only deepmerge) are the exemptions.
       npm install --omit=dev --no-audit --no-fund --legacy-peer-deps --dangerously-allow-all-scripts \
-        --min-release-age-exclude=markdown-it --min-release-age-exclude=sanitize-html
+        --min-release-age-exclude=markdown-it --min-release-age-exclude=sanitize-html \
+        --min-release-age-exclude=cross-spawn
+
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API that npm, cacache and node-gyp in this tree do not use) and, untagged,
+      # on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24 plus 23b36812, f351e5b4 and 73b352e0, the
+      # last 7.x-API commit before the 8.0 rewrite (0ad611cf). Built from the sha-pinned archive with
+      # only its build tools and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find node_modules -type d -path '*node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+      echo "tar backport swapped into $n copies"
 
       # --- brace-expansion CVE-2026-14257: 5.0.8 + the CJS interop it broke ---------------
       # Why the blunt `"brace-expansion":"5.0.8"` override above is the ONLY option: the
@@ -409,20 +442,20 @@ pipeline:
       const fs = require("fs"), path = require("path");
       // value = floor for every copy; {major: floor} = floor only for copies on that major
       const FLOOR = {
-        "nodemailer": "10.1.4", "nanoid": { 3: "3.3.18" }, "ws": "8.21.0",
+        "nodemailer": "10.1.4", "nanoid": { 3: "3.3.18" }, "ws": "8.23.0", "cross-spawn": { 7: "7.1.2" },
         "@modelcontextprotocol/sdk": "1.32.0", "@modelcontextprotocol/server": "2.3.0", "handlebars": "4.7.10", "compression": "1.8.2",
         "multer": "2.5.0", "xlsx": "0.20.3", "adm-zip": "0.6.1", "@anthropic-ai/sdk": "0.91.1",
         "@langchain/mongodb": "1.3.1", "@langchain/redis": "1.1.1", "vm2": "3.12.2",
         "@azure/identity": { 3: "4.2.1" }, "@opentelemetry/core": { 1: "2.8.0", 2: "2.8.0" },
         "@opentelemetry/exporter-prometheus": "0.217.0", "@opentelemetry/sdk-node": "0.217.0",
         "@tiptap/core": "3.31.3", "@tootallnate/once": "2.0.1", "ajv": { 7: "8.18.0" },
-        "axios": "1.20.0", "fast-xml-parser": "5.12.0", "form-data": "4.0.6",
+        "axios": "1.20.0", "fast-xml-parser": "5.12.1", "form-data": "4.0.6",
         "@hono/node-server": "2.1.6", "js-yaml": "4.3.2", "langsmith": "0.6.0",
         "linkify-it": "5.0.2", "markdown-it": "14.3.3", "mysql2": "3.23.1",
         "@opentelemetry/propagator-jaeger": "2.9.0", "protobufjs": "8.6.6", "qs": "6.16.1",
         "sanitize-html": "2.18.1", "semver": { 4: "5.7.2", 5: "5.7.2" }, "stream-json": "3.7.0",
         "tar": { 6: "7.5.22", 7: "7.5.22" }, "snowflake-sdk": "3.3.0", "toml": "5.0.1", "uuid": "11.1.1",
-        "@azure/msal-node": { 6: "7.1.0", 7: "7.1.0" }, "@modelcontextprotocol/node": "2.1.0", "glob": { 10: "14.0.2", 11: "14.0.2", 13: "14.0.2" }, "minimatch": { 10: "11.0.1" },
+        "@azure/msal-node": { 6: "7.1.0", 7: "7.1.0" }, "@modelcontextprotocol/node": "2.1.0", "glob": { 10: "14.0.6", 11: "14.0.6", 13: "14.0.6", 14: "14.0.6" }, "minimatch": { 10: "11.0.9" },
       };
       const parse = v => v.split("-")[0].split(".").map(Number);
       const cmp = (a, b) => a[0] - b[0] || a[1] - b[1] || a[2] - b[2];
