@@ -45,6 +45,7 @@ environment:
       - pkgconf
       - nodejs-24
       - yarn
+      - npm # builds the tar backport (see the tar step)
       - node-gyp
       - python-3.13
       - py3.13-pip
@@ -183,7 +184,7 @@ pipeline:
             "ip-address": "10.7.4", "basic-ftp": "6.2.4",
             // archiver > readdir-glob uses minimatch 10; 11 keeps its CJS export and the
             // Minimatch class readdir-glob calls (checked 2026-11-11)
-            "minimatch": "11.0.1", "brace-expansion": "5.0.13",
+            "minimatch": "11.0.9", "brace-expansion": "5.0.13",
             "@apidevtools/json-schema-ref-parser/undici": "8.12.2",
             "node-gyp/undici": "6.29.1",
           });
@@ -202,11 +203,40 @@ pipeline:
           fs.writeFileSync("yarn.lock", keep.join("\n\n"));
         '
         yarn install --production --non-interactive --network-timeout 600000
+        # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+        # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+        # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+        # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+        # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+        TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+        node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+        echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+        rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+        tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+        ( cd /tmp/tar-src
+          node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+          npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+          npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+          npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+        tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+        grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+        grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+        n=0
+        for d in $(find node_modules -type d -path '*node_modules/tar'); do
+          [ -f "$d/package.json" ] || continue
+          case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+          rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+          rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+          [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+          n=$((n+1))
+        done
+        [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+        echo "tar backport swapped into $n copies"
         yarn cache clean
         # every pin must be what got installed, nested copies included
         node -e '
           const fs = require("fs"), path = require("path");
-          const want = { "proxy-addr": "2.0.8", "body-parser": "2.4.0", "qs": "6.16.1", "fast-uri": "3.1.9", "ip-address": "10.7.4", "basic-ftp": "6.2.4", "minimatch": "11.0.1", "brace-expansion": "5.0.13" };
+          const want = { "proxy-addr": "2.0.8", "body-parser": "2.4.0", "qs": "6.16.1", "fast-uri": "3.1.9", "ip-address": "10.7.4", "basic-ftp": "6.2.4", "minimatch": "11.0.9", "brace-expansion": "5.0.13" };
           const older = (a, b) => { const x = a.split(".").map(Number), y = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] < y[i]; return false; };
           const seen = {};
           (function walk(dir) {
