@@ -131,20 +131,21 @@ pipeline:
         const p = JSON.parse(fs.readFileSync("package.json"));
         Object.assign(p.dependencies, {
           "axios": "1.20.0", "colord": "2.10.0", "csv": "6.6.4", "dompurify": "3.4.17",
-          "engine.io": "6.6.11", "express": "4.22.3", "handlebars": "4.7.10", "image-size": "2.0.4",
+          "engine.io": "6.6.12", "express": "4.22.3", "handlebars": "4.7.10", "image-size": "2.0.4",
           "js-yaml": "4.3.2", "minio": "8.0.7", "moment": "2.31.0", "morgan": "1.12.1", "piscina": "4.9.4",
-          "uuid": "11.1.1", "ws": "8.22.0",
+          "uuid": "11.1.1", "ws": "8.23.0",
         });
         p.resolutions = Object.assign(p.resolutions || {}, {
           "basic-ftp": "6.2.4", "socks": "2.8.10", "ip-address": "10.7.4", "dompurify": "3.4.17",
           "decode-uri-component": "0.5.1", "js-yaml": "4.3.2", "on-headers": "1.1.0", "qs": "6.16.1",
-          "ws": "8.22.0", "uuid": "11.1.1", "moment": "2.31.0", "follow-redirects": "1.16.2",
-          "fast-xml-parser": "5.12.0",  // CVE-2026-126066 (2026-11-12)
+          "ws": "8.23.0", "uuid": "11.1.1", "moment": "2.31.0", "follow-redirects": "1.16.2",
+          "fast-xml-parser": "5.12.1",  // CVE-2026-126066 (2026-11-12), CVE-2026-141469 (2026-12-02)
+          "cross-spawn": "7.1.2",       // CVE-2026-137199 (2026-12-01); only 7.x copies in the tree, CommonJS, same deps
         });
         fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
         const refresh = new Set(["bn.js", "body-parser", "brace-expansion", "diff", "fast-uri", "form-data",
           "jws", "path-to-regexp", "follow-redirects", "pbkdf2", "proxy-addr", "shell-quote", "undici", "on-headers", "qs",
-          "dompurify", "js-yaml", "uuid", "moment", "fast-xml-parser"]);
+          "dompurify", "js-yaml", "uuid", "moment", "fast-xml-parser", "cross-spawn", "ws", "engine.io"]);
         const blocks = fs.readFileSync("yarn.lock", "utf8").split(/\n\n/);
         fs.writeFileSync("yarn.lock", blocks.filter(b => {
           const h = b.split("\n").find(l => l && !l.startsWith("#"));
@@ -181,11 +182,40 @@ pipeline:
       sed -i "s|^import jsonLineParser from 'stream-json/jsonl/Parser.js';|const jsonLineParser = { make() { throw new Error('listenBucketNotification is not available in this image'); } };|" node_modules/minio/dist/esm/notification.mjs
       if grep -q "stream-json" node_modules/minio/dist/main/notification.js node_modules/minio/dist/esm/notification.mjs; then exit 1; fi
       rm -rf node_modules/stream-json node_modules/stream-chain
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find node_modules -type d -path '*node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+      echo "tar backport swapped into $n copies"
       # every pin must be what actually got installed, and the patched modules must load
       node -e '
         const want = { dompurify: "3.4.17", "js-yaml": "4.3.2", moment: "2.31.0", "image-size": "2.0.4",
           uuid: "11.1.1", "basic-ftp": "6.2.4", "ip-address": "10.7.4", "decode-uri-component": "0.5.1",
-          qs: "6.16.1", ws: "8.22.0", minio: "8.0.7", express: "4.22.3", "follow-redirects": "1.16.2" };
+          qs: "6.16.1", ws: "8.23.0", minio: "8.0.7", "engine.io": "6.6.12", "cross-spawn": "7.1.2", express: "4.22.3", "follow-redirects": "1.16.2" };
         for (const [k, v] of Object.entries(want)) {
           const got = require("./node_modules/" + k + "/package.json").version;
           if (got !== v) { console.error(k, "is", got, "not", v); process.exit(1); }
