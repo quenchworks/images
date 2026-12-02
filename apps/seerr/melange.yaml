@@ -27,6 +27,7 @@ environment:
       - libuv-dev                # Wolfi node links libuv shared: node-gyp addons include uv.h from here
       - nodejs-24
       - node-gyp
+      - npm # builds the tar backport (see the tar step)
       - pnpm
       - python3
       - sqlite-dev
@@ -46,14 +47,19 @@ pipeline:
       # CVE floors (pnpm 11 reads them from pnpm-workspace.yaml): next 16.4.2 -> 16.4.5; nodemailer 7 -> 10.6.0
       # (8.x leaves 9.0.1/10.x advisories; createTransport/sendMail unchanged); glob 10.5.0 and 13.0.6 -> 14.0.2 and
       # minimatch 10.2.6 -> 11.0.1 for typeorm's entity and migration loader (both still ship CommonJS; the smoke
-      # test boots through the migrations); postcss-selector-parser 6.0.10 -> 6.1.5 (same line)
+      # test boots through the migrations); postcss-selector-parser 6.0.10 -> 6.1.5 (same line). 2026-12-01: glob 14.0.6
+      # (CVE-2026-137196) and cross-spawn 7.1.2 / 6.0.9 (CVE-2026-137199, CommonJS, same deps)
       test ! -e pnpm-workspace.yaml
       printf '%s\n' 'onlyBuiltDependencies: []' 'overrides:' \
         '  "@types/express-session": 1.18.2' '  "@types/react": 19.2.14' '  "@types/react-dom": 19.2.3' \
-        '  next: 16.4.5' '  nodemailer: 10.6.0' '  "glob@10": 14.0.2' '  "glob@13": 14.0.2' '  "minimatch@10": 11.0.1' \
+        '  next: 16.4.5' '  nodemailer: 10.6.0' '  "glob@10": 14.0.6' '  "glob@13": 14.0.6' '  "glob@14": 14.0.6' '  "minimatch@10": 11.0.9' '  "cross-spawn@7": 7.1.2' '  "cross-spawn@6": 6.0.9' '  "ws@7": 7.5.14' \
         '  "postcss-selector-parser@6": 6.1.5' > pnpm-workspace.yaml
       jq '.dependencies.next = "16.4.5" | .dependencies.nodemailer = "10.6.0"' package.json > p.json && mv p.json package.json
       pnpm install --no-frozen-lockfile --ignore-scripts
+      # one Next worker: the default is one per host core minus one (15 here), which broke the 5 GB gate cap on
+      # umami 3.5.0 (2026-12-02); same setting as apps/sim and apps/umami
+      test "$(grep -c '^  experimental: {$' next.config.mjs)" = 1 && sed -i 's/^  experimental: {$/  experimental: {\n    cpus: 1,/' next.config.mjs
+      grep -q 'cpus: 1' next.config.mjs
       pnpm build
       test -f dist/index.js && test -d .next
       pnpm install --prod --no-frozen-lockfile --ignore-scripts
@@ -69,9 +75,39 @@ pipeline:
       fi
       node -e 'const s=require("sqlite3");new s.Database(":memory:").get("select 1",(e)=>{if(e)throw e});require("bcrypt").hashSync("x",4);console.log("natives ok")'
       [ "$(node -p 'require("next/package.json").version')" = 16.4.5 ]
-      if find node_modules/.pnpm -maxdepth 1 -name 'glob@1[03].*' -o -maxdepth 1 -name 'minimatch@10.*' | grep -q .; then
-        echo "glob 10/13 or minimatch 10 left"; exit 1
+      if find node_modules/.pnpm -maxdepth 1 -name 'glob@1[03].*' -o -maxdepth 1 -name 'glob@14.0.[0-5]' -o -maxdepth 1 -name 'glob@14.0.[0-5]_*' -o -maxdepth 1 -name 'minimatch@10.*' -o -maxdepth 1 -name 'cross-spawn@7.0.*' -o -maxdepth 1 -name 'cross-spawn@6.0.[0-8]*' | grep -q .; then
+        echo "glob below 14.0.6, minimatch 10 or cross-spawn below 7.1.2/6.0.9 left"; exit 1
       fi
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find node_modules -type d -path '*node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+      echo "tar backport swapped into $n copies"
+
       grep -q "\"version\": \"${{package.version}}\"" package.json
       app="${{targets.destdir}}/app"
       install -d "$app/config"
