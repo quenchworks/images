@@ -51,16 +51,16 @@ pipeline:
         const p = JSON.parse(fs.readFileSync("package.json"));
         const pins = {
           "@grpc/grpc-js": "1.14.5", "@tootallnate/once": "2.0.1", "axios": "0.34.0",
-          "glob": "14.0.2", "liquidjs": "10.27.2", "lodash": "4.18.1", "minimatch": "11.0.1",
+          "glob": "14.0.6", "liquidjs": "10.27.2", "lodash": "4.18.1", "minimatch": "11.0.9",
           "mysql2": "3.23.1", "nodemailer": "10.1.4", "protobufjs": "7.6.5", "qs": "6.16.1",
-          "tar": "7.5.21", "ws": "8.21.0", "undici": "6.29.1",
-          "engine.io": "6.6.10", "ip-address": "10.7.4",
+          "tar": "7.5.21", "ws": "8.23.0", "undici": "6.29.1",
+          "engine.io": "6.6.12", "ip-address": "10.7.4",
           "proxy-addr": "2.0.8", "compression": "1.8.2", "follow-redirects": "1.16.2",
           // 2026-11-01: body-parser 1.20.9 (express 4 line); @azure/identity 4.14.1 is the release that
           // requires msal-node ^7.1.0 (CVE-2026-109461; mssql > tedious pulled msal-node 5.6.0).
           "body-parser": "1.20.9", "@azure/identity": "4.14.1",
           // 2026-11-13: fast-xml-parser 5.12.0 (CVE-2026-126066; @aws-sdk/xml-builder pulled 5.8.0).
-          "fast-xml-parser": "5.12.0",
+          "fast-xml-parser": "5.12.1",
           // 2026-11-17: jsonata 2.2.1 (CVE-2026-77414, CVE-2026-77415 CRITICAL, CVE-2026-12208; 2.5.11 pulls 2.2.0).
           "jsonata": "2.2.1",
         };
@@ -71,11 +71,13 @@ pipeline:
         }
         fs.writeFileSync("package.json", JSON.stringify(p, null, 2));
       '
-      npm install --omit dev --no-audit --no-fund
+      # engine.io 6.6.12 (CVE-2026-137200, published 2026-11-19) is inside the .npmrc 14-day release age until
+      # 2026-12-03 10:45 UTC: exempt only that exact CVE pin on this one command (user decision 2026-10-11)
+      npm install --omit dev --no-audit --no-fund --min-release-age-exclude=engine.io
       # every pin must be what actually got installed
       node -e '
         const lock = JSON.parse(require("fs").readFileSync("package-lock.json")).packages;
-        const want = { nodemailer: "10.1.4", tar: "7.5.21", protobufjs: "7.6.5", ws: "8.21.0", axios: "0.34.0", "@grpc/grpc-js": "1.14.5", "engine.io": "6.6.10", "ip-address": "10.7.4", "proxy-addr": "2.0.8", "compression": "1.8.2", "follow-redirects": "1.16.2" };
+        const want = { nodemailer: "10.1.4", tar: "7.5.21", protobufjs: "7.6.5", ws: "8.23.0", axios: "0.34.0", "@grpc/grpc-js": "1.14.5", "engine.io": "6.6.12", "ip-address": "10.7.4", "proxy-addr": "2.0.8", "compression": "1.8.2", "follow-redirects": "1.16.2" };
         // every copy, nested ones too, must carry the pin; a package no longer in the tree is not shipped
         for (const [k, v] of Object.entries(want)) {
           const copies = Object.entries(lock).filter(([path]) => path === "node_modules/" + k || path.endsWith("/node_modules/" + k));
@@ -86,6 +88,35 @@ pipeline:
         }
         console.log("pins installed");
       '
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find node_modules -type d -path '*node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+      echo "tar backport swapped into $n copies"
       rm -rf dist && tar xzf dist.tar.gz
       test -f dist/index.html
       app="${{targets.destdir}}/usr/lib/uptime-kuma"
