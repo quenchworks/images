@@ -351,7 +351,8 @@ pipeline:
       # Linux it re-exports std::fs::remove_dir_all). Fail if nixpacks starts using KeyValueMap.
       kvm="$(grep -rl "KeyValueMap" src || true)"
       [ -z "$kvm" ] || { echo "nixpacks now uses serde_with KeyValueMap: $kvm; revisit vex.openvex.json"; exit 1; }
-      cargo auditable build --release --locked --bin nixpacks
+      # 4 jobs: one rustc per host core (16 here) broke the 5 GB local gate cap on meilisearch and vector (2026-12-03)
+      cargo auditable build --release --locked --jobs 4 --bin nixpacks
       readelf -S target/release/nixpacks | grep -q dep-v0 || { echo "nixpacks has no .dep-v0 section"; exit 1; }
       install -Dm0755 target/release/nixpacks "${{targets.destdir}}/usr/local/bin/nixpacks"
       "${{targets.destdir}}/usr/local/bin/nixpacks" --version
@@ -407,7 +408,8 @@ pipeline:
       cargo update -p gix --precise 0.90.0
       [ "$(grep -A1 -x 'name = "gix"' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')" = 0.90.0 ] || { echo "gix is not 0.90.0"; exit 1; }
       if grep -A1 -x 'name = "zip"' Cargo.lock | grep -qE '^version = "[0-8]\.'; then echo "a zip below 9 is still locked"; exit 1; fi
-      cargo auditable build --release --bin mise
+      # 4 jobs: one rustc per host core (16 here) broke the 5 GB local gate cap on meilisearch and vector (2026-12-03)
+      cargo auditable build --release --jobs 4 --bin mise
       readelf -S target/release/mise | grep -q dep-v0 || { echo "mise has no .dep-v0 section"; exit 1; }
       install -Dm0755 target/release/mise "${{targets.destdir}}/usr/local/bin/mise"
       "${{targets.destdir}}/usr/local/bin/mise" --version
