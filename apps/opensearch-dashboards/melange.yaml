@@ -22,6 +22,7 @@ environment:
       - curl
       - jq
       - ca-certificates-bundle
+      - npm                    # builds the tar backport (see the tar step)
       - nodejs-22              # build-time scripts only; the shipped node comes from our node image below
 
 pipeline:
@@ -102,13 +103,48 @@ pipeline:
       swap moment               2.31.0 $R/moment/-/moment-2.31.0.tgz                             efddf549c13aa7cf270f573d9c464978ab0810c0652673ae6af1189bb56ab3f8 2.
       swap nanoid               5.1.16 $R/nanoid/-/nanoid-5.1.16.tgz                             d3fd9cbdc9e6c8f9617a92e6b06a308c56a62c744f748e393d10203866c1b3f8 5.
       swap source-map-js        1.2.2  $R/source-map-js/-/source-map-js-1.2.2.tgz                05c8cf8e7c3a6b56cada7668fe9342b10f4b625efc92aba9ba05b9e8fe4d71a3 1.
-      swap tar                  7.5.21 $R/tar/-/tar-7.5.21.tgz                                   bcedf25a21daecd1a18fb5e19ab855b7d79ec8ef1da175e8ba85cfc0ed0069d1 7.
       swap follow-redirects     1.16.2 $R/follow-redirects/-/follow-redirects-1.16.2.tgz         97926c99452df68ec21aa3d518101b6d93a803652d6e1e7d70b273a8930224c8 1.
+      # CVE-2026-137199 (2026-12-01): cross-spawn 7.0.5 -> 7.1.2 (CommonJS, same deps: which 2, path-key 3, shebang-command 2)
+      swap cross-spawn          7.1.2  $R/cross-spawn/-/cross-spawn-7.1.2.tgz                    0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101 7.
       # fast-xml-parser 5.12.0 raises strnum to ^2.5.1 (which adds anynum ^1.0.1, already 1.0.1 in the tree) and
       # is-unsafe to ^2.0.3: move both with it
-      swap fast-xml-parser      5.12.0 $R/fast-xml-parser/-/fast-xml-parser-5.12.0.tgz           104218e11e0bb8e2708211c76b649082d940c45149ccd1b4f7da4aafeb397aec 5.
+      # 2026-12-02 scan: fast-xml-parser 5.12.1 (CVE-2026-141469; raises fast-xml-builder to ^1.3.2, same deps),
+      # ws 8.23.0 (CVE-2026-140009), node-forge 1.4.4 (CVE-2026-140099)
+      swap fast-xml-parser      5.12.1 $R/fast-xml-parser/-/fast-xml-parser-5.12.1.tgz           b5e1b988bf12a23838b41ab6cae3ef2993f6f8c3482ebac133ab55fa39837016 5.
+      swap fast-xml-builder     1.3.2  $R/fast-xml-builder/-/fast-xml-builder-1.3.2.tgz          1dc7f0c683f128759e8bddb74d582239b544632647b5500329d819c5c61af462 1.
+      swap ws                   8.23.0 $R/ws/-/ws-8.23.0.tgz                                     b8bd105a274ae9ca114f8c6ce4d9dbb0c764fe5118ba633c557e1703e297c587 8.
+      swap node-forge           1.4.4  $R/node-forge/-/node-forge-1.4.4.tgz                      937c17038c0a56146b282bbd8e0790579f454718b27251ce34ba0832b6bec273 1.
       swap strnum               2.5.1  $R/strnum/-/strnum-2.5.1.tgz                              ced67dded4b9d8122292bc5f41e0c5e65fee378c4fb902e3680790abcb1b90bd 2.
       swap is-unsafe            2.0.3  $R/is-unsafe/-/is-unsafe-2.0.3.tgz                        e3e2374d34a8999f03f2ed9aa85c143ef143b259fe130032812ad15583f28a35 2.
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find "$dest" -type d -path '*/node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(process.argv[1]).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
+      echo "tar backport swapped into $n copies"
       # linkify-it 3.0.3 -> 5.0.2 (fixed only on 5.x; ansi-to-react, browser code): 5.x needs
       # uc.micro ^2 where the tree holds 1.x, so nest 2.1.0 under each swapped copy.
       swap linkify-it           5.0.2  $R/linkify-it/-/linkify-it-5.0.2.tgz                      f5169c5e5d837b5229180cb7214102d42f5c963f6932f284b608ef9549e927b4
