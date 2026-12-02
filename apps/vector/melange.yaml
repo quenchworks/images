@@ -156,7 +156,9 @@ pipeline:
           grep -qE "^$d = \[" vdev/Cargo.toml || sed -i "/^\[features\]$/a $d = [\"dep:$d\"]" vdev/Cargo.toml
         done
       fi
-      cargo auditable build --release --locked --no-default-features --features "${FEATURES}" --bin vector
+      # 4 jobs, the gate's CPU quota and a CI runner's cores: one rustc per host core (16 here) hit the 5 GB gate
+      # cap on 0.63.0 (OOM kill 2026-12-02)
+      cargo auditable build --release --locked --jobs 4 --no-default-features --features "${FEATURES}" --bin vector
       readelf -S target/release/vector | grep -q dep-v0 || { echo "target/release/vector has no .dep-v0 section"; exit 1; }
       install -Dm0755 target/release/vector "${{targets.destdir}}/usr/bin/vector"
 
