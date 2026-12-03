@@ -488,6 +488,36 @@ pipeline:
       print("tsc sweep: %d Go binary(ies) removed, 0 remain in the shipped tree" % len(found))
       PYEOF
 
+      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
+      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
+      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
+      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
+      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0
+      for d in $(find node_modules -type d -path '*node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      # 6.78 and later resolve no tar 7 copy; 6.67 (the chart's line) carries tar 7.5.22
+      echo "tar backport swapped into $n copies"
+
       # Trim build-time cruft that bloats the image and the CVE surface but is never run:
       # caches, source maps for vendored deps, and pnpm's own store metadata.
       rm -rf node_modules/.cache .pnpm-store 2>/dev/null || true
