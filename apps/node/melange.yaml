@@ -11,17 +11,18 @@
 # so a stale record keeps the finding after the files are fixed). `replaces: npm-12` lets apk
 # write over the files npm-12 owns. RETIRE an entry when a Wolfi npm ships it fixed: the SPDX step
 # fails on an entry it finds no stale copy of, and says so. (Third overlay; retired before in
-# d6f25352 and 5b87de1d.)
+# d6f25352 and 5b87de1d.) glob RETIRED 2026-12-03: npm-12 12.2.3-r1 bundles glob 14.0.6 with path-scurry 3.0.0.
 package:
   name: quench-node-npm-fix
   version: __VER__
   epoch: 0
-  description: "glob 14 and minimatch 11 over the copies bundled in Wolfi npm-12"
+  description: "minimatch 11 and a backported tar 7 over the copies bundled in Wolfi npm-12"
   copyright:
     - license: ISC AND BlueOak-1.0.0
   dependencies:
     replaces:
       - npm-12
+      - node-gyp
     runtime:
       - npm
 
@@ -44,12 +45,9 @@ pipeline:
       NM="$D/usr/lib/node_modules/npm/node_modules"
       mkdir -p "$D/var/lib/db/sbom"
       # <package> <path under npm's node_modules> <version> <sha256 of the registry tarball>.
-      # glob and minimatch replace npm's copies; minimatch 11 adds @isaacs/nonrecursive-glob-match,
-      # and glob 14 needs path-scurry 3, nested under glob so npm's other path-scurry 2 users keep it.
-      FIXES="glob glob 14.0.3 f936d47081e316874bcd0ad9ed38a4275c7a16f5dd3300917231e0030a0acd91
-      minimatch minimatch 11.0.4 b97c503756b43cf21478a99901ff3e4670274aaeb93b5a432de7c93c1a059b88
-      @isaacs/nonrecursive-glob-match @isaacs/nonrecursive-glob-match 1.0.3 9c67e29b5fea7f3736c427cf061c81fa0546f3587f397fa303e46c8dbf8e9998
-      path-scurry glob/node_modules/path-scurry 3.0.0 28d5862f70595973f00d63bb219083d6ed7a28488685a73a1c3340ba55688675"
+      # minimatch replaces npm's copy; minimatch 11 adds @isaacs/nonrecursive-glob-match.
+      FIXES="minimatch minimatch 11.0.9 fc8a4ba8a9ad37a4c8163fc170336bb22514597d247663d148d5435dda60c661
+      @isaacs/nonrecursive-glob-match @isaacs/nonrecursive-glob-match 1.1.0 d8eab172188bcaa83b950160fcd7c0b9dc68f44f7c470660e5d7f4c8a437d658"
       echo "$FIXES" | while read -r name dir ver sha; do
         node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/pkg.tgz",Buffer.from(b)))' "https://registry.npmjs.org/$name/-/${name##*/}-$ver.tgz"
         echo "$sha  /tmp/pkg.tgz" | sha256sum -c -
@@ -59,12 +57,32 @@ pipeline:
         chmod -R a+rX,go-w "$NM/$dir"
         grep -q "\"version\": \"$ver\"" "$NM/$dir/package.json"
       done
+      # tar: CVE-2026-140234 to 140252 (2026-12-01) are fixed in tar 8, a new API npm does not use, and,
+      # untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24 plus 23b36812 (symlink containment),
+      # f351e5b4 (parser framing) and 73b352e0 (small-archive limits), the last commit before the 8.0 rewrite
+      # (0ad611cf). Built from the sha-pinned archive with only its build tools (its test tools are newer than
+      # npm's 14-day cooldown); package.json still says 7.5.24, so vex.openvex.json records the backport.
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack && mkdir -p /tmp/tar-src /tmp/tar-pack
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      ( cd /tmp/tar-src
+        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
+      rm -rf "$NM/tar" /tmp/pkg && mkdir -p "$NM/tar" /tmp/pkg
+      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/pkg
+      cp -a /tmp/pkg/package/. "$NM/tar/"
+      chmod -R a+rX,go-w "$NM/tar"
+      grep -q 'linkpath excessively deep' "$NM/tar/dist/commonjs/index.min.js"
+      grep -q "contains '..' after a path portion" "$NM/tar/dist/commonjs/index.min.js"
       # the stale copies this overlay replaces must exist, or the overlay is no longer needed
-      for n in glob minimatch; do test -d "/usr/lib/node_modules/npm/node_modules/$n" || { echo "npm no longer bundles $n; drop it from FIXES"; exit 1; }; done
+      for n in minimatch tar; do test -d "/usr/lib/node_modules/npm/node_modules/$n" || { echo "npm no longer bundles $n; drop it from FIXES"; exit 1; }; done
       src="$(ls /var/lib/db/sbom/npm-12-*.spdx.json)"
       test "$(echo "$src" | wc -l)" = 1
-      WANT="glob 14.0.3
-      minimatch 11.0.4" DESTDIR_="$D" SRC="$src" node -e '
+      fix_spdx='
         const fs = require("fs"), path = require("path");
         const want = Object.fromEntries(process.env.WANT.trim().split("\n").map(l => l.trim().split(/\s+/)));
         const doc = JSON.parse(fs.readFileSync(process.env.SRC, "utf8"));
@@ -76,14 +94,28 @@ pipeline:
           return JSON.parse(JSON.stringify(p).split(p.versionInfo).join(v));
         });
         for (const n of Object.keys(want))
-          if (!hit[n]) throw new Error("npm-12 SPDX lists no stale " + n + ": drop it from WANT, or retire this package");
+          if (!hit[n]) throw new Error(path.basename(process.env.SRC) + " lists no stale " + n + ": drop it from WANT, or retire this package");
         fs.writeFileSync(path.join(process.env.DESTDIR_, "var/lib/db/sbom", path.basename(process.env.SRC)), JSON.stringify(doc, null, 2) + "\n");
         console.log("corrected " + JSON.stringify(hit) + " in " + path.basename(process.env.SRC));
       '
+      WANT="minimatch 11.0.9
+      tar 7.5.24" DESTDIR_="$D" SRC="$src" node -e "$fix_spdx"
+      # node-gyp: npm-12 12.2.3-r1 depends on Wolfi's node-gyp package, which bundles its own tar 7 (7.5.23)
+      G=usr/lib/node_modules/node-gyp/node_modules/tar
+      test -f "/$G/package.json"
+      rm -rf "$D/$G" && mkdir -p "$D/$G" && cp -a "$NM/tar/." "$D/$G/" && chmod -R a+rX,go-w "$D/$G"
+      gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
+      test "$(echo "$gsrc" | wc -l)" = 1
+      WANT="tar 7.5.24" DESTDIR_="$D" SRC="$gsrc" node -e "$fix_spdx"
 
 test:
   pipeline:
     - runs: |
-        grep -q '"version": "14.0.3"' /usr/lib/node_modules/npm/node_modules/glob/package.json
-        grep -q '"version": "11.0.4"' /usr/lib/node_modules/npm/node_modules/minimatch/package.json
+        grep -q '"version": "14.0.6"' /usr/lib/node_modules/npm/node_modules/glob/package.json
+        grep -q '"version": "11.0.9"' /usr/lib/node_modules/npm/node_modules/minimatch/package.json
+        grep -q 'linkpath excessively deep' /usr/lib/node_modules/npm/node_modules/tar/dist/commonjs/index.min.js
+        # npm creates and extracts a tarball with the swapped tar (pack, then an offline install of it)
+        d="$(mktemp -d)" && cd "$d" && mkdir p && printf '{"name":"p","version":"1.0.0"}' > p/package.json
+        (cd p && npm pack --silent) && mkdir i && cd i && npm install --offline --no-audit --no-fund ../p/p-1.0.0.tgz
+        test -f node_modules/p/package.json
         npm --version
