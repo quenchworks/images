@@ -22,7 +22,7 @@ package:
       - py3.13-cassandra-driver<3.31
       - py3.13-cffi
       - py3.13-charset-normalizer
-      - py3.13-cryptography
+      - py3.13-cryptography<51   # msal (all releases through 1.39.0) requires cryptography<51; Wolfi moved to 51.0.0 2026-12
       - py3.13-fastavro
       - py3.13-frozenlist
       - py3.13-google-crc32c
@@ -78,7 +78,7 @@ environment:
       - py3.13-cassandra-driver<3.31
       - py3.13-cffi
       - py3.13-charset-normalizer
-      - py3.13-cryptography
+      - py3.13-cryptography<51   # msal (all releases through 1.39.0) requires cryptography<51; Wolfi moved to 51.0.0 2026-12
       - py3.13-fastavro
       - py3.13-frozenlist
       - py3.13-google-crc32c
@@ -122,7 +122,8 @@ pipeline:
       set -eu
       grep -q '^version = "${{package.version}}"' pyproject.toml
       python3.13 patch-pyprojects.py
-      ! find . -name pyproject.toml -exec grep -l -e 'postgresql_psycopg2binary' -e '"lfx-ibm' {} + | grep -q .
+      # a dependency entry ("lfx-ibm>=...",), not src/bundles/ibm's own name = "lfx-ibm" (2026-12-03, #184)
+      if find . -name pyproject.toml -exec grep -l -e 'postgresql_psycopg2binary' -e '^ *"lfx-ibm[^"]*",' {} + | grep -q .; then echo "FATAL: unexpected match at apps/langflow/melange.yaml:125"; exit 1; fi
 
   - name: Frontend
     runs: |
@@ -201,7 +202,7 @@ pipeline:
       sed -i 's/features = \["rustls", "rt-tokio"\]/features = ["default-https-client", "rt-tokio"]/' "$R/crates/auth-aws/Cargo.toml"
       grep -q default-https-client "$R/crates/auth-aws/Cargo.toml"
       (cd "$R" && cargo update -p serde_with -p aws-config -p aws-sdk-sts -p aws-smithy-http-client && cargo update -p rustls -p rustls-webpki)
-      ! grep -A1 'name = "rustls"$' "$R/Cargo.lock" | grep -q 'version = "0.2[0-2]\.'
+      if grep -A1 'name = "rustls"$' "$R/Cargo.lock" | grep -q 'version = "0.2[0-2]\.'; then echo "FATAL: unexpected match at apps/langflow/melange.yaml:204"; exit 1; fi
       for d in "$F" "$W" "$LL"; do
         PATH="$CW:$PATH" $V/bin/pip install --no-compile --no-deps --force-reinstall "$d"
       done
