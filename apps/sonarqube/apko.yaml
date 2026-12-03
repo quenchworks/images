@@ -1,0 +1,74 @@
+# Assembles the SonarQube Community Build runtime image. Minimal, nonroot, multi-arch, SBOM by apko.
+# Web UI and API on 9000. Configured by SONAR_* environment variables, which SonarQube reads itself
+# (SONAR_JDBC_URL, SONAR_JDBC_USERNAME, SONAR_JDBC_PASSWORD, ...); without a JDBC URL it runs on the
+# embedded H2 database, which upstream supports for evaluation only.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-sonarqube@local
+
+accounts:
+  groups:
+    - groupname: sonarqube
+      gid: 1001
+  users:
+    - username: sonarqube
+      uid: 1001
+      gid: 1001
+  run-as: 1001
+
+entrypoint:
+  command: /usr/bin/sonarqube
+
+environment:
+  JAVA_HOME: /usr/lib/jvm/java-21-openjdk
+  SONARQUBE_HOME: /opt/sonarqube
+  PATH: /usr/lib/jvm/java-21-openjdk/bin:/usr/bin:/bin
+
+work-dir: /opt/sonarqube
+
+# every parent of a writable path is declared, or apko leaves it root 0750 and uid 1001 is locked out
+paths:
+  - path: /opt/sonarqube
+    type: directory
+    uid: 0
+    gid: 1001
+    permissions: 0o755
+  - path: /opt/sonarqube/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o700
+  - path: /opt/sonarqube/logs
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /opt/sonarqube/temp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /opt/sonarqube/extensions
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-sonarqube"
+  org.opencontainers.image.licenses: "LGPL-3.0-only"
