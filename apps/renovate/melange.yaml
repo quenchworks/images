@@ -59,6 +59,23 @@ pipeline:
         --min-release-age-exclude=@renovatebot/osv-offline \
         --min-release-age-exclude=@renovatebot/osv-offline-db
 
+      # tar CVE-2026-140231 (GHSA-9hmx-4f52-v64x): tar 7 inflates a gzip file without bound, fixed only in the tar 8
+      # rewrite. Renovate's apk datasource extracts APKINDEX.tar.gz from a registry URL a repository's config can name.
+      # Gunzip it first with zlib's hard maxOutputLength (256 MiB; Wolfi's index is 43 MB uncompressed, Alpine's 10 MB),
+      # so tar extracts plain tar; an oversized index throws into the datasource's existing error path.
+      f="${destdir}/usr/lib/node_modules/renovate/dist/modules/datasource/apk/index.js"
+      node -e '
+        const fs = require("fs"), f = process.argv[1]; let s = fs.readFileSync(f, "utf8");
+        const old = "\t\t\tawait pipeline(readStream, writeStream);\n\t\t\tawait extract({";
+        if (s.split(old).length !== 2) { console.error("FATAL: " + f + " lost its apk extract block"); process.exit(1); }
+        s = s.replace(old, "\t\t\tawait pipeline(readStream, writeStream);\n" +
+          "\t\t\t{ const zlib = await import(\"node:zlib\"), fsp = await import(\"node:fs/promises\");\n" +
+          "\t\t\t  await fsp.writeFile(tarFile, zlib.gunzipSync(await fsp.readFile(tarFile), { maxOutputLength: 256 * 1024 * 1024 })); }\n" +
+          "\t\t\tawait extract({");
+        fs.writeFileSync(f, s);' "$f"
+      grep -q 'maxOutputLength: 256 \* 1024 \* 1024' "$f"
+      node --check "$f"
+
       # --- brace-expansion CVE-2026-14257 + CVE-2026-69152 (both HIGH): install the fixed
       # 5.0.9 over every stale copy
       # A GLOBAL install has no project package.json, so npm `overrides` are unavailable here:
