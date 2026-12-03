@@ -66,9 +66,11 @@ pipeline:
       [ -z "$need" ] || go get $need
       install -d "${{targets.destdir}}/usr/bin"
       go build -trimpath -ldflags "-s -w -X main.version=${{package.version}}" -o "${{targets.destdir}}/usr/bin/yopass-server" ./cmd/yopass-server
-      go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/usr/bin/yopass" ./cmd/yopass
+      # 17.0.0 removed the Go CLI from the repository; older lines still ship it
+      if [ -d cmd/yopass ]; then go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/usr/bin/yopass" ./cmd/yopass; fi
       # Every floored module that reached a binary must be at or above its floor.
       for b in yopass-server yopass; do
+        [ -e "${{targets.destdir}}/usr/bin/$b" ] || continue
         go version -m "${{targets.destdir}}/usr/bin/$b" | awk '$1 == "dep" || $1 == "=>" { print $2, $3 }' > deps.txt
         for mv in $FLOOR; do
           have="$(awk -v m="${mv%@*}" '$1 == m { print $2 }' deps.txt | tail -n1)"
@@ -79,4 +81,4 @@ pipeline:
 
 test:
   pipeline:
-    - runs: yopass --help 2>&1 | grep -q -- --api
+    - runs: yopass-server --help 2>&1 | grep -q -- --memcached
