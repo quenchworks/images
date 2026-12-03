@@ -145,6 +145,11 @@ if [ "${MELANGE_READY:-0}" = 1 ]; then
           v="$(printf '%s\n' "${VERSIONS[@]}" | grep "^$l\." | tail -1)"
           [ -n "$v" ] || { echo "❌ sibling $s has no $l.x version"; exit 1; }
         fi
+        # an app whose sibling must match its own version exactly (trivy-scanner: the trivy it wraps)
+        # names it with sibling_version(), as its CI workflow renders the sibling at the matrix version
+        if declare -F sibling_version >/dev/null && sv="$(sibling_version "$s" "$VERSION")" && [ -n "$sv" ]; then
+          v="$sv"
+        fi
         sed -e "$(render "$v")" melange.yaml > "$sm"
       else
         cp melange.yaml "$sm"
