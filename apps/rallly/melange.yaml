@@ -42,6 +42,10 @@ pipeline:
       export npm_config_fetch_retries=5 npm_config_fetch_retry_maxtimeout=120000 NEXT_TELEMETRY_DISABLED=1
       pnpm install --frozen-lockfile
       pnpm db:generate
+      # one Next worker: the default is one per host core minus one (15 here), which broke the 5 GB gate cap on
+      # umami 3.5.0 (2026-12-02); same setting as apps/sim and apps/umami
+      test "$(grep -c '^  experimental: {$' apps/web/next.config.ts)" = 1 && sed -i 's/^  experimental: {$/  experimental: {\n    cpus: 1,/' apps/web/next.config.ts
+      grep -q 'cpus: 1' apps/web/next.config.ts
       SKIP_ENV_VALIDATION=1 NEXT_PUBLIC_SELF_HOSTED=true NEXT_PUBLIC_APP_VERSION=v${{package.version}} \
         NODE_OPTIONS=--max-old-space-size=6144 pnpm exec turbo run build --filter=@rallly/web
       test -f apps/web/.next/standalone/apps/web/server.js
@@ -78,6 +82,22 @@ pipeline:
       }
       require("./apps/web/server.js");
       JS
+      # cross-spawn 7.1.2: CVE-2026-137199 (CRITICAL, 2026-12-02 scan; CommonJS, same deps). The 7.0.6 copy comes from
+      # the frozen lockfile, so every 7.x copy below 7.1.2 in the shipped tree is swapped for the sha-pinned release.
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/cs.tgz",Buffer.from(b)))' https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.2.tgz
+      echo "0410553aef3843250cad63603c4d808217ac1ed9f16381879b8617696f64c101  /tmp/cs.tgz" | sha256sum -c -
+      rm -rf /tmp/cs && mkdir -p /tmp/cs && tar -xzf /tmp/cs.tgz -C /tmp/cs
+      n=0
+      for x in $(find "$d" -type d -path '*/node_modules/cross-spawn'); do
+        v="$(node -p 'require(process.argv[1]).version' "$x/package.json")"
+        case "$v" in 7.0.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$x/node_modules" ] || mv "$x/node_modules" /tmp/nested
+        rm -rf "$x" && mkdir -p "$x" && cp -a /tmp/cs/package/. "$x/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$x/node_modules"
+        n=$((n+1))
+      done
+      # the standalone trace decides which copies ship; none left means none to fix (the gate's scan checks)
+      echo "cross-spawn 7.0.x copies swapped: $n"
       # drop musl builds (melange would add so:libc.musl) and prebuilds for other OSes and arches
       find "$d" -depth -type d -name '*linuxmusl*' -exec rm -rf {} +
       arch="$(node -p process.arch)"
