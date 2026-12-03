@@ -120,8 +120,13 @@ func (t *T) Start(name string, flags []string, args ...string) {
 	t.Docker(append(append(a, t.Image), args...)...)
 }
 
-// Logs returns a container's combined logs.
-func (t *T) Logs(name string) string { out, _ := docker("logs", name); return out }
+// Logs returns a container's combined logs and its state: a dropped connection alone does not
+// say whether the process exited, crashed (exit 139) or was OOM-killed (137, oom=true).
+func (t *T) Logs(name string) string {
+	out, _ := docker("logs", name)
+	st, _ := docker("inspect", "-f", "state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} {{.State.Error}}", name)
+	return out + "\n[container " + name + "] " + st
+}
 
 // User fails unless the image runs as want (docker inspect Config.User).
 func (t *T) User(want string) string {
