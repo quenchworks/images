@@ -155,7 +155,8 @@ pipeline:
       # AES code that panics. Fail if any other crate starts depending on ring 0.16.
       r16="$(awk '/^\[\[package\]\]/{n=""} /^name = /{n=$3} /"ring 0[.]16/{print n}' Cargo.lock | sort -u | tr -d '"' | tr '\n' ' ')"
       case "$r16" in ""|"scratchstack-aws-signature ") ;; *) echo "ring 0.16 now used by: $r16; revisit vex.openvex.json"; exit 1 ;; esac
-      cargo auditable build --release --locked -p cosmian_kms_server --features non-fips
+      # 4 jobs: one rustc per host core (16 here) broke the 5 GB local gate cap on meilisearch and vector (2026-12-03)
+      cargo auditable build --release --locked --jobs 4 -p cosmian_kms_server --features non-fips
       readelf -S target/release/cosmian_kms | grep -q dep-v0 || { echo "target/release/cosmian_kms has no .dep-v0 section"; exit 1; }
 
       # ---- prove no vendored OpenSSL was fetched or built -------------------
