@@ -50,6 +50,13 @@ pipeline:
       set -eu
       cd warpgate-web
       npm ci --no-audit --no-fund
+      # openapi-generator-cli downloads its jar from Maven Central, which answers CI and this host with 429
+      # (2026-12-02); fetch the same jar from Google's Maven Central mirror, sha1 matched against Central's
+      grep -q '"version": "7.7.0"' openapitools.json
+      node -e 'fetch(process.argv[1]).then(r=>{if(!r.ok)throw new Error(r.status);return r.arrayBuffer()}).then(b=>require("fs").writeFileSync("/tmp/oag.jar",Buffer.from(b)))' \
+        https://maven-central.storage-download.googleapis.com/maven2/org/openapitools/openapi-generator-cli/7.7.0/openapi-generator-cli-7.7.0.jar
+      echo "3a757276c31d249a4f06a14651b1ff1f1a5cf46e110a70adcc4a6a2834f85561  /tmp/oag.jar" | sha256sum -c -
+      install -Dm0644 /tmp/oag.jar node_modules/@openapitools/openapi-generator-cli/versions/7.7.0.jar
       npm run openapi:client:admin
       npm run openapi:client:gateway
       npm run build
