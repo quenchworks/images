@@ -681,6 +681,27 @@ pipeline:
       dest="${{targets.destdir}}"
       app="$dest/opt/n8n"
       install -d "$app"
+      # tar CVE-2026-140231 (GHSA-9hmx-4f52-v64x): tar 7 inflates a whole gzip buffer in one write, without
+      # bound, and the fix exists only in the tar 8 rewrite. The package-import reader hands tar the uploaded
+      # package as one buffer, so gunzip it here with zlib's hard maxOutputLength at n8n's own
+      # maxUncompressedBytes limit: tar then parses only plain tar and its inflate path never runs.
+      r=dist/modules/n8n-packages/io/tar/tar-package-reader.js
+      if [ -f "$r" ]; then
+        node -e '
+          const fs = require("fs"), f = process.argv[1]; let s = fs.readFileSync(f, "utf8");
+          const old = "            parser.end(this.buffer);";
+          if (s.split(old).length !== 2) { console.error("FATAL: " + f + " has no single parser.end(this.buffer)"); process.exit(1); }
+          s = s.replace(old, [
+            "            let input = this.buffer;",
+            "            if (input.length >= 2 && input[0] === 0x1f && input[1] === 0x8b) {",
+            "                try { input = require(\"node:zlib\").gunzipSync(input, { maxOutputLength: maxUncompressedBytes }); }",
+            "                catch { fail(\"Package exceeds the maximum uncompressed size or is not valid gzip\"); return; }",
+            "            }",
+            "            parser.end(input);"].join("\n"));
+          fs.writeFileSync(f, s);' "$r"
+        grep -q 'maxOutputLength: maxUncompressedBytes' "$r"
+        node --check "$r"
+      fi
       # Install the whole app tree (bin/, dist/, package.json, templates/, node_modules/, ...)
       # read-only under /opt/n8n. The server boots via `node bin/n8n start` from this dir.
       # Copy top-level entries individually and SKIP melange's build-output/CI files: CI runs
