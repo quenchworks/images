@@ -1,6 +1,8 @@
 package smoke
 
 import (
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"strings"
 )
@@ -30,6 +32,29 @@ func init() {
 		}
 		if c, body := restDo("POST", base+"/create/secret", "", "", `{"message":"plain text","expiration":3600,"one_time":true}`); c != http.StatusBadRequest {
 			t.Fatalf("a plain-text message got %d %s, want 400", c, body)
+		}
+		// the server checks only the armor block, so a base64 body round-trips through the API; 17.0.0
+		// dropped the Go CLI, so this is the one store-and-read-once check every line gets
+		msg := "-----BEGIN PGP MESSAGE-----\n\n" + base64.StdEncoding.EncodeToString([]byte(secret)) + "\n-----END PGP MESSAGE-----\n"
+		body, _ := json.Marshal(map[string]any{"message": msg, "expiration": 3600, "one_time": true})
+		c, created := restDo("POST", base+"/create/secret", "", "", string(body))
+		var id struct{ Message string }
+		if c != http.StatusOK || json.Unmarshal([]byte(created), &id) != nil || id.Message == "" {
+			t.Fatalf("API store: %d %s", c, created)
+		}
+		if c, got := restDo("GET", base+"/secret/"+id.Message, "", "", ""); c != http.StatusOK || !strings.Contains(got, base64.StdEncoding.EncodeToString([]byte(secret))) {
+			t.Fatalf("API read: %d %s", c, got)
+		}
+		if c, _ := restDo("GET", base+"/secret/"+id.Message, "", "", ""); c == http.StatusOK {
+			t.Fatalf("a second API read of the one-time secret worked")
+		}
+		hasCLI := false
+		for _, h := range t.Entries("usr/bin/yopass") {
+			hasCLI = hasCLI || h.Name == "usr/bin/yopass"
+		}
+		if !hasCLI {
+			t.Logf("smoke test passed (yopass %s: read-only boot on memcached, web UI and version served, plain text refused, secret stored over the API and read once; no Go CLI on this line; user %s)", t.Want, u)
+			return
 		}
 		api := "http://" + name + ":1337"
 		cli := []string{"--network", net, "--entrypoint", "/usr/bin/yopass"}
