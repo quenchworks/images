@@ -161,16 +161,16 @@ pipeline:
         p.overrides=Object.assign(p.overrides||{},{
           "axios":"1.20.0",
           "brace-expansion":"5.0.12",
-          "fast-xml-parser":"5.12.0",      // CVE-2026-126066 (2026-11-12)
+          "fast-xml-parser":"5.12.1",      // CVE-2026-126066 (2026-11-12), CVE-2026-141469 (2026-12-02)
           "ip-address":"10.7.1",
           "nanoid@3":"3.3.18",
           "nanoid@5":"5.1.6",
           "qs":"6.16.1",
           "follow-redirects":"1.16.2",
-          "glob@>=10 <14":"14.0.2",
-          "minimatch@10":"11.0.1",
+          "glob@>=10 <14.0.6":"14.0.6", // CVE-2026-137196 (2026-12-01): 14.0.2 to 14.0.5 too
+          "minimatch@10":"11.0.9",
           "stream-json":"3.7.0",
-          "tar":"7.5.22",
+          "tar":"7.5.22",             // step 4 swaps every tar 7 copy for the 3b backport build
           "uuid":"11.1.1"
         });
         fs.writeFileSync("package.json",JSON.stringify(p,null,2));
@@ -398,6 +398,28 @@ pipeline:
       cp -a "$py" /home/build/stage/opt/runners/
 
   # ---------------------------------------------------------------------------
+  # 3b. tar 7.5.24 + upstream fixes (CVE-2026-140234 to 140252, 2026-12-01): isaacs/node-tar 2b84c67b is
+  #     v7.5.24 plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite
+  #     (0ad611cf). Built from the sha-pinned archive with only its build tools (its test tools are newer
+  #     than npm's 14-day cooldown); step 4 and the npm-fix subpackage swap it over every tar 7 copy.
+  # ---------------------------------------------------------------------------
+  - runs: |
+      set -eu
+      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
+      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
+      rm -rf /tmp/tar-src /tmp/tar-pack && mkdir -p /tmp/tar-src /tmp/tar-pack
+      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      cd /tmp/tar-src
+      node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
+      npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
+      npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
+      npm pack --ignore-scripts --pack-destination /tmp/tar-pack
+      rm -rf /tmp/tar-unpacked && mkdir -p /tmp/tar-unpacked && tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
+      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+
+  # ---------------------------------------------------------------------------
   # 4. Config + assemble into destdir. The launcher reads /etc/n8n-task-runners.json.
   #    We ship a config with the health-check host bound to 0.0.0.0 (so k8s probes
   #    reach 5681/5682) and the code-execution allowlists OPEN (stdlib/external "*",
@@ -410,6 +432,18 @@ pipeline:
       dest="${{targets.destdir}}"
       mkdir -p "$dest"
       cp -a /home/build/stage/. "$dest"/
+      # every tar 7 copy in the app tree gets the 3b build, keeping its nested node_modules
+      n=0
+      for d in $(find "$dest" -type d -path '*/node_modules/tar'); do
+        [ -f "$d/package.json" ] || continue
+        case "$(node -p 'require(process.argv[1]).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
+        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
+        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
+        n=$((n+1))
+      done
+      # the pnpm tree decides which copies ship; none means none to fix (the gate's scan checks)
+      echo "tar 7 copies swapped in the app tree: $n"
       install -d "$dest/etc"
       install -m 0644 "$(pwd)/n8n-task-runners.json" "$dest/etc/n8n-task-runners.json"
       # The py3.13-poetry apk ships poetry as a MODULE only (no /usr/bin/poetry console
@@ -427,11 +461,13 @@ subpackages:
   # Wolfi npm-12 bundles glob 13.0.6 / minimatch 10.2.x (CVE-2026-118773, CVE-2026-118764), fixed
   # only on the next majors and still required by npm 12.2.2. Same overlay as apps/node
   # (quench-node-npm-fix, measured there against npm pack/query/install); the runners ship npm.
+  # glob RETIRED 2026-12-03: npm-12 12.2.3-r1 bundles glob 14.0.6 with path-scurry 3.0.0.
   - name: quench-n8n-npm-fix
-    description: "glob 14 and minimatch 11 over the copies bundled in Wolfi npm-12"
+    description: "minimatch 11 and a backported tar 7 over the copies bundled in Wolfi npm-12"
     dependencies:
       replaces:
         - npm-12
+        - node-gyp
       runtime:
         - npm
     pipeline:
@@ -441,12 +477,9 @@ subpackages:
           NM="$D/usr/lib/node_modules/npm/node_modules"
           mkdir -p "$D/var/lib/db/sbom"
           # <package> <path under npm's node_modules> <version> <sha256 of the registry tarball>.
-          # glob and minimatch replace npm's copies; minimatch 11 adds @isaacs/nonrecursive-glob-match,
-          # and glob 14 needs path-scurry 3, nested under glob so npm's other path-scurry 2 users keep it.
-          FIXES="glob glob 14.0.3 f936d47081e316874bcd0ad9ed38a4275c7a16f5dd3300917231e0030a0acd91
-          minimatch minimatch 11.0.4 b97c503756b43cf21478a99901ff3e4670274aaeb93b5a432de7c93c1a059b88
-          @isaacs/nonrecursive-glob-match @isaacs/nonrecursive-glob-match 1.0.3 9c67e29b5fea7f3736c427cf061c81fa0546f3587f397fa303e46c8dbf8e9998
-          path-scurry glob/node_modules/path-scurry 3.0.0 28d5862f70595973f00d63bb219083d6ed7a28488685a73a1c3340ba55688675"
+          # minimatch replaces npm's copy; minimatch 11 adds @isaacs/nonrecursive-glob-match.
+          FIXES="minimatch minimatch 11.0.9 fc8a4ba8a9ad37a4c8163fc170336bb22514597d247663d148d5435dda60c661
+          @isaacs/nonrecursive-glob-match @isaacs/nonrecursive-glob-match 1.1.0 d8eab172188bcaa83b950160fcd7c0b9dc68f44f7c470660e5d7f4c8a437d658"
           echo "$FIXES" | while read -r name dir ver sha; do
             node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/pkg.tgz",Buffer.from(b)))' "https://registry.npmjs.org/$name/-/${name##*/}-$ver.tgz"
             echo "$sha  /tmp/pkg.tgz" | sha256sum -c -
@@ -456,12 +489,21 @@ subpackages:
             chmod -R a+rX,go-w "$NM/$dir"
             grep -q "\"version\": \"$ver\"" "$NM/$dir/package.json"
           done
+          # tar: CVE-2026-140234 to 140252 (2026-12-01) are fixed in tar 8, a new API npm does not use, and,
+          # untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24 plus 23b36812 (symlink containment),
+          # f351e5b4 (parser framing) and 73b352e0 (small-archive limits), the last commit before the 8.0 rewrite
+          # (0ad611cf). Built once in step 3b of the main pipeline; package.json still says 7.5.24, so
+          # apps/n8n-runners/vex.openvex.json records the backport.
+          rm -rf "$NM/tar" && mkdir -p "$NM/tar"
+          cp -a /tmp/tar-unpacked/package/. "$NM/tar/"
+          chmod -R a+rX,go-w "$NM/tar"
+          grep -q 'linkpath excessively deep' "$NM/tar/dist/commonjs/index.min.js"
+          grep -q "contains '..' after a path portion" "$NM/tar/dist/commonjs/index.min.js"
           # the stale copies this overlay replaces must exist, or the overlay is no longer needed
-          for n in glob minimatch; do test -d "/usr/lib/node_modules/npm/node_modules/$n" || { echo "npm no longer bundles $n; drop it from FIXES"; exit 1; }; done
+          for n in minimatch tar; do test -d "/usr/lib/node_modules/npm/node_modules/$n" || { echo "npm no longer bundles $n; drop it from FIXES"; exit 1; }; done
           src="$(ls /var/lib/db/sbom/npm-12-*.spdx.json)"
           test "$(echo "$src" | wc -l)" = 1
-          WANT="glob 14.0.3
-          minimatch 11.0.4" DESTDIR_="$D" SRC="$src" node -e '
+          fix_spdx='
             const fs = require("fs"), path = require("path");
             const want = Object.fromEntries(process.env.WANT.trim().split("\n").map(l => l.trim().split(/\s+/)));
             const doc = JSON.parse(fs.readFileSync(process.env.SRC, "utf8"));
@@ -473,15 +515,25 @@ subpackages:
               return JSON.parse(JSON.stringify(p).split(p.versionInfo).join(v));
             });
             for (const n of Object.keys(want))
-              if (!hit[n]) throw new Error("npm-12 SPDX lists no stale " + n + ": drop it from WANT, or retire this package");
+              if (!hit[n]) throw new Error(path.basename(process.env.SRC) + " lists no stale " + n + ": drop it from WANT, or retire this package");
             fs.writeFileSync(path.join(process.env.DESTDIR_, "var/lib/db/sbom", path.basename(process.env.SRC)), JSON.stringify(doc, null, 2) + "\n");
             console.log("corrected " + JSON.stringify(hit) + " in " + path.basename(process.env.SRC));
           '
+          WANT="minimatch 11.0.9
+          tar 7.5.24" DESTDIR_="$D" SRC="$src" node -e "$fix_spdx"
+          # node-gyp: npm-12 12.2.3-r1 depends on Wolfi's node-gyp package, which bundles its own tar 7 (7.5.23)
+          G=usr/lib/node_modules/node-gyp/node_modules/tar
+          test -f "/$G/package.json"
+          rm -rf "$D/$G" && mkdir -p "$D/$G" && cp -a "$NM/tar/." "$D/$G/" && chmod -R a+rX,go-w "$D/$G"
+          gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
+          test "$(echo "$gsrc" | wc -l)" = 1
+          WANT="tar 7.5.24" DESTDIR_="$D" SRC="$gsrc" node -e "$fix_spdx"
     test:
       pipeline:
         - runs: |
-            grep -q '"version": "14.0.3"' /usr/lib/node_modules/npm/node_modules/glob/package.json
-            grep -q '"version": "11.0.4"' /usr/lib/node_modules/npm/node_modules/minimatch/package.json
+            grep -q '"version": "14.0.6"' /usr/lib/node_modules/npm/node_modules/glob/package.json
+            grep -q '"version": "11.0.9"' /usr/lib/node_modules/npm/node_modules/minimatch/package.json
+            grep -q 'linkpath excessively deep' /usr/lib/node_modules/npm/node_modules/tar/dist/commonjs/index.min.js
             npm --version
 
 test:
