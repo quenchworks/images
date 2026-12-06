@@ -40,11 +40,12 @@ pipeline:
       # CVE floors (both inside npm's 14-day release cooldown until 2026-11-19, see build.conf):
       # @sveltejs/kit 2.70.4 (CVE-2026-128117; it stays in the pruned tree) and fast-xml-parser 5.12.0
       # (and cookie 0.7.2 under kit only: CVE-2024-47764; other packages keep their own cookie major)
-      jq '.devDependencies["@sveltejs/kit"] = "2.70.4" | (if .dependencies.glob then .dependencies.glob = "14.0.6" else . end) | (if .devDependencies.glob then .devDependencies.glob = "14.0.6" else . end) | .overrides = {"@sveltejs/kit": {".": "2.70.4", "cookie": "0.7.2"}, "fast-xml-parser": "5.12.1", "minimatch@>=11 <11.0.9": "11.0.9", "npm-run-all": {"cross-spawn": "6.0.9"}}' \
+      jq '.devDependencies["@sveltejs/kit"] = "2.70.4" | (if .dependencies.glob then .dependencies.glob = "14.0.6" else . end) | (if .devDependencies.glob then .devDependencies.glob = "14.0.6" else . end) | .overrides = {"@sveltejs/kit": {".": "2.70.4", "cookie": "0.7.2"}, "fast-xml-parser": "5.12.1", "minimatch@>=11 <11.0.10": "11.0.10", "dompurify": "3.5.1", "npm-run-all": {"cross-spawn": "6.0.9"}}' \
         package.json > package.json.new && mv package.json.new package.json
       # cross-spawn 6.0.9 under npm-run-all (CVE-2026-137199, 2026-12-01; CommonJS, same deps): pinned exactly and
-      # exempt from npm 12's 14-day cooldown on this one command (user decision 2026-10-11) until it is 14 days old
-      npm install --no-fund --no-audit --min-release-age-exclude=cross-spawn
+      # exempt from npm 12's 14-day cooldown on this one command (user decision 2026-10-11) until it is 14 days old;
+      # same for dompurify 3.5.1 (CVE-2026-144292/140391, 2026-12-02) and minimatch 11.0.10 (CVE-2026-141514, 2026-11-30)
+      npm install --no-fund --no-audit --min-release-age-exclude=cross-spawn --min-release-age-exclude=dompurify --min-release-age-exclude=minimatch
       # upstream's image without the bundled docs (they need a Redis index job and a second build)
       rm -rf "src/routes/(docs)" .svelte-kit
       npm run build
@@ -62,6 +63,7 @@ pipeline:
       fi
       [ "$(node -p "JSON.parse(require('fs').readFileSync('node_modules/@sveltejs/kit/package.json')).version")" = 2.70.4 ]
       [ "$(node -p "JSON.parse(require('fs').readFileSync('node_modules/fast-xml-parser/package.json')).version")" = 5.12.1 ]
+      if find node_modules -path '*/node_modules/dompurify/package.json' -exec grep -LF '"version": "3.5.1"' {} + 2>/dev/null | grep -q .; then echo "a dompurify below 3.5.1 is left"; exit 1; fi
       # kit 2 pins cookie ^0.6.0 (CVE-2024-47764, fixed 0.7.0); the override is scoped to kit, so no cookie 0.6 may remain
       if find node_modules -path '*/node_modules/cookie/package.json' -exec grep -l '"version": "0\.6\.' {} + 2>/dev/null | grep -q .; then echo "cookie 0.6 left"; exit 1; fi
       node -e 'require("better-sqlite3")(":memory:").prepare("select 1").get(); require("bcrypt"); require("sharp")'
