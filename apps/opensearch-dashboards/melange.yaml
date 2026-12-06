@@ -22,7 +22,6 @@ environment:
       - curl
       - jq
       - ca-certificates-bundle
-      - npm                    # builds the tar backport (see the tar step)
       - nodejs-22              # build-time scripts only; the shipped node comes from our node image below
 
 pipeline:
@@ -116,35 +115,14 @@ pipeline:
       swap node-forge           1.4.4  $R/node-forge/-/node-forge-1.4.4.tgz                      937c17038c0a56146b282bbd8e0790579f454718b27251ce34ba0832b6bec273 1.
       swap strnum               2.5.1  $R/strnum/-/strnum-2.5.1.tgz                              ced67dded4b9d8122292bc5f41e0c5e65fee378c4fb902e3680790abcb1b90bd 2.
       swap is-unsafe            2.0.3  $R/is-unsafe/-/is-unsafe-2.0.3.tgz                        e3e2374d34a8999f03f2ed9aa85c143ef143b259fe130032812ad15583f28a35 2.
-      # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
-      # Fixed in tar 8 (a new API) and, untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24
-      # plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite (0ad611cf).
-      # Built from the sha-pinned archive with only its build tools (its test tools are newer than npm's
-      # 14-day cooldown) and swapped over every tar 7 copy; vex.openvex.json records the backport.
-      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
-      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
-      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
-      rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
-      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
-      ( cd /tmp/tar-src
-        node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
-        npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
-        npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
-        npm pack --ignore-scripts --pack-destination /tmp/tar-pack )
-      tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
-      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
-      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
-      n=0
-      for d in $(find "$dest" -type d -path '*/node_modules/tar'); do
-        [ -f "$d/package.json" ] || continue
-        case "$(node -p 'require(process.argv[1]).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
-        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
-        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
-        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
-        n=$((n+1))
-      done
-      [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
-      echo "tar backport swapped into $n copies"
+      # --- tar: nothing in OpenSearch Dashboards requires it (no require or import of "tar" anywhere in the
+      # installed tree, 2026-12-03); it is a leftover of dev dependencies (archiver, oui, readable-stream). Remove
+      # every copy rather than patch it (CVE-2026-140230/140231 have no 7.x release), and stop if that changes.
+      if grep -rlE --include='*.js' "require\(['\"]tar['\"]\)|from ?['\"]tar['\"]|['\"]tar/[a-z]" "$dest" | grep -v '/node_modules/tar/' | grep -q .; then
+        echo "FATAL: something now requires tar; restore the backport swap"; exit 1
+      fi
+      find "$dest" -type d -path '*/node_modules/tar' -prune -exec rm -rf {} +
+      if find "$dest" -type d -path '*/node_modules/tar' | grep -q .; then echo "FATAL: a tar copy survived"; exit 1; fi
       # linkify-it 3.0.3 -> 5.0.2 (fixed only on 5.x; ansi-to-react, browser code): 5.x needs
       # uc.micro ^2 where the tree holds 1.x, so nest 2.1.0 under each swapped copy.
       swap linkify-it           5.0.2  $R/linkify-it/-/linkify-it-5.0.2.tgz                      f5169c5e5d837b5229180cb7214102d42f5c963f6932f284b608ef9549e927b4
