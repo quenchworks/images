@@ -1,23 +1,13 @@
-# Packages the MLflow Tracking Server onto Wolfi. MLflow is a pure-Python
-# (FastAPI/Flask + Gunicorn/Uvicorn) web app distributed as a pip package, not a
-# binary, there is no Wolfi `mlflow` package, so we install it from PyPI into a
-# virtualenv on a Wolfi python-3.12 base, then harden it on a minimal apko base and
-# gate it 0-CVE with Trivy (which scans the venv's Python packages too). This is the
-# first pure-Python app in the catalog and establishes the venv-on-Wolfi pattern.
+# MLflow Tracking Server: a pip package installed into a venv at /opt/mlflow/venv
+# on Wolfi python-3.12. Trivy scans the venv's packages too.
 #
-# We install `mlflow-skinny` (the lightweight package, WITHOUT the heaviest CVE-prone
-# ML libs scipy/scikit-learn/matplotlib) and add ONLY the modules `mlflow server`
-# actually imports at boot. mlflow-skinny alone is client-only and `mlflow server`
-# crashes on a chain of ModuleNotFoundErrors; the complete minimal server set, found
-# empirically by booting the server until both /health and the experiments API return
-# 200, is: flask, flask-cors, sqlalchemy, alembic (DB schema/migrations for the backend
-# store), gunicorn (the WSGI server `mlflow server` launches), querystring-parser,
-# graphene (GraphQL endpoint), markdown, numpy, pandas (mlflow 3.x's genai scorer job
-# runner imports pandas at startup), huey (3.x background-job runner) and aiohttp. Plus
-# psycopg2-binary (Postgres backend-store driver) and boto3 (S3 artifact store). We do
-# NOT install full `mlflow` (it drags in scipy/scikit-learn/matplotlib, huge image +
-# CVE surface). The venv lives at /opt/mlflow/venv; mlflow-skinny is pinned to the build
-# version so the install matches the catalog version exactly.
+# Uses mlflow-skinny, pinned to the build version, and skips full mlflow, which
+# pulls scipy, scikit-learn and matplotlib. skinny alone is client-only, so this
+# adds what `mlflow server` imports at boot, found by booting until /health and the
+# experiments API return 200: flask, flask-cors, sqlalchemy, alembic, gunicorn,
+# querystring-parser, graphene, markdown, numpy, pandas (3.x genai scorer runner),
+# huey (3.x job runner) and aiohttp. Plus psycopg2-binary (Postgres backend store)
+# and boto3 (S3 artifacts).
 package:
   name: quench-mlflow
   version: __VER__

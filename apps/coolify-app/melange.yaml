@@ -1,37 +1,19 @@
-# Builds the Coolify core application (coolify-app) FROM SOURCE on Wolfi with melange.
+# Coolify core application (PHP 8.4 / Laravel 12 + Livewire, Vite frontend) from
+# source at tag v4.1.2 (commit e7dff30b7c998c301fd91bd169727b90c59ec291).
 #
-# coolify-app is the heavy core of the Coolify wave: a PHP 8.4 / Laravel 12 + Livewire
-# app with a Node 24 / Vite-built frontend. Upstream ships it as
-# ghcr.io/coollabsio/coolify, built FROM serversideup/php:8.4-fpm-nginx-alpine (an
-# Alpine base wiring php-fpm + nginx + s6-overlay together) with the app layered on top.
-# We do NOT inherit that base image -- clean-room rule. We reconstruct the whole runtime
-# from Wolfi packages (php-8.4 + php-8.4-fpm + extensions, QuenchWorks' own nginx,
-# postgresql-18-client, git/git-lfs/openssh-client) in apko.yaml, and build the PHP
-# vendor tree + the Vite assets here from the committed lockfiles at coolify tag v4.1.2.
+# Upstream builds FROM serversideup/php:8.4-fpm-nginx-alpine; we don't inherit it.
+# apko.yaml assembles the runtime from Wolfi (php-8.4, php-fpm, our nginx,
+# postgresql-18-client, git, git-lfs, openssh-client). This package holds the app
+# tree under /var/www/html: vendor/ (composer install --no-dev against
+# composer.lock), public/build/ (npm ci && npm run build), the app source, and an
+# optimized autoloader.
 #
-# Coolify pins coolify v4.1.2 (versions.json) at commit
-# e7dff30b7c998c301fd91bd169727b90c59ec291. This melange package produces the assembled
-# application tree under /var/www/html:
-#   * vendor/         -- `composer install --no-dev --no-scripts` against composer.lock
-#   * public/build/   -- `npm ci && npm run build` (Vite) static assets
-#   * app source      -- app/, bootstrap/, config/, database/, lang/, public/, routes/,
-#                        storage/, templates/, resources/views/, artisan, openapi.yaml,
-#                        changelogs/, composer.json, composer.lock
-#   * optimized autoloader -- `composer dump-autoload --optimize`
-# plus the supervisor wiring (see below) and the runtime config files.
-#
-# SUPERVISOR CHOICE -- supervisord, NOT s6-overlay. Upstream uses s6-overlay, but
-# s6-overlay (the s6-rc service runtime: s6-svscan, s6-rc, with-contenv, execlineb -P,
-# the /etc/s6-overlay/s6-rc.d layout) is NOT packaged in Wolfi -- Wolfi only has the
-# lower-level `s6` + `execline` libraries, not the overlay's init/supervision tree or
-# its CVE-tracked release apk. Vendoring the s6-overlay release tarball would reintroduce
-# an untracked upstream binary blob (exactly what the clean-room/0-CVE posture forbids).
-# Wolfi DOES ship `supervisor` (supervisord, CVE-tracked), which maps cleanly onto the
-# same service model. We port the 6 upstream s6 services + php-fpm + nginx to supervisord
-# programs and reproduce the s6 ordering with a one-shot bootstrap (db-migration ->
-# init-seeder -> init-script, gated on DB availability) followed by the long-running
-# workers (scheduler-worker, horizon, nightwatch-agent) + php-fpm + nginx. nightwatch is
-# disabled by default (NIGHTWATCH_ENABLED).
+# supervisord instead of s6-overlay: Wolfi packages only s6 and execline, not the
+# overlay, and vendoring its tarball would ship an untracked binary. The six s6
+# services plus php-fpm and nginx become supervisord programs. A one-shot bootstrap
+# (db-migration, init-seeder, init-script, gated on the DB) runs first, then the
+# workers (scheduler-worker, horizon, nightwatch-agent). nightwatch is off by
+# default (NIGHTWATCH_ENABLED).
 package:
   name: quench-coolify-app
   version: __VER__

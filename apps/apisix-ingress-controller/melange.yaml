@@ -1,28 +1,16 @@
-# Builds the Apache APISIX Ingress Controller from the official ASF source release
-# onto Wolfi. Single static Go binary, no CGO (upstream's own Makefile builds with
-# CGO_ENABLED=0; its distroless/cc base is habit, not a requirement).
+# Apache APISIX Ingress Controller from the ASF source release: one static Go
+# binary, CGO off as in upstream's Makefile.
 #
-# main package: cmd/main.go (module github.com/apache/apisix-ingress-controller).
-# Deps are NOT vendored in the release tarball, so the build resolves them from the
-# module proxy with -mod=mod, exactly like upstream's `make build`.
+# Package cmd/main.go. The tarball vendors nothing, so -mod=mod resolves deps as
+# `make build` does. The four -X symbols are upstream's GO_LDFLAGS (VERSYM,
+# GITSHASYM, BUILDOSSYM, MINK8SVERSYM); version.Short() embeds the git sha, so
+# leaving one unset corrupts `--version`.
 #
-# The four -X symbols are upstream's GO_LDFLAGS verbatim (Makefile VERSYM /
-# GITSHASYM / BUILDOSSYM / MINK8SVERSYM), so `apisix-ingress-controller version
-# --long` reports the real release, the real tag commit and the Kubernetes floor
-# instead of empty strings. version.Short() is "<ver>-<gitsha>-<goversion>", so
-# leaving the revision unset would also corrupt `--version`.
+# No golang.org/x float needed: 2.2.0 already resolves fixed x/net, x/text,
+# x/crypto, x/sys, grpc and cel-go.
 #
-# No golang.org/x/* float is needed: 2.2.0 shipped "chore(deps): upgrade
-# dependencies flagged by security advisories" and already resolves x/net v0.56.0,
-# x/text v0.40.0, x/crypto v0.54.0, x/sys v0.47.0, grpc v1.82.1, cel-go v0.29.0.
-# A comprehensive trivy scan of a locally built binary reported ZERO module
-# findings; the only findings were stdlib CVEs of the local go1.26.5 toolchain,
-# all fixed in 1.26.6 = Wolfi's go-1.26 (pinned below).
-#
-# NOTE for the chart: upstream runs this controller with an `adc` SIDECAR
-# (ghcr.io/api7/adc, pinned at 0.27.1 by this release) sharing a Unix socket; the
-# controller reaches it via ADC_SERVER_URL. adc is a SEPARATE image and is not
-# bundled here.
+# The chart runs this with an adc sidecar (ghcr.io/api7/adc, 0.27.1 for this
+# release) over a Unix socket via ADC_SERVER_URL. adc is a separate image.
 package:
   name: quench-apisix-ingress-controller
   version: __VER__
