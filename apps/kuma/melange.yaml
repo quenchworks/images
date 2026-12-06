@@ -1,31 +1,9 @@
-# Builds Kuma (kumahq/kuma) from source onto Wolfi. Kuma is a CNCF service-mesh
-# control plane. We build two static Go binaries with CGO disabled (matching
-# upstream mk/build.mk GOENV=CGO_ENABLED=0, GOFLAGS=-trimpath):
-#   kuma-cp   -- the control plane. It go:embeds the Kuma GUI, which is already
-#                PRE-BUILT and vendored in the release tarball at
-#                app/kuma-ui/pkg/resources/data/** (see fs.go: `//go:embed
-#                data/* data/assets/*`, no build tag). So NO Node/pnpm toolchain
-#                is needed -- a plain `go build ./app/kuma-cp` bakes in the UI.
-#   kumactl   -- the CLI.
-# kuma-dp is intentionally NOT shipped: it is the data-plane sidecar and only
-# does anything paired with an Envoy binary (fetched at runtime by upstream from
-# kumahq/envoy-builds), which this control-plane image does not bundle. A
-# data-plane image is a separate concern.
-#
-# Version is stamped via -X on github.com/kumahq/kuma/<major>/pkg/version (read from go.mod) so
-# `kuma-cp version` / `kumactl version` report the real release (mirrors upstream
-# mk/build.mk LD_FLAGS). Envoy compat version is a plain string constant from
-# mk/dev.mk (ENVOY_VERSION, read at build time); it only affects the reported build info.
-#
-# go.mod now requires go >= 1.27, so this builds with go-1.27. Building on
-# go-1.26 failed with "go.mod requires go >= 1.27 (running go 1.26.8;
-# GOTOOLCHAIN=local)" -- GOTOOLCHAIN=local is deliberate, it stops go from
-# silently downloading a toolchain, so the pinned package has to be new enough.
-# stdlib CVE advisories) and GOTOOLCHAIN=local so the go.mod toolchain directive
-# does not trigger a download. GOFLAGS=-mod=mod lets the module graph resolve any
-# patched transitive deps. Output is a signed APK in Quenchworks' own repo; no
-# upstream distro binaries. Image-only (no chart). Upstream tags carry a "v"
-# prefix; the stamped version is the bare X.Y.Z.
+# Kuma from source: kuma-cp (control plane) and kumactl, static Go (CGO off, -trimpath, as
+# upstream's mk/build.mk). kuma-cp go:embeds the GUI, which the release tarball already vendors
+# prebuilt, so no Node toolchain. kuma-dp is not shipped: it needs an Envoy this image does not
+# bundle. Version on github.com/kumahq/kuma/<major>/pkg/version; the Envoy compat string comes
+# from mk/dev.mk and only affects build info. Image only. GOTOOLCHAIN=local, so the go package
+# must satisfy go.mod's go directive.
 package:
   name: quench-kuma
   version: __VER__

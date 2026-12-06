@@ -1,30 +1,10 @@
-# Builds Woodpecker CI (woodpecker-ci/woodpecker) from source onto Wolfi. Ships
-# three binaries: woodpecker-server, woodpecker-agent, woodpecker-cli. Output is a
-# signed APK in Quenchworks' own repo. No upstream distro binaries. Image-only
-# (a CI engine, no chart).
-#
-# Woodpecker is a Go backend with a Vite/Vue 3 web UI that the SERVER embeds via
-# go:embed (`//go:embed all:dist/*` in web/web.go). The source tag does NOT ship
-# web/dist -- the UI must be built first. So we reproduce upstream's own asset
-# pipeline (Makefile `build-ui`): pnpm install --frozen-lockfile + pnpm build in
-# web/, which emits web/dist/** that the go build then embeds. `pnpm build` runs
-# `vite build --base=/BASE_PATH`; that /BASE_PATH placeholder is REQUIRED -- the
-# server rewrites it at serve time for sub-path deployments -- so we run the real
-# `pnpm build`, not a bare `vite build`. Node/pnpm live ONLY in the build sandbox;
-# the runtime image carries no JS toolchain, so Node never enters the Trivy scan.
-#
-# CGO: the SERVER is built with CGO_ENABLED=1. Woodpecker's default database is
-# SQLite via mattn/go-sqlite3, whose driver is registered only under the `cgo`
-# build tag (server/store/datastore/init_cgo.go); a CGO_ENABLED=0 server drops
-# SQLite entirely (init.go keeps only mysql+postgres). gcc comes from build-base;
-# the server is glibc-linked (runtime deps glibc + libgcc, mirroring apps/dex).
-# The AGENT and CLI need no cgo, so they are built CGO_ENABLED=0 (fully static).
-#
-# go.mod declares go 1.26.0; we build with go-1.26 (newest, clears stdlib CVE
-# advisories) and GOTOOLCHAIN=local so the go.mod directive triggers no toolchain
-# download. GOFLAGS=-mod=mod lets the module graph resolve any patched deps.
-# The generated openapi package (cmd/server/openapi/docs.go) and grpc proto stubs
-# already ship in the tag, so no `go generate`/swag/protoc is needed.
+# Woodpecker CI from source: woodpecker-server, woodpecker-agent, woodpecker-cli. Image only.
+# The server go:embeds web/dist, which the tag lacks, so upstream's `pnpm build` runs first; it
+# must be the real script, since vite's --base=/BASE_PATH placeholder is rewritten by the server
+# for sub-path deployments. Node/pnpm are build-only.
+# The server is built with CGO (glibc): the SQLite driver registers only under the cgo tag, and a
+# CGO-off server silently drops SQLite. Agent and CLI are static. The openapi docs and grpc stubs
+# ship in the tag, so no go generate.
 package:
   name: quench-woodpecker
   version: __VER__

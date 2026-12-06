@@ -1,30 +1,9 @@
-# Builds Vector (high-performance observability data pipeline for logs/metrics) FROM
-# SOURCE on Wolfi with melange. Vector is a Rust project (large Cargo workspace);
-# upstream bumps its rust-toolchain.toml MSRV to 1.95 as of 0.57.0, so we build with
-# Wolfi's rust-1.95 toolchain (also satisfies the older 0.55/0.56 in the matrix). Built
-# from source (not an upstream binary) so the
-# Trivy scan attributes the vendored crates correctly and we can `cargo update` to
-# clear any fixable CVE.
-#
-# Build deps mirror upstream's build environment: protobuf-dev (protoc) for the
-# Protocol Buffers codegen used by the `api` (gRPC) and several components
-# (opentelemetry, vector source/sink), cmake + clang + lld for the native deps, plus
-# build-base. OpenSSL is provided by Wolfi's openssl-dev (we do NOT use the vendored
-# openssl-src path -- using Wolfi's system OpenSSL keeps the crypto stack on Wolfi's
-# patched, CVE-tracked library rather than a frozen vendored copy).
-#
-# FEATURE SET (documented trim): Vector's full `default` feature (`enable-unix`)
-# pulls in EVERY source/transform/sink, including kafka (librdkafka via cmake + SASL +
-# optional GSSAPI/Kerberos), pulsar, nats, the AWS/GCP/Azure SDK sinks, mongodb and
-# postgres metrics, journald and dnstap. Those bloat the build massively and drag in
-# native crypto/auth stacks (sasl/gssapi/krb5) that are a recurring CVE source. We
-# therefore build with `--no-default-features` and a CURATED feature set covering the
-# common observability sources/transforms/sinks plus the API -- pure-Rust components
-# only, no kafka/pulsar/nats/mongodb/cloud-SDK natives. The API (GraphQL + /health on
-# 8686) is included so the chart can probe health. VRL stdlib is included so the
-# `remap` transform works. Trimmed-out components (kafka, pulsar, nats, aws_*, gcp_*,
-# azure_*, mongodb_metrics, postgresql_metrics, journald, dnstap, docker_logs,
-# kubernetes_logs) can be re-added later per-component if a chart needs them.
+# Vector (Rust) from source on Wolfi's rust package matching upstream's MSRV. Build deps follow
+# upstream: protoc, cmake/clang/lld; OpenSSL from Wolfi's openssl-dev, not the vendored openssl-src.
+# --no-default-features with a curated pure-Rust feature set: the default pulls kafka (librdkafka,
+# SASL/GSSAPI), pulsar, nats, the cloud SDK sinks, mongodb/postgres metrics, journald and dnstap,
+# whose native auth stacks are a recurring CVE source. The API (GraphQL and /health on 8686) and
+# the VRL stdlib stay in. Add components back per chart need.
 package:
   name: quench-vector
   version: __VER__
