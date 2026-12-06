@@ -1,30 +1,8 @@
-# Builds Gitness (harness/gitness) from source onto Wolfi. Gitness is an
-# all-in-one self-hosted Git + CI/CD server: a Go backend that go:embeds a React
-# web UI (web/dist.go -> `//go:embed dist/*`). The source tag ships web/ but NOT
-# web/dist (the UI is not pre-built), so we reproduce upstream's own asset pipeline
-# (Dockerfile: `node:16` + `yarn && yarn build`) inside the build sandbox:
-#   web: yarn install --frozen-lockfile + yarn build -> web/dist/**
-#   go build -> web/dist.go's `//go:embed dist/*` picks up the compiled UI.
-# Node/yarn live ONLY in the build sandbox; the runtime image carries no JS
-# toolchain, so Node never enters the Trivy scan surface. We use nodejs-16 to match
-# upstream's node:16 exactly (the webpack 5.58 build predates the OpenSSL 3 fix, so
-# newer Node needs --openssl-legacy-provider; matching the upstream major sidesteps
-# that entirely).
-#
-# CGO: the default DB driver is sqlite via github.com/mattn/go-sqlite3, which is a
-# cgo package -- so unlike the pure-Go images here this build sets CGO_ENABLED=1
-# (build-base provides gcc + glibc-dev). The result is a glibc-dynamic binary;
-# melange auto-detects its SONAME deps (libc.so.6, libgcc_s) and the runtime image
-# is glibc-based, so no static musl cross-compile (upstream's arm64 dance) is
-# needed. Gitness also shells out to the `git` binary at runtime
-# (git/command/command.go: GitExecutable = "git"), so `git` is a runtime dependency.
-#
-# go.mod declares go 1.25.8; we build with go-1.26 (newest, clears stdlib CVE
-# advisories) and GOTOOLCHAIN=local so the go.mod directive does not trigger a
-# toolchain download. GOFLAGS=-mod=mod lets the module graph resolve patched deps.
-# The version is stamped via -X into github.com/harness/gitness/version
-# {major,minor,patch} + GitCommit, mirroring upstream's release ldflags, so
-# `gitness --version` reports the real release.
+# Gitness from source: the Go server go:embeds web/dist, which the tag lacks, so upstream's
+# `yarn && yarn build` runs first on nodejs-16 (its webpack 5.58 predates the OpenSSL 3 fix and
+# newer Node would need --openssl-legacy-provider); build-only.
+# CGO on for mattn/go-sqlite3 (glibc-dynamic). git is a runtime dependency: the server shells out
+# to it. Version via -X on github.com/harness/gitness/version.
 package:
   name: quench-gitness
   version: __VER__

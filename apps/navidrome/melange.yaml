@@ -1,30 +1,11 @@
-# Builds Navidrome (navidrome/navidrome) from source onto Wolfi. Navidrome is a
-# self-hosted music server and streamer: a Go backend that go:embeds a React web
-# UI. Image-only (a server, no chart). GPL-3.0-only.
-#
-# TWO-STAGE build, both stages run ONLY in the sandbox so no JS/C toolchain
-# leaks into the runtime scan surface:
-#   1. Web UI: `ui/embed.go` embeds `build/*` (`//go:embed build/*`), but the tag
-#      ships no pre-built UI, so we reproduce upstream's `make buildjs`:
-#      `npm ci` (which runs the postinstall workbox step) + `vite build` ->
-#      ui/build/index.html. Node/npm live ONLY in the build sandbox.
-#   2. Go binary: the SQLite driver is mattn/go-sqlite3 (CGO), so CGO_ENABLED=1
-#      and the C SQLite amalgamation is compiled in and STATICALLY linked against
-#      musl (build-base) via -extldflags "-static -latomic" -- a self-contained
-#      static binary, so the runtime image carries no libc (mirrors upstream's
-#      "standalone distribution" build in their Dockerfile). Build tags
-#      netgo,sqlite_fts5 match upstream (netgo = pure-Go resolver, sqlite_fts5 =
-#      full-text search). zlib is linked in (upstream pulls zlib-dev), so
-#      zlib-dev + zlib-static are present for the static link.
-#
-# go.mod now requires go >= 1.27, so this builds with go-1.27. Building on
-# go-1.26 failed with "go.mod requires go >= 1.27 (running go 1.26.8;
-# GOTOOLCHAIN=local)" -- GOTOOLCHAIN=local is deliberate, it stops go from
-# silently downloading a toolchain, so the pinned package has to be new enough.
-# toolchain is fetched. Version is stamped via -X on consts.gitTag (kept with the
-# "v" prefix; upstream trims it at runtime) and consts.gitSha (non-empty, else
-# the reported version is "dev"). The GitHub archive is not a git checkout, so
-# gitSha falls back to "release".
+# Navidrome from source; image only, GPL-3.0-only.
+#   1. UI: ui/embed.go embeds build/*, which the tag lacks, so upstream's `make buildjs` (npm ci,
+#      vite build) runs first; build-only.
+#   2. Go: mattn/go-sqlite3 needs CGO; SQLite and zlib are linked statically
+#      (-extldflags "-static -latomic"), tags netgo,sqlite_fts5, as upstream's standalone build.
+# Version via -X on consts.gitTag (with the v; upstream trims it) and consts.gitSha (non-empty or
+# the version reads "dev"; the archive has no git, so it is "release"). GOTOOLCHAIN=local, so the
+# go package must satisfy go.mod.
 package:
   name: quench-navidrome
   version: __VER__
