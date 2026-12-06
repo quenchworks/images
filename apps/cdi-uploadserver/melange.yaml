@@ -60,6 +60,11 @@ pipeline:
       export GOTOOLCHAIN=local GOFLAGS=-mod=mod GOWORK=off CGO_ENABLED=1
       bad="$(go list -deps ./cmd/cdi-uploadserver | grep '^github.com/docker/docker/' | grep -v '^github.com/docker/docker/api/types/versions$' || true)"
       [ -z "$bad" ] || { echo "docker/docker packages beyond api/types/versions are linked, the VEX no longer holds: $bad"; exit 1; }
+  - name: Guard the docker VEX (no daemon or libnetwork code may link)
+    runs: |
+      if grep -rlE '(docker/docker|moby/moby)/(daemon|libnetwork)[./]' "${{targets.destdir}}"; then
+        echo "Moby daemon or libnetwork code is linked: CVE-2026-92542 applies, drop the VEX"; exit 1
+      fi
 
 test:
   pipeline:
