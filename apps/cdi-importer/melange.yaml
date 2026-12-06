@@ -83,16 +83,24 @@ pipeline:
       done
       LDFLAGS="-s -w -X kubevirt.io/containerized-data-importer/pkg/version.gitVersion=v${{package.version}} -X kubevirt.io/containerized-data-importer/pkg/version.gitTreeState=clean"
       mkdir -p "${{targets.destdir}}/usr/bin"
-      # cgo throughout: the importer and the source-update poller link libnbd
-      for c in cmd/cdi-importer cmd/ovirt-populator cmd/openstack-populator tools/cdi-containerimage-server tools/cdi-image-size-detection tools/cdi-source-update-poller; do
+      # cgo throughout: the importer and the source-update poller link libnbd.
+      # 1.67 replaced tools/cdi-containerimage-server with tools/cdi-env-extractor in the importer image.
+      t=tools/cdi-env-extractor; [ -d "$t" ] || t=tools/cdi-containerimage-server
+      for c in cmd/cdi-importer cmd/ovirt-populator cmd/openstack-populator $t tools/cdi-image-size-detection tools/cdi-source-update-poller; do
         CGO_ENABLED=1 go build -trimpath -ldflags "$LDFLAGS" -o "${{targets.destdir}}/usr/bin/${c##*/}" ./$c
       done
 
   - name: Guard the docker/docker VEX (only api/types/versions may link)
     runs: |
       export GOTOOLCHAIN=local GOFLAGS=-mod=mod GOWORK=off CGO_ENABLED=1
-      bad="$(go list -deps ./cmd/cdi-importer ./tools/cdi-source-update-poller ./tools/cdi-containerimage-server ./tools/cdi-image-size-detection ./cmd/ovirt-populator ./cmd/openstack-populator | sort -u | grep '^github.com/docker/docker/' | grep -v '^github.com/docker/docker/api/types/versions$' || true)"
+      t=tools/cdi-env-extractor; [ -d "$t" ] || t=tools/cdi-containerimage-server
+      bad="$(go list -deps ./cmd/cdi-importer ./tools/cdi-source-update-poller ./$t ./tools/cdi-image-size-detection ./cmd/ovirt-populator ./cmd/openstack-populator | sort -u | grep '^github.com/docker/docker/' | grep -v '^github.com/docker/docker/api/types/versions$' || true)"
       [ -z "$bad" ] || { echo "docker/docker packages beyond api/types/versions are linked, the VEX no longer holds: $bad"; exit 1; }
+  - name: Guard the docker VEX (no daemon or libnetwork code may link)
+    runs: |
+      if grep -rlE '(docker/docker|moby/moby)/(daemon|libnetwork)[./]' "${{targets.destdir}}"; then
+        echo "Moby daemon or libnetwork code is linked: CVE-2026-92542 applies, drop the VEX"; exit 1
+      fi
 
 test:
   pipeline:
