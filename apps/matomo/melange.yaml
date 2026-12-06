@@ -247,6 +247,8 @@ pipeline:
       		swap(os.Args[2], "twig/twig", os.Args[3], os.Args[4], []string{`'Twig\\`, "twig/twig/src"}, "twig/twig/src")
       	case "hf":
       		swap(os.Args[2], "symfony/http-foundation", os.Args[3], os.Args[4], []string{"/symfony/http-foundation/"}, "/symfony/http-foundation")
+      	case "hk":
+      		swap(os.Args[2], "symfony/http-kernel", os.Args[3], os.Args[4], []string{"/symfony/http-kernel/"}, "/symfony/http-kernel")
       	case "lock":
       		lock(os.Args[2], os.Args[3])
       	default:
@@ -297,6 +299,31 @@ pipeline:
       # then rewrite installed.php, the inventory the scan composer.lock comes from.
       go run /tmp/matomo-vendor.go hf "$app" "$HF_VER" "$HF_REF"
       grep -q "'pretty_version' => 'v${HF_VER}'" "$app/vendor/composer/installed.php"
+
+  - name: Replace the vendored symfony/http-kernel with 5.4.56 (0-CVE gate)
+    runs: |
+      set -eu
+      app="${{targets.destdir}}/var/www/html"
+      # CVE-2026-123339 / GHSA-wg5q-m2ww-f3c9 (inline fragments trust forwarded headers) is fixed
+      # in 5.4.56 on Matomo's own 5.4 line. Same source swap as http-foundation above; 5.4.56
+      # requires http-foundation ^5.4.21|^6.2.7, so the 6.4 swap stays coherent.
+      HK_VER=5.4.56
+      HK_SHA=78435dbba5583b5238a83c2910231f9c75d01bd143e0b272c57f69d1252164fc
+      HK_REF=fcbb6e3da7b4a7ba9272010c3016008f2f0775f6
+      cd "$(mktemp -d)"
+      curl -fsSL -o hk.tar.gz \
+        "https://github.com/symfony/http-kernel/archive/refs/tags/v${HK_VER}.tar.gz"
+      echo "${HK_SHA}  hk.tar.gz" | sha256sum -c -
+      tar xzf hk.tar.gz
+      src="$PWD/http-kernel-${HK_VER}"
+      grep -q "VERSION = '${HK_VER}'" "$src/Kernel.php"
+      dst="$app/vendor/symfony/http-kernel"
+      test -f "$dst/Kernel.php"   # fail loudly if Matomo stops vendoring it
+      rm -rf "$dst"
+      cp -a "$src" "$dst"
+      rm -rf "$dst/Tests"
+      go run /tmp/matomo-vendor.go hk "$app" "$HK_VER" "$HK_REF"
+      grep -q "'pretty_version' => 'v${HK_VER}'" "$app/vendor/composer/installed.php"
 
   - name: Emit composer.lock from vendor/composer/installed.php (makes the vendored PHP deps scannable)
     runs: |
