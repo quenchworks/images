@@ -67,6 +67,11 @@ pipeline:
         -ldflags "-s -w -X github.com/tinyauthapp/tinyauth/internal/model.Version=v${{package.version}}" \
         -o "${{targets.destdir}}/usr/bin/tinyauth" ./cmd/tinyauth
       "${{targets.destdir}}/usr/bin/tinyauth" version 2>&1 | grep -F "${{package.version}}"
+  - name: Guard the docker VEX (no daemon or libnetwork code may link)
+    runs: |
+      if grep -rlE '(docker/docker|moby/moby)/(daemon|libnetwork)[./]' "${{targets.destdir}}"; then
+        echo "Moby daemon or libnetwork code is linked: CVE-2026-92542 applies, drop the VEX"; exit 1
+      fi
 
 test:
   pipeline:
