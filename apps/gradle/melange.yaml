@@ -1,25 +1,8 @@
-# Repackages Wolfi's own `gradle-9` apk, patching the bundled jackson ONLY when
-# Wolfi still ships the vulnerable line. Wolfi's gradle-9 shipped
-# jackson-databind-2.18.8.jar under lib/ -> CVE-2026-54515 (MEDIUM, fixed in
-# jackson 2.18.9), so this recipe swapped every bundled jackson-*-2.18.8.jar for
-# the coordinated 2.18.9 release from Maven Central (sha256-pinned) and rewrote
-# Gradle's module descriptor sidecars (lib/<mod>.properties: alias.version +
-# jarFile). Clean-room-consistent: the gradle bits are Wolfi's, the jackson jars
-# are Maven Central's official artifacts. The Trivy gate still applies in full.
-#
-# 2026-08-31: the swap is now CONDITIONAL on 2.18.8 actually being bundled, and
-# that is a correctness fix, not tidying. gradle-9 9.7.1-r0 bundles jackson
-# 2.22.x -- Wolfi finally rebuilt against a fixed line. The unconditional swap
-# would then have found no 2.18.8 jar to remove and no 2.18.8 string to sed, so
-# it would have ADDED 2.18.9 jars ALONGSIDE the bundled 2.22 ones: two jackson
-# versions on Gradle's classpath, with step (3)'s "did any 2.18.8 survive" check
-# still reporting clean. Same silent-downgrade shape as a stale `go get mod@vX`
-# float pin. If a future Wolfi line is vulnerable again, the Trivy gate says so
-# rather than this recipe guessing a swap for a line it was never derived for.
-#
-# TEMPLATE NOTE: __VER__ (gradle X.Y.Z, the image tag), __GRADLEVER__ (the exact
-# Wolfi gradle-9 apk pin), and __JDKVER__ (JDK LTS) are substituted by
-# build.conf render() before the build.
+# Repackages Wolfi's gradle-9 apk, swapping the bundled jackson jars for a fixed release from Maven
+# Central (sha256-pinned, lib/<mod>.properties rewritten) only when the vulnerable line is actually
+# bundled. The condition matters: once Wolfi bundled a fixed jackson, an unconditional swap would
+# have added the old-line jars beside the new ones, two jacksons on the classpath, while the
+# survivor check still read clean. __GRADLEVER__ pins the exact apk; __JDKVER__ is the JDK LTS.
 package:
   name: quench-gradle
   version: __VER__
