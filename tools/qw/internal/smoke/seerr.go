@@ -38,7 +38,7 @@ func init() {
 	// glob 14); first-run setup signs the admin in through a fake Jellyfin (a wrong Jellyfin password is refused),
 	// the setup is finished, and after a restart the admin signs in again with the stored server settings.
 	register("seerr", func(t *T) {
-		const base = "http://127.0.0.1:18091"
+		const base = "http://127.0.0.1:18191"
 		u := t.User("1001")
 		net := t.Name("net")
 		t.Docker("network", "create", net)
@@ -50,7 +50,7 @@ func init() {
 		t.Docker("volume", "create", vol)
 		t.Cleanup(func() { docker("volume", "rm", vol) })
 		flags := []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "--tmpfs", "/app/.next/cache:rw,uid=1001,gid=1001",
-			"--network", net, "-v", vol + ":/app/config", "-p", "127.0.0.1:18091:5055"}
+			"--network", net, "-v", vol + ":/app/config", "-p", "127.0.0.1:18191:5055"}
 		start := func(name string) {
 			t.Start(name, flags)
 			for i := 0; i < 90; i++ {
