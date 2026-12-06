@@ -1,42 +1,12 @@
-# SHADOW APK. This recipe does NOT build the Jenkins agent -- that still comes
-# straight from Wolfi's `jenkins-docker-agent-openjdk-21` + `jenkins-remoting`
-# apks (apko.yaml). It builds ONE replacement package: git-lfs, from upstream
-# source at v3.7.1, with the golang.org/x/* family floated past
-# CVE-2026-46600 (HIGH, DoS in golang.org/x/net/dns/dnsmessage; x/net
-# v0.55.0 -> 0.56.0).
-#
-# WHY A SHADOW PACKAGE AND NOT `- git-lfs` DROPPED FROM apko.yaml
-# apps/argocd and apps/coolify-app hit the same CVE and simply omit the apk
-# (coolify-app rebuilds the binary into its own package). That is not available
-# here: `jenkins-docker-agent-openjdk-21` hard-depends on `jenkins-utils`, whose
-# APKINDEX line is `D: bash ... git git-lfs glibc-locale-en ...` -- an UNPINNED
-# hard dependency. apko cannot drop a transitive dep, so git-lfs is in the image
-# whether we ask for it or not, and Wolfi's newest git-lfs IS the vulnerable one
-# (3.7.1-r21; r17..r21 are the last five revisions in the live x86_64 APKINDEX,
-# all built against x/net v0.55.0, and Wolfi's secdb carries no fixed revision).
-#
-# So we publish our OWN package under the SAME NAME at the NEXT revision --
-# git-lfs 3.7.1-r22 -- into the local melange repo, and apko.yaml asks for
-# `git-lfs@local`. Same name means no file conflict and no
-# `replaces:`/`provides:` juggling: only ONE package can own /usr/bin/git-lfs,
-# and because it is the same name, that one package ALSO satisfies
-# jenkins-utils's bare `git-lfs` dependency -- Wolfi's r21 is never fetched.
-#
-# THE `@local` TAG IS REQUIRED. Measured 2026-08-27: with a bare `- git-lfs`,
-# betting on r22 > r21, apko installed Wolfi's `git-lfs (3.7.1-r21)` anyway --
-# apko's resolver does not just take the highest version across repositories. The
-# repository pin is what makes ours win. So the higher epoch is necessary but not
-# sufficient; keep both.
-#
-# NOT self-expiring, therefore: when Wolfi ships a git-lfs built against x/net
-# >= 0.56.0, this file must be DELETED by hand and apko.yaml reverted (drop
-# `git-lfs@local`, the `@local` repo and the melange.rsa.pub keyring entry), and
-# the workflow returned to apko-only. build.conf records that unblock condition.
-#
-# The float below is a FLOOR, not a pin -- see docs/go-module-float.md. The
-# pipeline asserts the floor reached the SHIPPED BINARY, so a `go mod tidy` that
-# drops the requirement, or an upstream `replace` that shadows it, fails the
-# build instead of shipping quietly.
+# Shadow apk: the agent itself comes from Wolfi (apko.yaml); this builds only git-lfs from upstream
+# source with the golang.org/x family floored. jenkins-utils hard-depends on an unpinned git-lfs,
+# so it lands in the image regardless, and Wolfi's build carried a fixable x/net advisory.
+# Our package keeps the same name at the next revision, so it owns /usr/bin/git-lfs and satisfies
+# jenkins-utils's dependency. apko.yaml must ask for git-lfs@local: with a bare git-lfs, apko
+# still picked Wolfi's lower revision; the repository pin is what makes ours win.
+# Not self-expiring: when Wolfi's git-lfs is built on a fixed x/net, delete this file and revert
+# apko.yaml (git-lfs@local, the @local repo, the melange key). The pipeline asserts the floor
+# reached the shipped binary.
 package:
   name: git-lfs
   version: 3.8.1

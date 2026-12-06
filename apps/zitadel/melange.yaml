@@ -1,38 +1,13 @@
-# Packages ZITADEL onto Wolfi with a FULL from-source build (server + embedded console).
-#
-# ZITADEL is a Go IAM/OIDC server whose Angular management console is baked into the
-# binary via `//go:embed static` (internal/api/ui/console). Upstream's OWN prebuilt
-# release binary bakes a stale Go stdlib + gorilla/csrf that Trivy flags as fixable, so
-# to reach the 0-CVE gate we build the server FROM SOURCE on go-1.26 with those deps
-# bumped -- but the release *source* tarball GITIGNORES all generated code, so a naive
-# `go build .` fails (self-packages like pkg/grpc/*/v2beta don't exist). This recipe
-# therefore reproduces upstream's ENTIRE codegen pipeline (documented in apps/api/
-# project.json + console/project.json) inside the sandbox before building:
-#
-#   1. go install the pinned buf + protoc-gen-* toolchain (incl. ZITADEL's two in-repo
-#      plugins protoc-gen-authoption / protoc-gen-zitadel) into .artifacts/bin.
-#   2. `buf generate` -> the gRPC/OpenAPI Go stubs, copied into pkg/grpc + openapi/v2
-#      (buf pulls its BSR deps from buf.build via the committed proto/buf.lock).
-#   3. statik-embed the login-v1 static resources (after building their SCSS -> CSS with
-#      dart-sass) + notification templates, and generate the asset routes.
-#   4. Build the Angular console: generate the @zitadel/proto ESM package (buf v2 +
-#      protoc-gen-es), the console grpc-web stubs (protoc-gen-js/grpc-web/openapiv2 via
-#      console/scripts/install-proto-plugins.sh), the @zitadel/client TS lib (tsup), then
-#      `ng build --configuration production`; copy console/dist/console into the go:embed
-#      dir internal/api/ui/console/static.
-#   5. `go get` the flagged modules to their fixed versions and `go build` on go-1.26
-#      with GOTOOLCHAIN=local (so the newer stdlib clears the stdlib advisories too).
-#
-# CVEs cleared vs. upstream's v4.16.0 prebuilt binary (all fixable, confirmed in the
-# emitted binary via `go version -m`):
-#   github.com/gorilla/csrf  v1.7.2  -> v1.7.3   : CVE-2025-24358
-#   stdlib (Go toolchain)    go1.25.11 -> go1.26 : CVE-2026-39822 (HIGH), CVE-2026-42505
-# and we proactively carry the fixed x/net (v0.56.0) + x/crypto (v0.53.0) via go get.
-#
-# Clean-room-consistent: 100% upstream source + upstream's own codegen recipe, no Bitnami
-# chart. The server is built CGO_ENABLED=0 (fully static), so the only runtime dependency
-# is ca-certificates-bundle for TLS to the external Postgres and to OIDC/SMTP endpoints.
-# Installed as /usr/bin/zitadel; the console + login assets are embedded in the binary.
+# ZITADEL built from source (server + embedded Angular console). Upstream's prebuilt binary
+# carried a stale stdlib and gorilla/csrf; the source tarball gitignores all generated code, so
+# the sandbox reproduces upstream's codegen pipeline (apps/api/project.json, console/project.json):
+#   1. go install the pinned buf + protoc-gen-* toolchain, including the two in-repo plugins.
+#   2. buf generate the gRPC/OpenAPI stubs into pkg/grpc and openapi/v2 (BSR deps via buf.lock).
+#   3. statik-embed the login-v1 resources (SCSS via dart-sass) and notification templates.
+#   4. Build the console: @zitadel/proto, the grpc-web stubs, @zitadel/client, then ng build, copied
+#      into internal/api/ui/console/static for go:embed.
+#   5. go get the flagged modules to fixed versions and go build, CGO off, GOTOOLCHAIN=local.
+# Runtime needs only ca-certificates-bundle; /usr/bin/zitadel carries the console and login assets.
 package:
   name: quench-zitadel
   version: __VER__
