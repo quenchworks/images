@@ -1,29 +1,21 @@
-# Repackages Wolfi's `ruby-__VER__` toolchain (interpreter + gem + bundler) MINUS
-# the bundled VULNERABLE json DEFAULT gem, so the 0-CVE gate passes without
-# waiting on a Wolfi/upstream ruby rebuild. Wolfi's ruby apk ships json as a
-# DEFAULT gem at `specifications/default/json-<v>.gemspec` (v = 2.9.1 for Ruby
-# 3.4.x), and json < 2.19.9 is CVE-2026-54696 (LOW). apko cannot strip a file
-# from an upstream apk, so we install exactly the files Wolfi's ruby apks own,
-# drop ONLY the vulnerable default json gem (its gemspec + gem stub + stdlib lib
-# + C ext), and add Wolfi's own FIXED `ruby__VER__-json` (>= 2.19.9) whose
-# installed `json-<v>.gemspec` becomes the json `require "json"` resolves.
-# Clean-room-consistent: every shipped byte is Wolfi's own apk content.
+# Wolfi's ruby-__VER__ toolchain (interpreter, gem, bundler) with two vulnerable
+# default gems replaced. apko cannot strip a file from an upstream apk, so this
+# installs exactly the files Wolfi's ruby apks own and swaps the gems in place.
 #
-# 2026-09-14: the bundled resolv DEFAULT gem (0.7.1) carries CVE-2026-80212/80213
-# (DoS + DNS allowlist bypass). Unlike json, Wolfi ships no fixed ruby__VER__-resolv
-# package to swap in, so the pipeline instead fetches upstream's own resolv 0.7.2
-# gem from rubygems.org (sha256-pinned) and swaps its lib/resolv.rb + gemspec in
-# for the vulnerable default gem -- resolv is pure Ruby, so no rebuild is needed.
+# json: the bundled default gem (2.9.1 on 3.4.x) is below 2.19.9 (CVE-2026-54696).
+# Its gemspec, stub, lib and C ext are dropped and Wolfi's fixed ruby__VER__-json
+# is installed; its gemspec is what `require "json"` resolves.
 #
-# bundler + json are BUNDLED IN (not left as separate apko packages) because both
-# `ruby__VER__-bundler` and `ruby__VER__-json` carry `depend = ruby-3.4`; kept
-# separate, apk would re-pull Wolfi's monolithic ruby apk and reintroduce the
-# vulnerable default json. quench-ruby therefore also `provides: ruby-__VER__`.
+# resolv: default gem 0.7.1 carries CVE-2026-80212/80213 and Wolfi has no fixed
+# package, so upstream's resolv 0.7.2 gem (rubygems.org, sha256-pinned) supplies
+# lib/resolv.rb and the gemspec. Pure Ruby, no rebuild.
 #
-# TEMPLATE NOTE: __FULLVER__ (ruby X.Y.Z, image tag / package version) and
-# __VER__ (the ruby minor, e.g. 3.4) are substituted by build.conf render()
-# before the build. The env pulls the ruby apks UNPINNED so the daily rebuild
-# always repackages the newest patch of that minor.
+# bundler and json are bundled in because both depend on ruby-3.4; as separate
+# packages apk would re-pull Wolfi's ruby apk with the vulnerable json. So this
+# package also provides ruby-__VER__.
+#
+# build.conf render() fills __FULLVER__ (ruby X.Y.Z) and __VER__ (minor, e.g. 3.4).
+# The ruby apks are unpinned, so each rebuild takes the newest patch of the minor.
 package:
   name: quench-ruby
   version: __FULLVER__

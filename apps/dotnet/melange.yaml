@@ -1,29 +1,18 @@
-# Packages Microsoft's official .NET SDK Linux tarball (sha512 from releases.json, build.conf) on Wolfi with the
-# bundled NuGet client patched. Until 10.0.114 this repackaged Wolfi's dotnet-N-sdk apk; Wolfi moved dotnet-10 to
-# enterprise-packages on 2026-11-12, so the public apk stopped at 10.0.114 (#117). The SDKs bundle the NuGet client assemblies NuGet.Packaging +
-# NuGet.Protocol at a PRE-RELEASE stamp (Wolfi 10 -> 7.0.3-rc.65534, Microsoft 10.0.115 -> 7.0.3-rc.3008).
-# OSV's affected range for each line is [.., <release>); the `-rc.NNNNN` builds
-# sort BELOW the final, so Trivy's dotnet-core analyzer (which reads the version
-# from the SDK's *.deps.json manifests) flags them under GHSA-g4vj-cjjj-v7hg
-# ("Defense in Depth update for NuGet Client", LOW).
+# Microsoft's .NET SDK Linux tarball (sha512 from releases.json, in build.conf) on
+# Wolfi, with the bundled NuGet client patched. Wolfi moved dotnet-10 to
+# enterprise-packages on 2026-11-12, so the public apk stopped at 10.0.114 (#117).
 #
-# The released NuGet.Packaging / NuGet.Protocol (6.8.2 / 7.0.3, the fixes) are on
-# nuget.org, strong-named with the SAME NuGet public key (token 31bf3856ad364e35)
-# as the RC builds the SDKs bundle -- verified byte-for-byte. We install Wolfi's
-# .NET tree verbatim, overwrite every bundled copy of the two flagged assemblies
-# with the sha256-pinned released build from nuget.org, and rewrite exactly those
-# two packages' version keys in the SDK's *.deps.json from the `-rc` identity to
-# the released version so the manifest matches the assembly on disk. Clean-room-
-# consistent: the .NET bits are Wolfi's, the two swapped assemblies are
-# Microsoft/NuGet's official nuget.org artifacts. The Trivy gate still applies in
-# full (no ignore-list).
+# The SDK bundles NuGet.Packaging and NuGet.Protocol at a pre-release stamp
+# (10.0.115 ships 7.0.3-rc.3008). "-rc" sorts below the final release, so Trivy's
+# dotnet-core analyzer, reading *.deps.json, flags GHSA-g4vj-cjjj-v7hg (LOW).
+# The released 6.8.2 / 7.0.3 assemblies on nuget.org carry the same strong-name key
+# (token 31bf3856ad364e35). Every bundled copy is overwritten with the sha256-pinned
+# release, and those two version keys in *.deps.json are rewritten to match.
 #
-# TEMPLATE NOTE: build.conf render() substitutes, per band: __VER__ (the .NET
-# X.Y.Z -- image tag + package version), __URL_X64__/__SHA_X64__/__URL_ARM__/__SHA_ARM__
-# (the SDK tarball per arch + its sha512), __RELVER__ (released NuGet version to swap in),
-# __NUGET_TFM__ (the nupkg lib/ TFM to extract -- net8.0 for the 7.0.3 line,
-# net5.0 for the 6.8.2 line, since 6.8.2 ships no net8.0 build), and the four
-# sha256 pins for the two nupkgs + their extracted DLLs.
+# build.conf render() fills, per band: __VER__ (.NET X.Y.Z), __URL_X64__/__SHA_X64__/
+# __URL_ARM__/__SHA_ARM__ (tarball per arch), __RELVER__ (NuGet release to swap in),
+# __NUGET_TFM__ (nupkg lib/ TFM: net8.0 for 7.0.3, net5.0 for 6.8.2) and the four
+# sha256 pins for the two nupkgs and their extracted DLLs.
 package:
   name: quench-dotnet
   version: __VER__
