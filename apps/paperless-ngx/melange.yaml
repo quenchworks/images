@@ -83,11 +83,11 @@ pipeline:
       grep -q '^version = "${{package.version}}"' pyproject.toml
       # the AI features are off by default and load lazily (#106): drop their dependencies and re-resolve
       sed -i -E '/^dependencies = \[/,/^\]/{/^\s*"(llama-index[^"]*|openai[^"]*|sentence-transformers[^"]*|sqlite-vec[^"]*|torch[^"]*)",?\s*$/d}' pyproject.toml
-      ! sed -n '/^dependencies = \[/,/^\]/p' pyproject.toml | grep -qE 'llama-index|sentence-transformers|"torch|sqlite-vec|"openai'
+      if sed -n '/^dependencies = \[/,/^\]/p' pyproject.toml | grep -qE 'llama-index|sentence-transformers|"torch|sqlite-vec|"openai'; then echo "AI dependencies survived the strip"; exit 1; fi
       # fixed releases resolved by uv with the rest: Rust extensions on pyo3 < 0.29 (GHSA-36hh HIGH) and granian's rustls
       # < 0.23.45 (tantivy past its ~=0.26.0 pin: the search index the smoke test queries; granian under its <2.9 pin),
-      # oauthlib 4.0.1, tornado 6.6.1
-      sed -i '/^\[tool.uv\]$/,/^\[/{s/^package = false$/package = false\noverride-dependencies = ["tantivy>=0.27.0", "pydantic>=2.14.3", "rpds-py>=2026.9.1", "granian>=2.8.8,<2.9", "oauthlib>=4.0.1", "tornado>=6.6.1"]/}' pyproject.toml
+      # oauthlib 4.0.1, tornado 6.6.1, filelock 4.3.3 (CVE-2026-144333..144405, fixed in 4.3.0)
+      sed -i '/^\[tool.uv\]$/,/^\[/{s/^package = false$/package = false\noverride-dependencies = ["tantivy>=0.27.0", "pydantic>=2.14.3", "rpds-py>=2026.9.1", "granian>=2.8.8,<2.9", "oauthlib>=4.0.1", "tornado>=6.6.1", "filelock>=4.3.3"]/}' pyproject.toml
       grep -q '^override-dependencies = \["tantivy>=0.27.0"' pyproject.toml
       # a missing data/index makes a process open an in-memory index and lose every write (upstream's s6
       # init-folders creates it; a fresh volume has none): create it on disk instead
@@ -95,6 +95,7 @@ pipeline:
       grep -q '^    index_dir.mkdir(parents=True, exist_ok=True)$' src/documents/search/_schema.py
       uv lock -q
       uv export --quiet --no-dev --extra postgres --extra webserver --format requirements-txt --no-hashes -o req.full.txt
+      if grep -qE '^filelock==(3\.|4\.[0-2]\.)' req.full.txt; then echo "filelock override did not apply"; exit 1; fi
       if grep -qiE '^(torch|transformers|tokenizers|huggingface-hub|llama-index)' req.full.txt; then echo "FATAL: unexpected match at apps/paperless-ngx/melange.yaml:98"; exit 1; fi
       # natives come from Wolfi (system site packages); uvloop vendors libuv and is not shipped
       grep -viE '^(pillow|lxml|numpy|scipy|scikit-learn|cryptography|cffi|pycparser|psycopg|psycopg-c|psycopg-binary|uvloop)==' req.full.txt > req.txt
