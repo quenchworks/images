@@ -1,30 +1,17 @@
-# Assembles a hardened OpenLDAP (slapd) image directly from Wolfi's own versioned
-# openldap-2.6 packages. No Dockerfile, NO melange build -- apko pulls the server,
-# the LMDB (back-mdb) backend module and the client tools straight from the Wolfi
-# `os` repo. `__PKG_SERVER__` / `__PKG_CLIENTS__` / `__PKG_MDB__` are the pinned
-# apks, substituted per matrix entry by apps/openldap/build.conf render().
+# OpenLDAP (slapd) straight from Wolfi's openldap-2.6 apks: server, back-mdb module
+# and client tools. build.conf render() fills __PKG_SERVER__, __PKG_CLIENTS__ and
+# __PKG_MDB__ per matrix entry.
 #
-# CONFIG + BOOT (the shell-free-entrypoint question, answered):
-#   The entrypoint EXECS slapd DIRECTLY -- no `#!/bin/sh` wrapper, which a minimal
-#   apko image could not run anyway. slapd needs a config file to boot at all, so
-#   we keep the config that Wolfi's own apk installs at /etc/openldap/slapd.conf
-#   (legacy single-file format: back_mdb module load, suffix dc=my-domain,dc=com,
-#   rootdn cn=Manager, rootpw secret, data under /var/lib/openldap/openldap-data).
-#   That makes `docker run` and test.sh work with ZERO extra wiring, and mdb creates
-#   its database on first start, so no offline slapadd is required just to come up.
-#   The CHART overrides command/args to point -f at its OWN generated slapd.conf
-#   (real base DN + admin password from a Secret) rendered by an init container, and
-#   seeds the base DN there. The baked config is the standalone default, never the
-#   production one.
+# slapd is exec'd directly with the slapd.conf Wolfi's apk installs (suffix
+# dc=my-domain,dc=com, rootpw secret), so `docker run` and test.sh boot with no
+# wiring; mdb creates its database on first start. The chart points -f at its own
+# slapd.conf, rendered by an init container from a Secret, and seeds the base DN.
 #
-# PORTS: nonroot (uid 1001) cannot bind 389/636, so slapd listens on the
-# unprivileged 1389 (ldap) and, when the operator supplies TLS material and adds
-# the URL to args, 1636 (ldaps). 1389 is also what Bitnami's openldap uses.
+# Ports 1389 (ldap) and 1636 (ldaps, when TLS is supplied): uid 1001 cannot bind
+# 389/636.
 #
-# busybox is included on purpose: the entrypoint needs one shell line to cap
-# RLIMIT_NOFILE (see below), and it is what lets the CHART run a small idempotent
-# bootstrap script in an init container (render the config from a template, seed the
-# base DN once) using the slap* tools already in this image.
+# busybox stays: the entrypoint needs one shell line to cap RLIMIT_NOFILE (below),
+# and the chart's init container uses it to render the config and seed the DN.
 contents:
   keyring:
     - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
