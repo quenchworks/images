@@ -1,36 +1,8 @@
-# Builds Atlantis from source onto Wolfi, and bundles OpenTofu (also from
-# source) as the Terraform-compatible execution engine. Two static, CGO-free
-# (CGO_ENABLED=0) Go binaries, multi-arch. Output is a signed APK in
-# QuenchWorks' own repo -- no upstream distro binaries.
-#
-# Atlantis is Terraform/OpenTofu pull-request automation: it listens for VCS
-# webhooks, clones the PR branch, runs `plan`/`apply`, and posts the output
-# back as PR comments. It is a single Go binary (`atlantis`) that embeds its
-# web UI templates and static assets via go:embed (server/server.go
-# `//go:embed static`, server/controllers/web_templates `//go:embed templates/*`,
-# server/events/markdown_renderer.go `//go:embed templates/*`), so NO Node
-# toolchain is needed -- the release source tree carries the assets and the
-# compiled binary serves them.
-#
-# Deliverables shipped in this package:
-#   - /usr/bin/atlantis  (cmd ./, the server + CLI)  -- the deliverable
-#   - /usr/bin/tofu      (OpenTofu, github.com/opentofu/opentofu, MPL-2.0) --
-#     the execution engine. We BUNDLE OPENTOFU, NOT TERRAFORM: Terraform moved
-#     to BUSL-1.1 (source-available, not clean); OpenTofu is MPL-2.0 (clean).
-#     Atlantis selects it with `--default-tf-distribution=opentofu`
-#     (env: ATLANTIS_DEFAULT_TF_DISTRIBUTION=opentofu); with that flag Atlantis
-#     resolves the `tofu` binary on PATH (DistributionOpenTofu.BinName()=="tofu").
-#
-# Runtime deps:
-#   - git           Atlantis shells out to `git` to clone/fetch PR branches
-#                   (server/events/working_dir.go exec.Command("git", ...)).
-#   - openssh-client  for ssh:// clone URLs / known_hosts.
-#   - ca-certificates-bundle  TLS to the VCS API + provider registries.
-#
-# Both projects build CGO-free with the default module proxy (no vendor/ dir).
-# Atlantis go.mod requires go >= 1.25.x and OpenTofu >= 1.26.x; we use the
-# current go-1.26 Wolfi toolchain for both to pick up the latest stdlib CVE
-# fixes (clears the Trivy gate without manual bumps).
+# Atlantis from source plus OpenTofu from source as its engine, two static Go binaries (CGO off).
+# Atlantis embeds its UI templates and assets via go:embed, so no Node toolchain.
+# OpenTofu (MPL-2.0), not Terraform (BUSL-1.1): Atlantis picks it with
+# ATLANTIS_DEFAULT_TF_DISTRIBUTION=opentofu and runs `tofu` from PATH.
+# Runtime: git (Atlantis shells out to clone PR branches), openssh-client, ca-certificates-bundle.
 package:
   name: quench-atlantis
   version: __VER__
