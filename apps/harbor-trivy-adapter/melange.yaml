@@ -1,29 +1,8 @@
-# Builds the Harbor Trivy scanner adapter from source onto Wolfi, bundling the
-# Trivy CLI it shells out to. This is the OPTIONAL Harbor v2.14.4 image-scanning
-# component (the registry works without it). TWO pure-Go binaries, both built
-# CGO-free (CGO_ENABLED=0), multi-arch, from pinned source tarballs:
-#
-#   1. scanner-trivy  -- github.com/goharbor/harbor-scanner-trivy, the HTTP API
-#      adapter Harbor calls to start scans. It does NOT scan itself: it shells
-#      out to the `trivy` CLI (pkg/trivy/wrapper.go: trivyCmd="trivy", resolved
-#      via exec.LookPath -> PATH), parses the report, and serves results back to
-#      Harbor over its REST API.
-#   2. trivy          -- github.com/aquasecurity/trivy, the scanner CLI the
-#      adapter invokes. Baked into the image on PATH at /usr/bin/trivy. The vuln
-#      DB is NOT baked: trivy downloads it at RUNTIME into its cache dir (the
-#      chart mounts a writable PVC/emptyDir at SCANNER_TRIVY_CACHE_DIR).
-#
-# PIN (read VERBATIM from the Harbor v2.14.4 root Makefile):
-#   TRIVYADAPTERVERSION = v0.36.0   (goharbor/harbor-scanner-trivy release tag)
-#   TRIVYVERSION        = v0.70.0   (aquasecurity/trivy version to bundle)
-# The APK/image version tracks the ADAPTER version (0.36.0); the bundled trivy
-# version (0.70.0) is stamped into the trivy binary via ldflags and reported by
-# `trivy --version`.
-#
-# trivy 0.75.0 requires go 1.27.0 (scanner 0.39.1: 1.26.4); we use the Wolfi go-1.27 toolchain for the
-# latest stdlib CVE fixes. Neither repo vendors deps -> modules resolve from the
-# Go proxy at build time (GOFLAGS=-mod=mod). Trivy has a very large module graph;
-# CI/local builds set TMPDIR=/home/mkabumattar/.cache/melange-tmp.
+# Harbor's optional Trivy adapter: scanner-trivy (goharbor/harbor-scanner-trivy), which shells out
+# to `trivy` on PATH, plus the trivy CLI itself, both static Go. The vuln DB is downloaded at runtime
+# into SCANNER_TRIVY_CACHE_DIR (the chart mounts it). The package version tracks the adapter; the
+# bundled trivy version is stamped into its binary. Trivy's module graph is large; a local build
+# needs TMPDIR on disk, not tmpfs.
 package:
   name: quench-harbor-trivy-adapter
   version: __VER__

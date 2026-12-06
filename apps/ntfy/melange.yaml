@@ -1,29 +1,10 @@
-# Builds ntfy (binwiederhier/ntfy) from source onto Wolfi. ntfy is a Go pub-sub
-# notification server that go:embeds a React web UI and the docs into the binary:
-#   server/server.go:  //go:embed site   and   //go:embed docs
-# The source tarball ships BOTH dirs empty (0 files), and go:embed fails to
-# compile against an empty directory -- so we must populate them before `go build`:
-#   * web UI: the Vite/React app under web/ is built with Node+npm in the sandbox
-#     (npm ci + vite build -> web/build), then arranged exactly as upstream's
-#     Makefile `web-build` does: index.html -> app.html (server.go serves the app
-#     from /app.html), moved to server/site, and the static config.js dropped
-#     (the server generates config.js dynamically at runtime).
-#   * docs: upstream's full build runs mkdocs (Python) to fill server/docs; that
-#     heavy toolchain is not worth pulling into the build for an API+web server,
-#     so we stub server/docs/index.html exactly like upstream's own fast-build
-#     path (Makefile `cli-deps-static-sites`). The canonical docs live at
-#     docs.ntfy.sh; the API and web UI are fully functional.
-# Node/npm live ONLY in the build sandbox; the runtime image carries just the
-# single ntfy binary, so the JS toolchain never enters the Trivy scan surface.
-#
-# The server links SQLite via mattn/go-sqlite3 (CGO), so this is a CGO-on build
-# (dynamic against glibc via build-base; melange's SCA adds glibc to the runtime
-# deps automatically). A static glibc link is avoided on purpose: ntfy resolves
-# DNS for SMTP and Web Push, and static glibc breaks NSS/getaddrinfo.
-#
-# go.mod declares go 1.25.8; we build with go-1.26 (newest, clears stdlib CVE
-# advisories) and GOTOOLCHAIN=local so go.mod's directive does not trigger a
-# toolchain download. GOFLAGS=-mod=mod lets the module graph resolve patched deps.
+# ntfy from source. server.go go:embeds site and docs, which the tarball ships empty (go:embed
+# will not compile against an empty dir):
+#   - site: the web UI built with npm (vite) and arranged as upstream's `web-build` does
+#     (index.html -> app.html, config.js dropped; the server generates it).
+#   - docs: a stub index.html, as upstream's fast-build path does; the real docs are docs.ntfy.sh.
+# Node/npm are build-only. CGO on for mattn/go-sqlite3, linked dynamically against glibc: a static
+# glibc breaks NSS/getaddrinfo, which SMTP and Web Push need.
 package:
   name: quench-ntfy
   version: __VER__
