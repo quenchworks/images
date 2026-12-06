@@ -1,78 +1,23 @@
-# Builds Apache APISIX from source onto Wolfi. Apache-2.0. Output is a signed APK in
-# QuenchWorks' own repo -- no upstream distro packages, no vendor container images.
+# Apache APISIX from source: a Lua application on a patched OpenResty (api7's apisix-runtime)
+# with ~58 LuaRocks dependencies.
+#   - Wolfi's stock openresty cannot run it: APISIX's Lua needs api7's nginx modules
+#     (env.lua turns use_apisix_base off without them, degrading nginx.conf), and events.lua
+#     always loads resty.events.compat, whose FFI symbol comes from lua-resty-events' nginx core
+#     module, so every worker dies in init_worker. OpenResty is rebuilt here with api7's modules.
+#   - apisix-nginx-module's patch.sh matches the OpenResty version exactly, so each APISIX line
+#     pins its own OpenResty.
+#   - OpenSSL, pcre2 and zlib come from Wolfi instead of upstream's vendored OpenSSL (built with
+#     weak ciphers, md2, rc5).
+#   - No WASM: wasm-nginx-module downloads a prebuilt wasmtime blob, which the clean-room rule
+#     rules out; the wasm key and proxy-wasm plugins are unavailable (no default plugin uses them).
+#   - Not shell-free: /usr/bin/apisix is a bash script and env.lua runs ulimit through a shell.
+# The admin UI (apisix-dashboard, pinned by APISIX_DASHBOARD_COMMIT in .requirements) is a
+# backend-less Vite SPA served at /ui/; it is built from source in a second stage.
 #
-# WHAT MAKES APISIX DIFFERENT FROM EVERY OTHER APP HERE except apps/kong: it is not a
-# binary, it is a Lua application that runs inside a PATCHED OpenResty ("apisix-runtime",
-# api7's distribution) with ~58 LuaRocks dependencies. Five consequences:
-#
-#   1) Wolfi's stock `openresty` package is UNUSABLE, even though it exists and is
-#      NEWER (1.31.1.1) than the version APISIX pins. Two independent reasons:
-#        - APISIX's Lua calls resty.apisix.* / resty.events.* / resty.ngxvar, which only
-#          exist when OpenResty is compiled WITH api7's nginx modules. apisix/cli/env.lua
-#          greps `openresty -V` for the string "apisix-nginx-module" and flips
-#          `use_apisix_base` off when it is absent, degrading the generated nginx.conf
-#          (no dynamic upstream keepalive, no `lua {}` meta subsystem -- which is where
-#          the standalone-config and stream-prometheus shared dicts live -- no
-#          `grpc_set_header :authority`, no mirror-on-demand, no request-id log field).
-#        - apisix/events.lua UNCONDITIONALLY requires resty.events.compat, whose
-#          resty/events/disable_listening.lua does an FFI call to
-#          `ngx_lua_ffi_disable_listening_unix_socket`. That symbol comes from
-#          lua-resty-events' nginx CORE module. Without it every worker dies in
-#          init_worker, so "run on stock OpenResty" is not an option, it is a crash.
-#      OpenResty is therefore rebuilt here from source with api7's module set.
-#
-#   2) The patch set is version-locked. apisix-nginx-module ships patches in
-#      per-OpenResty directories and its patch.sh matches the version EXACTLY
-#      (`*openresty-1.29.2.4`); 1.29.2.5 already fails with "can't detect OpenResty
-#      version". That is why build.conf ships LATEST ONLY, exactly as apps/kong does.
-#
-#   3) Upstream vendors OpenSSL 3.4.1 configured with `enable-weak-ssl-ciphers
-#      enable-md2 enable-rc5`, plus its own zlib and pcre, under
-#      /usr/local/openresty/openssl3. This recipe vendors NONE of them and links
-#      Wolfi's current openssl/pcre2/zlib -- the same float-to-the-fix discipline the
-#      Go apps use. Verified: the full runtime builds and APISIX boots and proxies
-#      against Wolfi OpenSSL 3.6.3.
-#
-#   4) NO WASM. api7's build adds wasm-nginx-module, whose install-wasmtime.sh
-#      downloads a PREBUILT wasmtime C-API tarball from a GitHub release. That is a
-#      vendored binary blob, it cannot be honestly SBOM'd, and it breaks the
-#      clean-room rule -- so the module is dropped. Consequence: the `wasm` config key
-#      and proxy-wasm plugins are unavailable. Nothing in APISIX's default plugin list
-#      needs them (`wasm_vm wasmtime;` is emitted only under `{% if wasm then %}`).
-#
-#   5) NOT SHELL-FREE, like apps/kong. `/usr/bin/apisix` is a BASH script that shells
-#      out to `openresty -V`/`command -v`, and apisix/cli/env.lua runs `ulimit -n`
-#      through a shell. busybox + bash are genuine runtime dependencies.
-#
-# THE ADMIN UI IS PART OF THIS IMAGE, not a separate app. apache/apisix-dashboard
-# stopped cutting releases and is now embedded by commit id: `.requirements` pins
-# APISIX_DASHBOARD_COMMIT, and apisix/cli/ngx_tpl.lua serves `location ^~ /ui/` with
-# `root <apisix_home>/ui`. It is a pnpm/Vite TypeScript SPA with no backend at all
-# (the old Go manager-api is gone), so it is built from source in a second stage here.
-# WHAT THE 0-CVE GATE DOES AND DOES NOT COVER HERE -- read before trusting a green run.
-#
-# Trivy has no Lua/luarocks analyzer. On this image it reports:
-#     [wolfi] Detecting vulnerabilities...  pkg_num=40
-#     Number of language-specific files     num=0
-# So a clean result covers the 40 Wolfi apks and NOTHING ELSE. The ~58 Lua rocks installed
-# by luarocks, and the nginx + LuaJIT built into apisix-runtime, are not scanned at all.
-#
-# This is the same blind spot as a statically linked C library or a bundled JS file (see
-# docs/go-module-float.md): the gate cannot inspect the component, so a green scan is not
-# evidence about it. It is the reason saml-auth was dropped rather than shipped behind a
-# green tick, and the reason the rock set is pinned by sha256 from upstream's own
-# .requirements rather than floated.
-#
-# Mitigations actually in place, none of them a substitute for a scanner:
-#   * every rock version comes from APISIX's own rockspec at the tag, not a floating spec
-#   * OpenResty, nginx, LuaJIT and the 7 nginx modules are sha256-pinned source builds
-#   * openssl/pcre2/zlib/libxml2/libxslt/openldap/brotli/yaml come from Wolfi apks, which
-#     ARE scanned, instead of upstream's vendored copies
-#   * the boot test asserts zero unexpected plugin load failures, which catches a rock that
-#     silently failed to install
-#
-# If a Lua advisory matters to you, it has to be tracked by hand against the rockspec.
-
+# Trivy has no Lua analyzer: a clean scan covers the Wolfi apks only, not the rocks or the
+# nginx/LuaJIT inside apisix-runtime. That is why saml-auth was dropped and the rock set is
+# pinned from upstream's rockspec and .requirements. The boot test asserts no unexpected plugin
+# load failures. Lua advisories have to be tracked by hand against the rockspec.
 package:
   name: quench-apisix
   version: __VER__

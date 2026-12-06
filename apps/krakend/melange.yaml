@@ -1,56 +1,13 @@
-# Builds KrakenD Community Edition (krakend/krakend-ce) from source onto Wolfi.
-# Single static Go binary, no CGO. Output is a signed APK in Quenchworks' own
-# repo. No upstream distro binaries.
-#
-# HOW UPSTREAM ACTUALLY BUILDS CE (from its Makefile `build` target, not guessed):
-#   krakend-ce is the community *distribution*: the repo root is a library that
-#   wires the KrakenD framework (github.com/luraproject/lura/v2) together with
-#   ~30 bundled krakend/* middleware modules (jose, lua, cel, martian, cors,
-#   botdetector, amqp, pubsub, lambda, metrics, opencensus, ...). The runnable
-#   main package is `./cmd/krakend-ce`, and that is the only build target:
-#     go build -ldflags "-X ${MODULE}/pkg.Version=${VERSION} \
-#                        -X github.com/luraproject/lura/v2/core.KrakendVersion=${VERSION} \
-#                        -X github.com/luraproject/lura/v2/core.GlibcVersion=${GLIBC_VERSION}" \
-#              -o krakend ./cmd/krakend-ce
-#   All the middleware is compiled IN; there is nothing to assemble afterwards.
-#
-# VERSION LDFLAGS -- only lura's matters. Upstream's `${MODULE}/pkg.Version`
-# target does not exist in the tree (there is no `pkg/` package in the tag
-# tarball), so that -X is silently dropped by the linker. The var that `krakend
-# version` and the X-KRAKEND response header actually read is
-# github.com/luraproject/lura/v2/core.KrakendVersion, which defaults to
-# "undefined". Verified against the built binary: it reports
-# "KrakenD Version: 2.13.9".
-#
-# GlibcVersion is documented upstream as "the version of the glibc used by CGO
-# at build time". We build with CGO off and link nothing, so stamping a glibc
-# release here would be a lie; it is stamped NONE-CGO_DISABLED instead of
-# running upstream's find_glibc.sh.
-#
-# CGO / PLUGINS: KrakenD's plugin loader (plugin.go -> lura's
-# proxy/plugin + transport/http/{client,server}/plugin) uses Go's `plugin`
-# package, which on Linux needs CGO in BOTH the host binary and the .so. That is
-# why upstream's Alpine Dockerfile installs gcc/musl-dev/binutils-gold. We build
-# CGO_ENABLED=0 deliberately: a loadable Go plugin must be compiled against a
-# byte-identical toolchain and dependency graph, which is why upstream ships a
-# dedicated `krakend/builder:<ver>` image -- we do not ship one, so plugin
-# support would be unusable here even with CGO on. The loader degrades safely
-# (logPluginLoaderErrors logs at DEBUG and continues), so `krakend run` is
-# unaffected; only external .so plugins and `krakend test-plugin` are not
-# available. Everything users normally reach for (Lua, CEL, martian, JWT/JOSE,
-# CORS, rate limiting, circuit breaker, telemetry) is compiled in.
-#
-# CONFIG SCHEMA: `cmd/krakend-ce/main.go` does `//go:embed schema` and upstream's
-# Makefile wgets cmd/krakend-ce/schema/schema.json from the krakend-schema repo's
-# main BRANCH before building. That URL is mutable (no v2.13 tag exists in
-# krakend/krakend-schema -- its tags stop at v2.11), so it cannot be pinned by
-# sha256 and is not fetched here. main.go tolerates the absence (`if err == nil`),
-# so `krakend check` still parses and validates the config, just without the
-# extra JSON-schema pass.
-#
-# go.mod declares go 1.25.3; we build with go-1.26 (newest, clears the stdlib CVE
-# batch) and GOTOOLCHAIN=local so go.mod's directive does not trigger a toolchain
-# download in the sandbox.
+# KrakenD Community Edition from source: ./cmd/krakend-ce with every bundled middleware compiled
+# in, static Go with CGO off.
+# Version: upstream's -X ${MODULE}/pkg.Version names a package that does not exist, so only
+# lura/v2/core.KrakendVersion is stamped. GlibcVersion is stamped NONE-CGO_DISABLED rather than a
+# glibc we do not link.
+# No external Go plugins: they need CGO and a byte-identical toolchain (upstream's builder
+# image); the loader logs at DEBUG and continues, so `krakend run` is unaffected.
+# The JSON schema upstream wgets from krakend-schema's main branch is mutable and unpinnable, so
+# it is not embedded; `krakend check` still validates, without the extra schema pass.
+# GOTOOLCHAIN=local keeps go.mod's go directive from downloading a toolchain in the sandbox.
 package:
   name: quench-krakend
   version: __VER__

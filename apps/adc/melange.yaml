@@ -1,109 +1,21 @@
-# Builds adc FROM the api7/adc GitHub source tag onto Wolfi. adc is a pnpm + nx
-# TypeScript monorepo, not a Go project: `nx build cli` runs the @nx/esbuild
-# executor over apps/cli/src/main.ts with bundle:true and thirdParty:true, so
-# every workspace lib (libs/sdk, libs/differ, libs/backend-*, libs/converter-
-# openapi) AND every npm dependency (express, commander, axios, zod, winston,
-# listr2, glob, js-yaml, ...) is inlined into a SINGLE self-contained CommonJS
-# file, dist/apps/cli/main.cjs. Nothing else is needed at runtime -- no
-# node_modules ship in the image, only that one file plus Wolfi's nodejs-24.
+# adc from the api7/adc source tag. `nx build cli` (esbuild, bundle + thirdParty) inlines every
+# workspace lib and npm dependency into one CommonJS file, dist/apps/cli/main.cjs, which runs on
+# nodejs-24 with no node_modules: upstream's container recipe, not its Node SEA release build.
+# pnpm-11.8 matches packageManager; the install is a full one because nx, esbuild and @swc/core
+# do the build. Pure JS, no native modules; python3 only edits JSON/YAML below.
 #
-# This is upstream's own container recipe (libs/tools/src/docker/Dockerfile:
-# `nx build cli` in a builder stage, then `COPY main.cjs` + `ENTRYPOINT
-# ["node","main.cjs"]`). What we deliberately do NOT reproduce is the RELEASE
-# recipe (.github/workflows/release.yaml), which turns the same bundle into a
-# Node SEA by postject'ing it into a node binary wget'd from nodejs.org. That
-# would bake an interpreter we neither build nor patch into the image.
-#
-# TOOLCHAIN, both pinned by upstream and both present in Wolfi as exact matches:
-#   * pnpm-11.8 (11.8.0) -- root package.json `packageManager: pnpm@11.8.0`,
-#     against a lockfileVersion 9.0 lockfile.
-#   * nodejs-24 -- release.yaml pins NODE_VERSION 24.16.0 and the Dockerfile uses
-#     node:lts; Wolfi's nodejs-24 is the same major, patched.
-# The install is a FULL install (not --prod): nx, esbuild and @swc/core are
-# devDependencies and are what performs the build. Build-sandbox only -- the
-# output is one bundled file, so none of it reaches the image.
-#
-# NO native modules: the dep tree is pure JS, so no node-gyp / build-base is
-# needed (unlike the xyops or n8n recipes). python3 is here only for the two
-# surgical JSON/YAML edits below.
-#
-# ############################################################################
-# THE 0-CVE PROBLEM WITH THIS APP, AND WHY TRIVY CANNOT SEE IT
-# ############################################################################
-# Because every dependency is INLINED into main.cjs, the image ships no
-# package.json and no node_modules -- so Trivy finds zero JS packages and reports
-# a clean image no matter what is inside the bundle. The scan is structurally
-# blind here. `pnpm audit --prod` on the build tree is therefore the real CVE
-# gate for this app, and it runs below as a HARD gate, not a comment.
-#
-# At 0.27.1 that audit found 9 HIGH advisories across three packages. All three
-# are floated to their fixed releases (a FLOOR, not a downgrade-proof pin --
-# every value is the newest release of the line the tree already resolved):
-#
-#   js-yaml     4.2.0 -> 4.3.1   GHSA-5p4m-2wfm-xmqj (quadratic CPU in !!omap
-#                                resolution) + the earlier merge-key-chain
-#                                advisory. js-yaml comes in through the pnpm
-#                                CATALOG (`js-yaml: ^4.1.2`), and an `overrides:`
-#                                entry does NOT apply to a `catalog:` spec -- it
-#                                was silently ignored until the catalog entry
-#                                itself was raised. Verified bundled: the built
-#                                main.cjs carries a js-yaml legal banner and its
-#                                size moves when this changes.
-#   fast-uri    4.0.0 -> 4.1.4   FOUR host-confusion advisories (backslash
-#                                authority delimiter / introducer, failed IDN
-#                                canonicalization, and the 4.0.1+ follow-up that
-#                                landed on the versions pinned to fix the first
-#                                three). All four are patched in >=4.1.3, and the
-#                                earlier 4.1.2 pin cleared only three of them --
-#                                the fourth is what failed the audit gate on
-#                                2026-09-16. 2026-10-08: raised to 4.1.5 (aged past
-#                                pnpm-workspace.yaml's 24h minimumReleaseAge) when
-#                                the audit named >=4.1.5; axios 1.20.0, proxy-addr
-#                                2.0.8 and qs 6.16.0 joined the overrides the same day.
-#                                Upstream already carries a `fast-uri: ">=3.1.2"`
-#                                override; two overlapping selectors for one
-#                                package are ambiguous, so that line is REPLACED
-#                                rather than supplemented.
-#   brace-expansion 5.0.6 -> 5.0.9  CVE-2026-14257 and the two follow-ups that
-#                                landed on the versions pinned to fix it. 5.0.9
-#                                adds the EXPANSION_MAX_LENGTH accumulator bound.
-#                                Only the 5.x copy is affected; the tree's other
-#                                copy (2.1.1, via minimatch 9) is below every
-#                                affected range, so the selector is the EXACT
-#                                resolved version and NOT `@<5.0.9` -- a blunt
-#                                selector would drag 2.1.1 across three majors
-#                                into the named-only CJS export shape that needs
-#                                the interop shim the ghost recipe carries.
-#
-# ############################################################################
-# THE PART THAT `pnpm audit` CANNOT SEE EITHER: glob's VENDORED BUNDLE
-# ############################################################################
-# glob 13.0.6 publishes TWO builds and points its default export at the
-# PREBUNDLED, MINIFIED one:
-#     exports["."].require -> ./dist/commonjs/index.min.js   (self-contained)
-#     exports["./raw"]     -> ./dist/commonjs/index.js       (modular)
-# index.min.js has minimatch AND brace-expansion INLINED, so the copy that
-# actually reaches main.cjs is whatever glob vendored -- pre-5.0.7
-# brace-expansion, with no accumulator bound. No pnpm override can touch it (it
-# is not a package on disk), `pnpm audit` cannot see it (same reason), Trivy
-# cannot see it, and there is no newer glob: 13.0.6 IS the newest release. So the
-# override above cleared the advisory while the vulnerable code stayed in the
-# artifact -- exactly the "bundled dependency hides the fix" failure mode.
-#
-# The fix is to make glob resolve to its OWN modular build, which then imports
-# the real minimatch 10.2.5 -> brace-expansion 5.0.9 from node_modules. That
-# build is not a hack target: upstream publishes it as the supported `glob/raw`
-# entry point, same API. It is verified two ways below -- the built bundle must
-# contain the 5.0.9 EXPANSION_MAX_LENGTH constant, and the package test runs a
-# real `adc lint` over a glob pattern so the de-vendored code path is executed,
-# not just inspected.
-#
-# NOT a gate bypass: no .trivyignore, no --skip, no VEX, no severity change. The
-# code in the image genuinely is the fixed code.
-#
-# COST: overrides change resolution, so the install is --no-frozen-lockfile
-# (same as the ghost recipe). The lockfile still pins everything we did not
-# touch; the three we did are pinned by the values above.
+# Trivy is blind here: the image ships no package.json, so `pnpm audit --prod` on the build tree
+# is the real CVE gate, and it runs below as a hard gate. Gotchas in the floors:
+#   js-yaml comes through the pnpm catalog, and `overrides:` does not apply to a catalog: spec,
+#     so the catalog entry itself is raised.
+#   fast-uri: upstream's own override is replaced, not supplemented (two selectors are ambiguous).
+#   brace-expansion: the selector is the exact resolved 5.x version; a blunt @<5.0.9 would drag the
+#     2.1.1 copy across three majors into the named-only CJS export shape.
+# glob's default export is a prebundled index.min.js with its own brace-expansion inlined, which
+# no override, audit or scan can reach. The build points glob at its supported glob/raw modular
+# entry so the real minimatch/brace-expansion from node_modules is bundled; the build asserts the
+# EXPANSION_MAX_LENGTH constant and the test runs `adc lint` over a glob pattern.
+# Overrides change resolution, so the install is --no-frozen-lockfile.
 package:
   name: quench-adc
   version: __VER__
