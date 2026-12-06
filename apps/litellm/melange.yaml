@@ -15,7 +15,7 @@ package:
       # Native code from Wolfi: the wheels carried their own (numpy.libs OpenBLAS, a static
       # OpenSSL in cryptography, BoringSSL in hf-xet), where the scan cannot see it.
       - py3.13-numpy-2.5
-      - py3.13-cryptography
+      - py3.13-cryptography<51   # msal (via azure-identity, the proxy extras) requires cryptography<51; Wolfi moved to 51.0.0 2026-12
       - py3.13-hf-xet
       - libpq-18               # psycopg's python impl (1.105.0+ pulls psycopg[binary])
       - tzdata
@@ -32,7 +32,7 @@ environment:
       - python-3.13
       - py3.13-pip
       - py3.13-numpy-2.5
-      - py3.13-cryptography
+      - py3.13-cryptography<51   # msal (via azure-identity, the proxy extras) requires cryptography<51; Wolfi moved to 51.0.0 2026-12
       - py3.13-hf-xet
       - libpq-18
       - build-base             # fallback for any transitive dep without a wheel
@@ -87,13 +87,14 @@ pipeline:
       # falls back to its python impl on Wolfi's libpq-18. pip skips it when absent.
       "$VENV/bin/pip" uninstall -y polars polars-runtime-32 pyroscope-io numpy cryptography hf-xet psycopg-binary
       # filelock: litellm caps it <4.0, and 3.32.7 carries CVE-2026-112940 (HIGH) plus 12
-      # more, all fixed only in 4.x. litellm calls FileLock(path, timeout=10, mode=0o600) in
-      # two proxy CLI commands, a form 4.x keeps (checked below); huggingface_hub has no cap.
-      "$VENV/bin/pip" install --no-cache-dir --no-deps "filelock==4.2.6"
+      # more, all fixed only in 4.x; 4.3.0 fixes CVE-2026-144333..144405. litellm calls
+      # FileLock(path, timeout=10, mode=0o600) in two proxy CLI commands, a form 4.x keeps
+      # (checked below); huggingface_hub has no cap.
+      "$VENV/bin/pip" install --no-cache-dir --no-deps "filelock==4.3.3"
       # litellm-proxy-extras requires psycopg-binary by name, and litellm's filelock cap
       # is overridden above; those lines are expected, anything else still fails the build.
       CHK=$("$VENV/bin/pip" check 2>&1) || {
-        REST=$(printf '%s\n' "$CHK" | grep -v '^litellm-proxy-extras [^ ]* requires psycopg-binary, which is not installed\.$' | grep -v '^litellm [^ ]* has requirement filelock[^ ]*, but you have filelock 4\.2\.6\.$' || true)
+        REST=$(printf '%s\n' "$CHK" | grep -v '^litellm-proxy-extras [^ ]* requires psycopg-binary, which is not installed\.$' | grep -v '^litellm [^ ]* has requirement filelock[^ ]*, but you have filelock 4\.3\.3\.$' || true)
         if [ -n "$REST" ]; then printf '%s\n' "$REST"; exit 1; fi
       }
       SITE="$VENV/lib/python3.13/site-packages"
@@ -109,7 +110,7 @@ pipeline:
       "
       "$VENV/bin/python" -c "
       import filelock, tempfile, os
-      assert filelock.__version__ == '4.2.6', filelock.__version__
+      assert filelock.__version__ == '4.3.3', filelock.__version__
       p = os.path.join(tempfile.mkdtemp(), 'x.lock')
       with filelock.FileLock(p, timeout=10, mode=0o600):
           pass
@@ -163,6 +164,9 @@ pipeline:
       # BehaviorVersion v2026_01_12 and later (client/defaults.rs:75-94); litellm passes
       # latest() at every call site and aws-config does too. rustls and serde_with (pinned
       # =3.16.1, GHSA-7gcf) move to their fixed patch releases.
+      # the bridge crate at 16 parallel rustc jobs peaks past the local gate's 5G cap, and its
+      # release profile (lto = "fat", codegen-units = 1) OOM-killed the 1.112.1 gate in the final opt
+      export CARGO_BUILD_JOBS=4 CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16
       L=$(sdist litellm)
       R="${L}litellm-rust"
       # 1.111 moved the bridge workspace to litellm/rust
