@@ -1,26 +1,9 @@
-# Packages ScyllaDB Open Source onto Wolfi. ScyllaDB is a massive Seastar/C++ codebase
-# whose from-source build needs clang + tens of GB RAM + hours (worse than ClickHouse):
-# infeasible on a 2-core/7GB GitHub runner. Instead we ship ScyllaDB's OWN official
-# per-arch RELOCATABLE package (the same upstream-artifact pattern clickhouse/kafka/
-# opensearch use), then harden it on a minimal apko base and gate it 0-CVE with Trivy.
-# This is clean-room-consistent: it is upstream's published artifact, not a Bitnami chart.
-#
-# LICENSE NOTE: ScyllaDB Open Source is AGPL-3.0-only (OSI-approved, freely shippable;
-# we redistribute the upstream binary unmodified and carry its NOTICE/licenses). The
-# build-method is the official relocatable binary, NOT from-source.
-#
-# The relocatable is FULLY self-contained: scylla/libreloc/ bundles its own ld.so,
-# libc.so.6, libstdc++, libcrypto/libssl, gnutls, icu, boost, etc. The `scylla` server
-# (scylla/libexec/scylla) uses libreloc/ld.so as its ELF interpreter with
-# LD_LIBRARY_PATH=libreloc, so it does NOT link the system glibc at all. We install the
-# tree under /opt/scylladb and replicate upstream's install.sh relocation: patchelf the
-# interpreter to /opt/scylladb/libreloc/ld.so and generate the bin/scylla thunk that sets
-# LD_LIBRARY_PATH + GNUTLS config. The image therefore needs almost nothing from Wolfi.
-#
-# TRIVY TRADEOFF: the bundled libreloc libs are NOT OS packages, so Trivy does not attribute
-# CVEs to them (it scans the apko base + any Wolfi packages). This is inherent to shipping a
-# vendor relocatable (same as a static binary). The Wolfi base surface is tiny (bash/busybox)
-# and we keep it 0-CVE; upstream patches libreloc on each ScyllaDB release.
+# ScyllaDB Open Source (AGPL-3.0-only) from its official per-arch relocatable package; a source
+# build needs tens of GB of RAM and hours. The relocatable bundles its own ld.so, libc, libstdc++,
+# OpenSSL, gnutls, icu and boost in libreloc/; install.sh's relocation is replicated (patchelf the
+# interpreter to /opt/scylladb/libreloc/ld.so, generate the bin/scylla thunk with LD_LIBRARY_PATH
+# and the GNUTLS config), so the image needs almost nothing from Wolfi.
+# Trivy cannot attribute CVEs to libreloc (not OS packages); upstream patches it each release.
 package:
   name: quench-scylladb
   version: __VER__

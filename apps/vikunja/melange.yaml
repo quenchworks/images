@@ -1,27 +1,7 @@
-# Builds Vikunja (code.vikunja.io/vikunja) from source onto Wolfi. One Go binary
-# that serves the REST API AND the go:embed'd Vue 3 web UI. Output is a signed APK
-# in Quenchworks' own repo. No upstream distro binaries. Image-only (no chart).
-#
-# Two-stage in-sandbox build, mirroring upstream's own Dockerfile pipeline:
-#   1. frontend/  -> pnpm install --frozen-lockfile + `pnpm run build` (vite build
-#      + workbox copyLibraries) writes frontend/dist/**. The source tag ships
-#      frontend/dist gitignored (absent), and frontend/embed.go does
-#      `//go:embed dist`, which FAILS if the dir is missing -- so the UI MUST be
-#      built here before the Go compile.
-#   2. go build -> code.vikunja.io/api/frontend embeds dist/* into the binary.
-# Node/pnpm live ONLY in the build sandbox; the runtime image carries just the Go
-# binary, so the JS toolchain never enters the Trivy scan surface.
-#
-# CGO: Vikunja's DB layer (xorm) uses github.com/mattn/go-sqlite3 for the default
-# sqlite backend, which is a CGO driver -- so this is a CGO build (CGO_ENABLED=1),
-# matching upstream's release build. We keep the driver Vikunja ships (no fork to
-# a pure-Go sqlite). The netgo+osusergo build tags keep DNS and os/user pure-Go
-# (no NSS at runtime); the binary dynamically links glibc, which melange's SO
-# scanner turns into a runtime dep so apko pulls glibc into the image.
-#
-# go.mod declares go 1.26.4; we build with go-1.26 (newest, clears stdlib CVE
-# advisories) and GOTOOLCHAIN=local so go.mod's directive does not fetch a
-# toolchain. GOFLAGS=-mod=mod lets the module graph resolve patched deps.
+# Vikunja from source: one Go binary serving the API and the embedded Vue UI. Image only.
+# frontend/embed.go embeds dist, which the tag lacks, so upstream's `pnpm run build` runs first
+# (build-only). CGO on for mattn/go-sqlite3 as upstream builds it; tags netgo,osusergo keep DNS and
+# os/user pure Go; glibc is a runtime dependency.
 package:
   name: quench-vikunja
   version: __VER__
