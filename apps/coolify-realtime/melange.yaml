@@ -1,55 +1,17 @@
-# Builds the Coolify realtime component FROM SOURCE on Wolfi with melange.
-#
-# coolify-realtime is a TWO-process container (run together by a thin entrypoint):
-#   1. soketi   -- a self-hosted Pusher-compatible WebSocket server (the "realtime"
-#                  pub/sub the Coolify UI subscribes to). Listens on :6001.
-#   2. terminal -- a small Node WebSocket server (ws + node-pty) that bridges the
-#                  Coolify UI's xterm.js terminal to an `ssh` PTY on the target host.
-#                  Listens on :6002.
-# Upstream ships this as ghcr.io/coollabsio/coolify-realtime, built FROM the prebuilt
-# quay.io/soketi/soketi:1.6-16-alpine image with the terminal server layered on top
-# (docker/coolify-realtime/Dockerfile in the coolify repo). We DON'T inherit their
-# image -- we build BOTH halves from source on Wolfi so the Trivy scan attributes the
-# real dependency tree and nothing comes from an untracked upstream layer.
-#
-# Coolify pins realtime_version 1.0.18 (versions.json) at coolify tag v4.3.23, and that
-# Dockerfile pins soketi 1.6-16-alpine (== soketi release 1.6.1) and cloudflared
-# 2025.7.0. We map those to from-source / Wolfi-tracked equivalents:
-#   * soketi      -> built from the soketi 1.6.1 git tag (TypeScript -> `tsc`), pruned
-#                    to production deps, installed under /app (same layout: /app/bin/
-#                    server.js is the entrypoint soketi expects).
-#   * terminal    -> the three upstream files (terminal-server.js, terminal-utils.js,
-#                    package.json) from coolify v4.3.23, with `npm ci` against the
-#                    committed package-lock.json. node-pty 1.1.0 is a NATIVE addon, so
-#                    build-base + python3 are present and we `npm rebuild node-pty`
-#                    exactly as upstream does to compile it for the build arch.
-#   * cloudflared -> BUILT FROM SOURCE here (Go), at its newest upstream release tag.
-#                    The terminal server only shells out to `cloudflared access ssh` as an
-#                    ssh ProxyCommand when a target host sits behind a Cloudflare tunnel.
-#                    We used to take Wolfi's cloudflared apk, but Wolfi's newest published
-#                    apk (2026.5.2-r2) lags upstream and still bundles OTel-Go
-#                    CVE-2026-41178 + go-chi CVE-2025-69725 (both fixed upstream); building
-#                    the current release (2026.7.1: otel 1.43.0, go-chi 5.3.1) from source
-#                    on go-1.26 scans 0-CVE with NO module bumps. Installed at
-#                    /usr/bin/cloudflared (the exact path the Wolfi apk used).
-#
-# Node toolchain -- pinned to nodejs-18 for BOTH build and runtime, and here's why it
-# is NOT a free choice: soketi 1.6.1 depends on uWebSockets.js 20.10.0, which ships
-# PREBUILT native binaries (uws_<platform>_<arch>_<nodeABI>.node) and refuses to run on
-# anything newer than Node 18 ("supports only Node.js 14, 16 and 18"). Its loader picks
-# the file by process.versions.modules (the Node ABI: 93=node16, 108=node18, 127=node22),
-# and the package only bundles up to ABI 108 -- so Node 20/22/24 fail with "Cannot find
-# module ./uws_linux_x64_<abi>.node". Upstream's own image tag (1.6-16-alpine) runs soketi
-# on Node 16. node-pty 1.1.0 (compiled from source here) runs fine on Node 18, so Node 18
-# is the single CVE-tracked runtime that satisfies BOTH halves. (When we bump soketi to a
-# release whose uWebSockets.js supports a newer Node, bump this in lockstep.)
-#
-# uWebSockets.js also bundles prebuilt .node files for EVERY platform/arch (linux/darwin/
-# win, x64/arm64). melange's dependency scanner reads those foreign binaries and would
-# emit an impossible cross-arch SO dependency (e.g. so:ld-linux-aarch64.so.1 on an amd64
-# package), which breaks apko's solve. The soketi step below therefore strips every
-# prebuilt that does not match the BUILD platform+arch, keeping only the linux/<arch>
-# binaries this image can actually load.
+# coolify-realtime from source: two processes behind a thin entrypoint, soketi (Pusher-compatible
+# WebSocket server, :6001) and the terminal server (ws + node-pty bridging the UI's xterm.js to
+# ssh, :6002). Upstream layers the terminal on the prebuilt soketi alpine image; here both halves
+# build from source so the scan sees the real tree.
+#   soketi: from its 1.6.1 tag (tsc), production deps, under /app.
+#   terminal: upstream's three files with `npm ci` and `npm rebuild node-pty` (native addon).
+#   cloudflared: built from source (Go) at /usr/bin/cloudflared, used as the ssh ProxyCommand for
+#     hosts behind a Cloudflare tunnel; Wolfi's apk lagged with open advisories.
+# Node 18 for build and runtime: soketi's uWebSockets.js 20.10.0 ships prebuilt .node files only
+# up to ABI 108 (Node 18); node-pty also runs on 18. Bump in lockstep with a soketi whose
+# uWebSockets.js supports a newer Node.
+# uWebSockets.js bundles prebuilts for every platform; melange would read the foreign ones as
+# impossible cross-arch SO dependencies and break apko's solve, so the soketi step keeps only the
+# linux/<arch> binaries.
 package:
   name: quench-coolify-realtime
   version: __VER__

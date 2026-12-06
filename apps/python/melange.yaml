@@ -1,54 +1,13 @@
-# pip-manifest shim: makes pip's bundled manifests tell the truth about pip's
-# own vendored tree. It changes NO code -- only metadata that is already wrong.
-#
-# WHY THIS EXISTS (all four rows MEASURED against py3.14-pip-base-26.2.1-r1 on
-# 2026-09-16; the 3.12 / 3.13 builds of the same pip release match):
-#
-#   artifact                          msgpack   setuptools
-#   pip/_vendor/msgpack/__init__.py   1.2.3     (no directory at all)
-#   pip/_vendor/vendor.txt            1.2.3     70.3.0   <- phantom
-#   pip/_vendor/bom.cdx.json          1.1.2     70.3.0   <- both stale
-#   /var/lib/db/sbom/py*-pip-base-*   1.2.3     70.3.0   <- phantom
-#   the venv seed wheel's vendor.txt  1.2.3     70.3.0   <- phantom
-#
-# So pip ships TWO manifest lies, and scanners read the manifests, not the tree:
-#
-#   1. PHANTOM SETUPTOOLS. vendor.txt (and everything generated from it) claims
-#      setuptools==70.3.0, but pip vendors NO setuptools -- there is no
-#      pip/_vendor/setuptools directory. Trivy reads the line as a lockfile
-#      entry and reports CVE-2025-47273 + CVE-2026-59890 against code that is
-#      not in the image.
-#
-#   2. STALE CYCLONEDX MSGPACK. pip's own bom.cdx.json still says msgpack 1.1.2
-#      (GHSA-6v7p-g79w-8964) while the vendored sources, vendor.txt, the SPDX
-#      and the seed wheel all say 1.2.1. Upstream fixed the code and forgot to
-#      regenerate the CycloneDX.
-#
-# This package deletes the phantom setuptools entries and re-labels the stale
-# CycloneDX msgpack entry. It NEVER invents a version: the msgpack number it
-# writes is read out of pip/_vendor/msgpack/__init__.py in the build
-# environment, so the manifest can only ever be corrected to what the image
-# actually contains. That is the opposite of gate-weakening -- the manifest is
-# made to match the filesystem, never the other way round.
-#
-# HISTORY: this file used to ALSO install real upstream msgpack 1.2.1 sources
-# over a genuinely vulnerable vendored 1.1.2. pip has since shipped that fix
-# itself, so the download, the file swap, the pyc regeneration and the
-# vendor.txt msgpack rewrite are all gone. Only the manifest half remains.
-# 2026-10-01 to 2026-10-04 it also re-vendored pip's urllib3 2.7.0 at 2.8.0; Wolfi
-# py3-pip 26.2.1-r2 vendors 2.8.0 itself, so that step is gone too.
-#
-# RETIREMENT CONDITION -- delete this file, drop quench-pip-vendor-fix from
-# apko.yaml, and strip the melange steps from the workflow when ALL of these
-# are true of the pip Wolfi packages:
-#   * pip/_vendor/vendor.txt no longer carries a `setuptools==` line;
-#   * pip/_vendor/bom.cdx.json lists no setuptools component AND its msgpack
-#     version equals the one in pip/_vendor/msgpack/__init__.py;
-#   * the py<ver>-pip-base SPDX lists no setuptools package;
-#   * the venv seed wheel's vendor.txt carries no `setuptools==` line.
-# Every one of those is asserted below, so you do not have to check by hand:
-# the day any of them stops needing a fix, the build FAILS and names it. A step
-# that finds nothing to do is never allowed to pass quietly.
+# pip-manifest shim: corrects pip's bundled manifests to match its vendored tree; no code changes.
+# Scanners read the manifests, and pip ships two that are wrong:
+#   - vendor.txt (and the SPDX and seed wheel built from it) lists setuptools==70.3.0, but pip
+#     vendors no setuptools, so Trivy reports setuptools CVEs against code that is not there.
+#   - bom.cdx.json still says msgpack 1.1.2 after the vendored code moved on.
+# The shim deletes the phantom setuptools entries and relabels msgpack with the version read from
+# pip/_vendor/msgpack/__init__.py, so a manifest can only be corrected to what the image holds.
+# Retire it (this file, quench-pip-vendor-fix in apko.yaml, the workflow steps) once pip's
+# vendor.txt, bom.cdx.json, SPDX and seed wheel all agree with the tree. Each condition is
+# asserted below, so the build fails and names it the day a fix is no longer needed.
 package:
   name: quench-pip-vendor-fix
   version: 2.2.0
