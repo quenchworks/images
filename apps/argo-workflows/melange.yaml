@@ -1,33 +1,9 @@
-# Builds Argo Workflows (argoproj/argo-workflows) from source onto Wolfi.
-# Three static Go binaries, CGO disabled (matches upstream
-# Makefile: CGO_ENABLED=0 ... -extldflags -static):
-#   * workflow-controller  (./cmd/workflow-controller) -- the controller
-#   * argo                 (./cmd/argo) -- the multi-call CLI *and* API server
-#                          (`argo server` binds the UI/API on 2746)
-#   * argoexec             (./cmd/argoexec) -- the executor. NOT optional: the
-#                          controller injects it into EVERY workflow pod as the
-#                          `init` and `wait` containers and as the wrapper around
-#                          the step's own command (it copies itself from $PATH to
-#                          /var/run/argo/argoexec). Without it in this image every
-#                          workflow pod dies with
-#                          `exec: "argoexec": executable file not found in $PATH`,
-#                          and the only alternative is pulling upstream's
-#                          quay.io/argoproj/argoexec, which we do not build or sign.
-# Output is a signed APK in Quenchworks' own repo. No upstream distro binaries.
-#
-# The `argo` binary embeds the React UI via `//go:embed dist/app` (ui/embed.go),
-# and the source tag does NOT ship ui/dist -- so a plain `go build ./cmd/argo`
-# fails on the missing embed target. We reproduce upstream's own asset pipeline
-# (Makefile ui/dist/app/index.html target: STATIC_FILES=true -> yarn install +
-# yarn build) in the sandbox with yarn/webpack, producing a real, functional UI.
-# Node/yarn live ONLY in the build sandbox; the runtime image is just the two
-# static Go binaries with no JS toolchain, so Node never enters the Trivy scan
-# surface.
-#
-# go.mod declares go 1.24 (3.6.x) / 1.25 (3.7.x); we build with go-1.26 (newest,
-# clears stdlib CVE advisories) and GOTOOLCHAIN=local so go.mod's directive does
-# not trigger a toolchain download. GOFLAGS=-mod=mod lets the module graph
-# resolve patched deps for the 0-CVE gate.
+# Argo Workflows from source, three static Go binaries (CGO off, as upstream's Makefile):
+# workflow-controller, argo (CLI and the UI/API server on 2746), and argoexec, which the controller
+# injects into every workflow pod; without it pods die on `exec: "argoexec": executable file not
+# found in $PATH`.
+# argo embeds ui/dist, which the tag lacks, so upstream's yarn/webpack pipeline runs in the sandbox
+# (build-only). GOTOOLCHAIN=local and GOFLAGS=-mod=mod as in the other Go recipes.
 package:
   name: quench-argo-workflows
   version: __VER__

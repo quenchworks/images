@@ -1,33 +1,10 @@
-# Builds Kong Gateway OSS from source onto Wolfi. Apache-2.0. Output is a signed APK
-# in Quenchworks' own repo -- no upstream distro packages, no vendor container images.
-#
-# WHAT MAKES KONG DIFFERENT FROM EVERY OTHER APP HERE: it is not a binary, it is a Lua
-# application that runs inside a PATCHED OpenResty. Upstream builds the whole native
-# world with Bazel, pinning exact versions in `.requirements`. Three consequences:
-#
-#   1) Wolfi's stock `openresty` package is UNUSABLE, even though it exists. Kong's Lua
-#      code calls APIs that only exist when OpenResty is compiled WITH Kong's own nginx
-#      modules (lua-kong-nginx-module, lua-resty-lmdb, lua-resty-events) and with Kong's
-#      39 source patches applied. So OpenResty is rebuilt here from source.
-#
-#   2) The patch set is version-locked -- `nginx-1.25.3_NN-*.patch` only applies to
-#      nginx 1.25.3 -- which is why build.conf ships LATEST ONLY instead of three lines.
-#
-#   3) Upstream pins OpenSSL 3.2.3 and PCRE 10.44 and vendors them. Those are old enough
-#      to carry already-fixed CVEs, so this recipe deliberately does NOT vendor them and
-#      builds against Wolfi's CURRENT openssl/pcre2 instead -- the same float-to-the-fix
-#      discipline the Go apps use. Kong's own nginx patches are still applied IN FULL,
-#      including its six backported nginx CVE fixes, because Kong's Lua depends on API
-#      those patches add.
-#
-# NOT SHELL-FREE, unlike most of this catalog: the `kong` CLI is a Lua script executed
-# through OpenResty's `resty`, which is itself Perl and shells out. busybox + perl are
-# therefore genuine runtime dependencies, not conveniences.
-#
-# NO KONG MANAGER (the browser GUI): its compiled assets are not in the source tree and
-# are not built from source upstream either -- Kong's build downloads a prebuilt bundle
-# from a Kong-hosted bucket. Shipping a vendor blob would break the clean-room rule and
-# could not be honestly SBOM'd, so the Admin API ships without a GUI.
+# Kong Gateway OSS from source: a Lua application on a patched OpenResty. Wolfi's openresty cannot
+# run it, since Kong's Lua needs its own nginx modules (lua-kong-nginx-module, lua-resty-lmdb,
+# lua-resty-events) and 39 patches written for one nginx version, so OpenResty is rebuilt here.
+# OpenSSL and PCRE come from Wolfi instead of upstream's older vendored pins; Kong's nginx patches
+# still apply in full. busybox + perl ship because the kong CLI runs through resty (Perl) and
+# shells out. No Kong Manager: upstream downloads a prebuilt bundle, which the clean-room rule
+# rules out.
 package:
   name: quench-kong
   version: __VER__
