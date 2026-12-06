@@ -1,29 +1,18 @@
-# Repackages the OFFICIAL SonarSource SonarScanner CLI distribution zip into a
-# hardened Wolfi package, with the vulnerable logback bundled inside its fat jar
-# swapped for a patched release.
+# SonarScanner CLI from the official distribution zip, with the logback bundled
+# in its fat jar swapped for a patched release.
 #
-# WHY this app has a melange stage at all (it used to be apko-only, installing
-# Wolfi's `sonar-scanner-cli` apk straight from the os repo): that apk bundles
-# logback 1.5.33 inside its fat jar, CVE-2026-10532 hits it, and Wolfi's own
-# advisory says the fix lands in 8.1.0.6389-r3 -- a revision Wolfi has never
-# published (newest on both arches is -r1). Nothing a recipe can do changes what
-# somebody else's apk ships, so while we install THEIR package the 0-CVE gate
-# can never pass. Building our own package from the upstream distribution zip
-# clears both scan rows at once: the apk row disappears (the package is ours, no
-# advisory matches its name) and the jar row is fixed for real, by replacing the
-# logback code inside the fat jar rather than relabelling it.
+# Why not Wolfi's sonar-scanner-cli apk: it bundles logback 1.5.33 (CVE-2026-10532)
+# and the fixed revision Wolfi's advisory names (8.1.0.6389-r3) was never published.
+# Our own package clears the apk row and fixes the jar row for real.
 #
-# The fat jar bundles logback UNRELOCATED -- plain ch/qos/logback/** classes plus
-# META-INF/maven/ch.qos.logback/*/pom.properties, which is exactly what Trivy
-# reads -- so the swap is a file-level replacement: drop the old class tree and
-# its Maven metadata, unpack the patched logback-core/logback-classic jars over
-# it, rezip with the manifest first. Same 1.5.35 pin and the same Maven Central
-# sha256s as apps/cassandra and apps/zookeeper, so the repo moves as one line.
+# logback sits unrelocated in the fat jar (ch/qos/logback/** plus its Maven
+# pom.properties, which Trivy reads), so the swap deletes that tree and metadata,
+# unpacks the patched jars over it, and rezips with the manifest first. Same 1.5.35
+# pin and Maven Central sha256s as apps/cassandra and apps/zookeeper.
 #
-# The distribution is pure Java and arch-independent (one sha256 per version, NOT
-# per-arch); the arch comes entirely from the JRE that apko layers in. Upstream's
-# bin/sonar-scanner launcher is a POSIX sh script that resolves its own real path
-# through symlinks, so /usr/bin/sonar-scanner-cli can be a plain symlink.
+# The zip is pure Java (one sha256 per version); the JRE from apko sets the arch.
+# bin/sonar-scanner resolves its real path through symlinks, so
+# /usr/bin/sonar-scanner-cli can be a plain symlink.
 package:
   name: quench-sonar-scanner-cli
   version: __VER__

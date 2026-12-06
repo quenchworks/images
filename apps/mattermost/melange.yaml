@@ -1,24 +1,11 @@
-# Packages Mattermost (Team Edition) onto Wolfi with a SERVER-ONLY from-source build.
+# Mattermost Team Edition: server built from source, webapp reused from the release.
 #
-# Mattermost is a Go server + a webpacked React frontend in a large monorepo. A FULL
-# from-source build would also have to rebuild the huge React webapp (Node/yarn), which
-# is heavy and out of scope for the scan surface. So we split it exactly the way the
-# 0-CVE gate needs:
-#   * SERVER  -> built FROM SOURCE here on go-1.26 with the vulnerable Go modules bumped
-#                to their fixed versions (x/net, x/crypto, x/image). This is what makes
-#                the image 0-CVE: upstream's OWN prebuilt server binary bakes stale
-#                x/net/x/crypto/x/image + an older Go stdlib that Trivy flags.
-#   * WEBAPP  -> we REUSE upstream's OWN official prebuilt client bundle (and the
-#                config/, templates/, i18n/, fonts/, prepackaged_plugins/ assets) from
-#                the released mattermost-team tarball, NOT rebuilt. The compiled React
-#                webapp has no gobinary/language module graph Trivy scans, so reusing it
-#                is safe for the gate and avoids a multi-GB Node build.
-#
-# Net result: the only executable we ship that Trivy inspects (bin/mattermost) is our
-# own from-source, dependency-bumped binary; every static asset is upstream's published
-# artifact, byte-for-byte. Clean-room-consistent: upstream source + upstream assets, no
-# Bitnami chart. The server binary links only glibc, so the runtime surface is glibc +
-# ca-certificates-bundle (TLS to the external Postgres/SMTP).
+# The server binary is the only file Trivy scans as Go, so it is compiled here on
+# go-1.26 with x/net, x/crypto and x/image raised to fixed versions; upstream's
+# prebuilt binary carries stale copies and an older stdlib. The React client and
+# the config/, templates/, i18n/, fonts/ and prepackaged_plugins/ assets come
+# byte-for-byte from the mattermost-team tarball, which avoids a multi-GB Node build.
+# Runtime needs only glibc and ca-certificates-bundle.
 package:
   name: quench-mattermost
   version: __VER__
