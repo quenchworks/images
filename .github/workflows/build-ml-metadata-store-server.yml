@@ -1,11 +1,6 @@
 name: build-ml-metadata-store-server
 
 # APKO-ONLY build (no melange): Wolfi's ml-metadata-store-server apk is assembled straight into the image.
-# build.conf is the SINGLE SOURCE OF TRUTH: prep emits the versions to build (full X.Y.Z
-# image tags), the matrix fans them x both NATIVE arches (amd64 + arm64, no QEMU), each
-# leg runs the hard 0-CVE Trivy gate plus the push/append/export smoke test, then a
-# per-version merge job assembles the multi-arch index and signs + attests it.
-# The chart pins the digest by hand after the build; there is no charts-repo dispatch.
 on:
   workflow_dispatch:
 permissions:
@@ -14,8 +9,7 @@ permissions:
   id-token: write        # cosign keyless + attestation signing
   attestations: write    # SLSA build provenance + SBOM attestation
 
-# one build per app at a time; a newer dispatch replaces an older one still pending (a stuck
-# queued run once ran 40 minutes late and republished a digest the chart had already pinned)
+# one build per app; a newer dispatch replaces a pending one, so a late run cannot republish an old digest
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -66,10 +60,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # Authenticated + retried, not an anonymous api.github.com call: unauthenticated
-          # requests are rate-limited on runners, and the error JSON silently yields an
-          # EMPTY version, a malformed download URL, and `curl: (23)` as tar chokes on the
-          # response. Observed on build-ingress-nginx 2026-08-27.
+          # authenticated: anonymous api.github.com calls are rate-limited on runners and return an empty version
           APKO_VER=""
           for i in 1 2 3 4 5; do
             APKO_VER="$(gh api repos/chainguard-dev/apko/releases/latest --jq .tag_name 2>/dev/null || true)"

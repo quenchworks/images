@@ -1,11 +1,6 @@
 name: build-homer
 
 # From-source build (Homer: a static dashboard SPA built with pnpm/vite, served by nginx).
-# build.conf is the SINGLE SOURCE OF TRUTH: prep emits the latest 3 stable
-# versions (full X.Y.Z, as-is). The build matrix fans them x both NATIVE arches
-# (amd64 + arm64, no QEMU). Recipes render via build.conf render() (__VER__ +
-# per-version __SHA256__ source-tarball pin). Per-version merge job assembles the
-# multi-arch index, signs + attests it, notifies charts on newest.
 on:
   workflow_dispatch:
 permissions:
@@ -14,8 +9,7 @@ permissions:
   id-token: write
   attestations: write
 
-# one build per app at a time; a newer dispatch replaces an older one still pending (a stuck
-# queued run once ran 40 minutes late and republished a digest the chart had already pinned)
+# one build per app; a newer dispatch replaces a pending one, so a late run cannot republish an old digest
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -67,8 +61,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # bubblewrap: apt first. When the runner cannot resolve the Ubuntu mirrors (hours on 2026-11-11),
-          # fetch the same noble-updates .deb from other mirrors and check the archive index sha256.
+          # bubblewrap: apt first, else the same noble-updates .deb from other mirrors, checked against the index sha256
           if ! command -v bwrap >/dev/null && ! { timeout 300 sudo apt-get update -o Acquire::Retries=3 && timeout 300 sudo apt-get install -y bubblewrap; }; then
             a="$(dpkg --print-architecture)"; deb="bubblewrap_0.9.0-1ubuntu0.3_${a}.deb"
             case "$a" in
@@ -131,25 +124,13 @@ jobs:
           severity: CRITICAL,HIGH,MEDIUM,LOW
           scanners: vuln
 
-      # A green 0-CVE scan says nothing about whether the image RUNS. Publishing
-      # straight from the scan is how a build that could not start at all reached
-      # GHCR (elasticsearch 9.5.1: modules/apm removed, ES refused to boot, scan
-      # green). Boot the image and run its own smoke test BEFORE publishing.
-      #
-      # The second argument is the expected version; every test.sh takes it as an
-      # optional $2 and the ones that ignore it are unaffected.
+      # a green scan does not prove the image starts: boot it and run its smoke test before publishing
       - name: Boot test the single-arch image (must run before publish)
         run: |
-          # Take the tag from `docker load` rather than reconstructing it: apko
-          # appends the arch to the tag it was given, so a tar built as
-          # `:scan-amd64` loads as `:scan-amd64-amd64`. Reconstructing that
-          # suffix by hand is what broke the first cut of this step.
-          # Keep the load output: the previous version piped it straight into sed, so a
-          # failure printed "no image" and threw away the only evidence of WHY.
+          # take the tag from docker load: apko appends the arch (:scan-amd64 loads as :scan-amd64-amd64)
           out="$(docker load < image.tar 2>&1)" || true
           printf '%s\n' "$out"
-          # Two forms exist. A tagged tar prints "Loaded image: repo:tag"; an untagged one
-          # prints "Loaded image ID: sha256:...", and that id is a perfectly good ref.
+          # a tagged tar prints "Loaded image: repo:tag", an untagged one "Loaded image ID: sha256:..." (also a valid ref)
           img="$(printf '%s\n' "$out" | sed -n -e 's/^Loaded image: //p' -e 's/^Loaded image ID: //p' | head -1)"
           if [ -z "$img" ]; then
             echo "FATAL: docker load produced no usable image ref (output above)"
@@ -208,8 +189,7 @@ jobs:
           output-file: sbom.spdx.json
           upload-artifact: false
 
-      # components/node_modules per-file records can push the SPDX SBOM past actions/attest's 16 MB limit.
-      # Packages-only is still a valid SPDX document.
+      # packages-only: node_modules per-file records push the SPDX SBOM past attest's 16 MB limit
       - name: Trim SBOM under the 16 MB attest ceiling
         run: |
           jq 'del(.files) | del(.relationships)' sbom.spdx.json > sbom.trimmed.json

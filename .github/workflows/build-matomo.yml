@@ -17,8 +17,7 @@ permissions:
   id-token: write
   attestations: write
 
-# one build per app at a time; a newer dispatch replaces an older one still pending (a stuck
-# queued run once ran 40 minutes late and republished a digest the chart had already pinned)
+# one build per app; a newer dispatch replaces a pending one, so a late run cannot republish an old digest
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -70,8 +69,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # bubblewrap: apt first. When the runner cannot resolve the Ubuntu mirrors (hours on 2026-11-11),
-          # fetch the same noble-updates .deb from other mirrors and check the archive index sha256.
+          # bubblewrap: apt first, else the same noble-updates .deb from other mirrors, checked against the index sha256
           if ! command -v bwrap >/dev/null && ! { timeout 300 sudo apt-get update -o Acquire::Retries=3 && timeout 300 sudo apt-get install -y bubblewrap; }; then
             a="$(dpkg --print-architecture)"; deb="bubblewrap_0.9.0-1ubuntu0.3_${a}.deb"
             case "$a" in
@@ -164,32 +162,16 @@ jobs:
             --ignore-unfixed \
             --severity CRITICAL,HIGH,MEDIUM,LOW
 
-      # A green 0-CVE scan says nothing about whether the image RUNS. Publishing
-      # straight from the scan is how a build that could not start at all reached
-      # GHCR (elasticsearch 9.5.1: modules/apm removed, ES refused to boot, scan
-      # green). Boot the image and run its own smoke test BEFORE publishing.
-      #
-      # The second argument is the expected version; every test.sh takes it as an
-      # optional $2 and the ones that ignore it are unaffected.
+      # a green scan does not prove the image starts: boot it and run its smoke test before publishing
       - name: Boot test the single-arch image (must run before publish)
-        # Runs even when the scan gate failed. This app is walled behind zlib
-        # CVE-2026-85091, which has no fix anywhere, so the gate stays red and
-        # with the default success() condition the boot test never runs at all.
-        # Every recipe change would then land with no evidence the image still
-        # boots. This cannot leak a publish: the GHCR login and publish steps
-        # keep their default success() condition, so a red gate still skips both.
+        # runs even when the gate is red (zlib CVE-2026-85091 has no fix) so recipe changes still prove a boot;
+        # login and publish keep success(), so a red gate never publishes
         if: ${{ !cancelled() }}
         run: |
-          # Take the tag from `docker load` rather than reconstructing it: apko
-          # appends the arch to the tag it was given, so a tar built as
-          # `:scan-amd64` loads as `:scan-amd64-amd64`. Reconstructing that
-          # suffix by hand is what broke the first cut of this step.
-          # Keep the load output: the previous version piped it straight into sed, so a
-          # failure printed "no image" and threw away the only evidence of WHY.
+          # take the tag from docker load: apko appends the arch (:scan-amd64 loads as :scan-amd64-amd64)
           out="$(docker load < image.tar 2>&1)" || true
           printf '%s\n' "$out"
-          # Two forms exist. A tagged tar prints "Loaded image: repo:tag"; an untagged one
-          # prints "Loaded image ID: sha256:...", and that id is a perfectly good ref.
+          # a tagged tar prints "Loaded image: repo:tag", an untagged one "Loaded image ID: sha256:..." (also a valid ref)
           img="$(printf '%s\n' "$out" | sed -n -e 's/^Loaded image: //p' -e 's/^Loaded image ID: //p' | head -1)"
           if [ -z "$img" ]; then
             echo "FATAL: docker load produced no usable image ref (output above)"

@@ -22,8 +22,7 @@ permissions:
   id-token: write        # cosign keyless + attestation signing
   attestations: write    # SLSA build provenance + SBOM attestation
 
-# one build per app at a time; a newer dispatch replaces an older one still pending (a stuck
-# queued run once ran 40 minutes late and republished a digest the chart had already pinned)
+# one build per app; a newer dispatch replaces a pending one, so a late run cannot republish an old digest
 concurrency:
   group: ${{ github.workflow }}
   cancel-in-progress: false
@@ -95,8 +94,7 @@ jobs:
           curl -fsSL "https://github.com/chainguard-dev/melange/releases/download/${MELANGE_VER}/melange_${MELANGE_VER#v}_linux_${{ matrix.arch.platform }}.tar.gz" \
             | sudo tar xz --strip-components=1 -C /usr/local/bin
           melange version | head -1
-          # bubblewrap: apt first. When the runner cannot resolve the Ubuntu mirrors (hours on 2026-11-11),
-          # fetch the same noble-updates .deb from other mirrors and check the archive index sha256.
+          # bubblewrap: apt first, else the same noble-updates .deb from other mirrors, checked against the index sha256
           if ! command -v bwrap >/dev/null && ! { timeout 300 sudo apt-get update -o Acquire::Retries=3 && timeout 300 sudo apt-get install -y bubblewrap; }; then
             a="$(dpkg --print-architecture)"; deb="bubblewrap_0.9.0-1ubuntu0.3_${a}.deb"
             case "$a" in
