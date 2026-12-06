@@ -1,31 +1,10 @@
-# Builds Perses (perses/perses) from source onto Wolfi. Perses is a CNCF
-# dashboards / observability visualization tool: a Go backend that go:embeds a
-# React UI and ships the default panel/datasource plugin archives. We reproduce
-# upstream's own release pipeline (see Makefile: build-ui + assets-compress +
-# install-default-plugins + build-api/build-cli):
-#
-#   1. UI:     cd ui && npm install && npm run build (turbo -> rspack) -> ui/app/dist
-#   2. embed:  scripts/compress_assets.sh gzips ui/app/dist/** and writes ui/embed.go
-#              (from embed.go.tmpl) with the //go:embed directives, so the Go
-#              binary embeds the compiled UI.
-#   3. plugins: `go run ./scripts/plugin/install_plugin.go` downloads the default
-#              plugin archives (perses/perses-plugins releases) into plugins-archive/.
-#              Perses extracts these into its plugin folder on first start.
-#   4. build:  go build ./cmd/perses (server) and ./cmd/percli (CLI).
-#
-# Node/npm live ONLY in the build sandbox; the runtime image is a static Go
-# binary (CGO off) with the UI baked in, so no JS toolchain enters the Trivy
-# scan surface. The plugin archives are shipped as opaque .tar.gz (not scanned
-# for language deps). `go generate ./internal/api` is a no-op on a release
-# tarball (its templates only emit files that don't already exist, and the
-# generated endpoints are checked in), so it is skipped.
-#
-# go.mod declares go 1.27.2 (since 0.55.0); we build with go-1.27 (newest, clears stdlib CVE
-# advisories) and GOTOOLCHAIN=local so the go.mod directive does not trigger a
-# toolchain download. GOFLAGS=-mod=mod lets the module graph resolve patched deps.
-# Version is stamped via -X on github.com/prometheus/common/version.* (the same
-# ldflags package upstream's Makefile uses), so `perses version` reports the real
-# release.
+# Perses from source, following upstream's release Makefile:
+#   1. UI: npm install && npm run build -> ui/app/dist
+#   2. scripts/compress_assets.sh gzips the dist and writes ui/embed.go for go:embed
+#   3. install_plugin.go downloads the default plugin archives into plugins-archive/ (extracted on
+#      first start; shipped as opaque .tar.gz, not scanned)
+#   4. go build ./cmd/perses and ./cmd/percli, static, version on prometheus/common/version.
+# Node/npm are build-only. `go generate ./internal/api` is skipped: a no-op on a release tarball.
 package:
   name: quench-perses
   version: __VER__

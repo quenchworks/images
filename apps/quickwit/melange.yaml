@@ -1,45 +1,11 @@
-# Builds Quickwit (cloud-native search engine for logs & traces) FROM SOURCE on Wolfi
-# with melange. Quickwit is a Rust project: the cargo workspace root is the `quickwit/`
-# subdir of the repo, and the server binary is `quickwit` from the `quickwit-cli`
-# crate. Built from source (not an upstream binary) so the Trivy scan attributes the
-# vendored crates correctly and we can `cargo update` to clear any fixable CVE.
-#
-# TOOLCHAIN: upstream pins a channel in quickwit/rust-toolchain.toml, but Wolfi's
-# cargo is a real toolchain (no rustup), so rust-toolchain.toml is ignored and we pick
-# the Wolfi rust package explicitly. 0.9.0 moved the workspace to edition 2024 and
-# pins channel 1.96, so we build with rust-1.96 (was rust-1.82 for 0.8.2, which cannot
-# compile edition 2024 at all). Wolfi's rust-1.96 provides cmd:rustfmt, which tonic's
-# gRPC codegen requires (upstream's Dockerfile does the equivalent
-# `rustup component add rustfmt`). The old `cargo update -p time --precise 0.3.36`
-# workaround is GONE: it existed because rustc >= 1.80 broke inference in the 0.8.2
-# lock's `time` 0.3.34, and 0.9.0's lock already carries time 0.3.53 -- keeping the
-# --precise pin would have DOWNGRADED the crate (the cargo-side equivalent of a stale
-# `go get mod@vX` floor; see docs/go-module-float.md).
-#
-# BUILD DEPS mirror upstream's Dockerfile bin-builder: protobuf-dev (protoc) for the
-# tonic/prost .proto codegen, clang + llvm + cmake for the native deps (the release
-# feature set builds a bundled librdkafka from C source via cmake, and tikv-jemalloc
-# builds jemalloc from source), curl-dev for a header that the bundled librdkafka
-# includes unconditionally (see the package comment), openssl-dev for the system
-# OpenSSL the openssl-support feature links (perl is present because openssl-sys build
-# scripts probe with perl), plus build-base. We build the shipping subset of
-# upstream's `release-feature-set`
-# (jemalloc, openssl-support, kafka, kinesis, vrl, azure/gcs storage, postgres
-# metastore) -- see the note on the cargo build step for what is left off and why.
-#
-# REACT ADMIN UI (bundled, built in-sandbox / NO prebuilt artifact to vendor):
-# Quickwit serves an admin dashboard at /ui, embedded into the binary at compile time
-# by rust-embed via `#[folder = "../quickwit-ui/build/"]` in quickwit-serve. Upstream
-# ships NO prebuilt UI artifact (the git `build/` dir holds only a .gitignore), so the
-# only way to bundle the real dashboard is to build it -- exactly what upstream's
-# Dockerfile ui-builder stage does with node:20 (`make install build` = yarn install +
-# yarn build). melange build pipelines have network (same as our Go/cargo/curl fetches
-# in coredns/qdrant/meilisearch), so we replicate that: nodejs-20 + yarn build the UI
-# into quickwit-ui/build/ BEFORE the cargo build, and rust-embed picks it up. If the UI
-# build were skipped, rust-embed would embed the (near-empty) build/ dir and the binary
-# would still compile -- the REST/gRPC engine is fully functional without it -- but we
-# ship the dashboard for parity with upstream. The web UI is a built-from-source
-# upstream artifact; the gate scans the compiled Rust binary's crate graph.
+# Quickwit from source: the quickwit binary from the quickwit-cli crate in the quickwit/ workspace.
+# Wolfi's cargo ignores rust-toolchain.toml, so the rust package is picked here to match the
+# channel upstream pins (edition 2024 needs a recent one); its rustfmt is needed by tonic codegen.
+# Build deps follow upstream's bin-builder: protoc, clang/llvm/cmake for bundled librdkafka and
+# jemalloc, curl-dev for a header librdkafka includes, openssl-dev (+ perl for openssl-sys).
+# Features are the shipping subset of release-feature-set (see the cargo step).
+# The /ui dashboard is embedded by rust-embed from quickwit-ui/build, which upstream does not ship
+# prebuilt, so nodejs-20 + yarn build it before cargo, as upstream's ui-builder stage does.
 package:
   name: quench-quickwit
   version: __VER__

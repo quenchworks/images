@@ -1,32 +1,10 @@
-# Builds the Harbor-pinned container registry (Docker distribution FORK) from
-# source onto Wolfi. This is NOT upstream distribution/distribution: it is
-# goharbor/distribution, the patched fork Harbor ships, carrying Harbor's redis
-# layer-blob-cache + storage patches (the "-patch-redis" line). Substituting
-# stock distribution would drop those patches and is WRONG.
-#
-# PIN (read from the Harbor v2.14.4 root Makefile, verbatim):
-#   DISTRIBUTION_SRC = https://github.com/goharbor/distribution.git
-#   REGISTRY_SRC_TAG = release/2.8        (a branch; its HEAD is the rc tag below)
-#   REGISTRYVERSION  = v2.8.3-patch-redis (Harbor's canonical version string)
-# The branch release/2.8 HEAD is commit 11540eae06cb772e8b65793c066fa8d5810fbe53,
-# which is tagged v2.8.3-harbor.1-rc.4. We pin that exact commit for
-# reproducibility and stamp the reported version to v2.8.3-patch-redis to match
-# what Harbor publishes (its Makefile's REGISTRYURL release dir is
-# release-v2.8.3-patch-redis), so `registry --version` prints what Harbor's
-# bundled registry prints.
-#
-# Build method mirrors Harbor's make/photon/registry/Dockerfile.binary, which
-# runs `CGO_ENABLED=0 make PREFIX=/go clean binaries` with
-# BUILDTAGS="include_oss include_gcs" in the cloned fork. The fork's Makefile
-# stamps version via -ldflags -X github.com/docker/distribution/version.Version.
-# We override VERSION to the Harbor REGISTRYVERSION string. The module path is
-# the legacy GOPATH path github.com/docker/distribution; the repo vendors its
-# deps (vendor/), so the build is hermetic-ish (modules from vendor, not proxy).
-#
-# go.mod requires go 1.25.x -> use the Wolfi go-1.26 toolchain (go-1.25 tops
-# out at 1.25.12 with fixable stdlib CVEs) for the latest stdlib CVE fixes. The fork is on the old v2.8.3 line so its vendored deps are
-# stale; we bump the FIXABLE-CVE deps in a controlled `go get` step that keeps
-# the Harbor redis/storage patches intact, then re-vendor, before the make build.
+# Harbor's registry: goharbor/distribution, the fork with Harbor's redis blob-cache and storage
+# patches; stock distribution would drop them. Pinned to the release/2.8 HEAD commit (tagged
+# v2.8.3-harbor.1-rc.4) and stamped v2.8.3-patch-redis, the REGISTRYVERSION Harbor's Makefile names,
+# so `registry --version` matches Harbor's bundled registry.
+# Built as Harbor's Dockerfile.binary does (CGO off, BUILDTAGS include_oss include_gcs). The fork's
+# vendored deps are stale, so a go get step floors the flagged ones, keeping the patches, and
+# re-vendors before make.
 package:
   # APK version is numeric (the v2.8.3 base of the fork); the full Harbor
   # REGISTRYVERSION string "v2.8.3-patch-redis" is stamped into the binary via
