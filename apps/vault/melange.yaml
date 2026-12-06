@@ -1,58 +1,15 @@
-# Builds HashiCorp Vault (the `vault` server + CLI) FROM SOURCE onto Wolfi. Single
-# static Go binary, no CGO. Output is a signed APK in Quenchworks' own repo -- no
-# upstream distro binaries and no prebuilt release zip.
-#
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-# !!! LICENSE WARNING -- NOT OPEN SOURCE !!!
-# Vault 1.15.0 and later are licensed under the Business Source License 1.1
-# (BUSL-1.1), which is NOT OSI-approved open source. Every version this recipe ships
-# (1.20.x, 1.21.x, 2.0.x) carries it -- the tag's LICENSE file names "Vault Version
-# 1.15.0 or later" and every source file header says `SPDX-License-Identifier:
-# BUSL-1.1`. Only Vault <= 1.14.x was MPL-2.0; we do NOT ship those. The BUSL adds a
-# competing-hosted-service use restriction and a 4-year change date. Do NOT represent
-# Vault as open source. CAUTION TIER.
-#   >>> CLEAN ALTERNATIVE: OpenBao (MPL-2.0, OSI-approved, already shipped at
-#   >>> apps/openbao + charts/quench/openbao) is the truly-open drop-in fork of Vault
-#   >>> -- PREFER IT for new deployments. Its `bao` CLI is Vault-API-compatible. <<<
-# !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-#
-# VERSIONS: the two newest stable MINOR lines, not three -- 1.20.x links a docker/docker
-# HIGH that cannot be floated on the `+incompatible` module path. build.conf has the full
-# reasoning.
-#
-# BUILD METHOD: from-source from the pinned git tag (git-checkout + expected-commit),
-# CGO_ENABLED=0, upstream's default build tag (`vault`, per scripts/build.sh) and
-# WITHOUT the `ui` tag.
-#
-# THE WEB UI IS SHIPPED (since 2026-08-02). It is gated behind `//go:build ui`, which
-# embeds `http/web_ui` -- a directory the source tarball does not contain -- so the
-# recipe reproduces upstream's own Ember pipeline (pnpm install + `ember build
-# --environment=production`) in the melange sandbox before the Go build, exactly as
-# apps/argocd does for its React console.
-#
-# This recipe previously refused the UI, arguing it would add "a Node CVE surface that
-# would then have to be gated". That reasoning was WRONG on both counts. Node and pnpm
-# are BUILD-time packages only: apko assembles the runtime image from the runtime
-# dependency set, so no JS toolchain is present to scan. And `node-sass` -- the
-# expensive native piece the old note feared -- is not a dependency at this tag at all;
-# upstream's `npm rebuild node-sass` line is vestigial, so nothing native compiles.
-# What the UI genuinely costs is build minutes and ~10 MB of embedded static assets.
-#
-# The Ember DEV dependency tree (122 devDependencies) never ships, but its manifests
-# WOULD be ingested by Trivy from the built asset directory, so package.json /
-# lockfiles are removed from http/web_ui before the embed. Compiled assets only.
-#
-# CONFIG: Vault refuses to start without a config file, and the image is SHELL-FREE
-# (no busybox), so there is no entrypoint script to synthesize one. We bake a bootable
-# single-node default at /etc/vault/vault.hcl (file storage, TLS off, mlock disabled,
-# UI on -- the console is compiled in, but Vault only serves /ui/ when `ui = true`)
-# and apko's `cmd` points at it, so `docker run <image>` just works. The chart mounts
-# its own HCL from a ConfigMap and overrides `args`.
-#
-# mlock: Vault normally mlock()s its memory to keep the master key out of swap, which
-# needs CAP_IPC_LOCK. The house pattern is a cap-dropped nonroot container, so we set
-# `disable_mlock = true` in the config instead of granting the capability. Run Vault on
-# nodes with swap disabled (the Kubernetes default) to keep the same guarantee.
+# HashiCorp Vault from the pinned git tag (expected-commit), static Go, CGO off, build tags vault
+# and ui.
+# License: Vault 1.15+ is BUSL-1.1, not open source; do not present it as such. OpenBao
+# (apps/openbao, MPL-2.0) is the open fork; prefer it for new deployments.
+# The web UI is built: `//go:build ui` embeds http/web_ui, which the source lacks, so upstream's
+# Ember pipeline (pnpm install + ember build) runs in the sandbox first. Node and pnpm stay
+# build-only; package.json and lockfiles are removed from http/web_ui before the embed so Trivy
+# does not ingest the dev tree.
+# Config: Vault will not start without one and the image is shell-free, so a bootable single-node
+# default is baked at /etc/vault/vault.hcl (file storage, TLS off, ui = true) and apko's cmd
+# points at it; the chart mounts its own HCL. disable_mlock = true instead of granting
+# CAP_IPC_LOCK; run on swap-less nodes (the Kubernetes default) to keep the key out of swap.
 package:
   name: quench-vault
   version: __VER__

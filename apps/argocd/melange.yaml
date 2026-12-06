@@ -1,51 +1,13 @@
-# Builds Argo CD (argoproj/argo-cd) from source onto Wolfi.
-#
-# ---------------------------------------------------------------------------
-# ONE BINARY, EVERY COMPONENT
-# ---------------------------------------------------------------------------
-# cmd/main.go dispatches on filepath.Base(os.Args[0]) (with $ARGOCD_BINARY_NAME
-# as an override), so a single `go build ./cmd` produces the API server, the
-# repo server, the application controller, the applicationset controller, the
-# notifications controller, the CMP server, the commit server, the dex config
-# shim, the git-ask-pass helper, the k8s-auth credential plugin AND the `argocd`
-# CLI. The image therefore ships /usr/bin/argocd plus one symlink per component,
-# exactly as upstream's Dockerfile does. A chart selects a component with
-# `command: [argocd-server]`; an argument-less run is the CLI.
-#
-# ---------------------------------------------------------------------------
-# THE UI IS BUILT AND EMBEDDED
-# ---------------------------------------------------------------------------
-# server/ serves the React console from ui/dist/app via ui/embed.go
-# (`//go:embed dist/app`). The release tarball ships only ui/dist/app/gitkeep,
-# which means the embed directive is SATISFIED and a plain `go build` succeeds --
-# producing a server whose every UI asset 404s. There is no upstream build tag
-# that turns the console off; that placeholder is the only "stub" there is, and
-# shipping it would be shipping a silently broken web UI. So this recipe runs
-# upstream's own asset pipeline (Dockerfile argocd-ui stage: yarn install +
-# `yarn build` = webpack --mode production) in the sandbox and asserts a real
-# bundle landed before the Go build. Measured: ~90s and ~10 MB of assets per
-# arch. Node/yarn are BUILD-ONLY; the runtime image has no JS toolchain, so none
-# of it reaches the Trivy surface.
-#
-# ---------------------------------------------------------------------------
-# HELM IS BUILT FROM SOURCE, KUSTOMIZE COMES FROM WOLFI
-# ---------------------------------------------------------------------------
-# util/helm/cmd.go and util/kustomize/kustomize.go exec `helm` and `kustomize` by
-# bare name, so both must be on PATH. The Wolfi `helm-3` apk is frozen at
-# 3.19.2-r2 (Dec 2025) and scans with 44 apk + 58 Go-module fixable CVEs
-# (including CVE-2026-35206 in helm.sh/helm/v3 itself), so it cannot be used
-# under the 0-CVE gate -- helm is compiled here from the newest 3.x tag with the
-# same module float and binary assertion as Argo CD itself. Upstream's
-# hack/tool-versions.sh asks for 3.18.4/3.19.4; we ship 3.21.3, which is the same
-# CLI surface (`template`, `dependency build`, `repo add`, `pull`, `version
-# --short`) and the only patched option. Kustomize, by contrast, IS taken from
-# Wolfi: that apk is rebuilt continuously (5.8.1-r10) and scans clean.
-#
-# ---------------------------------------------------------------------------
-# go.mod declares go 1.27.0 (3.6) / 1.26.3 (3.5) / 1.26.0 (3.4); we build with go-1.27
-# (1.26.5, newest, clears stdlib advisories) and GOTOOLCHAIN=local so the
-# directive does not trigger a toolchain download. GOFLAGS=-mod=mod lets the
-# module graph resolve the floated deps for the 0-CVE gate.
+# Argo CD from source. cmd/main.go dispatches on argv[0], so one `go build ./cmd` is every
+# component plus the CLI; the image ships /usr/bin/argocd and one symlink per component, as
+# upstream does.
+# The UI is built: the release tarball's ui/dist/app holds only a gitkeep, which satisfies the
+# go:embed and yields a server whose assets all 404. Upstream's yarn/webpack stage runs in the
+# sandbox and the build asserts a real bundle landed. Node/yarn are build-only.
+# helm and kustomize are exec'd by bare name. helm is built here from the newest 3.x tag (Wolfi's
+# helm-3 is frozen with open advisories), with the same module float; kustomize comes from Wolfi.
+# GOTOOLCHAIN=local keeps go.mod's go directive from downloading a toolchain; GOFLAGS=-mod=mod lets
+# the floated deps resolve.
 package:
   name: quench-argocd
   version: __VER__
