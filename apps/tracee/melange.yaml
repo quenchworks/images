@@ -66,7 +66,10 @@ pipeline:
       need="$(go list -m -e $MODS | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' | below_floor go.mod | awk '{ print $1 }')"
       if [ -n "$need" ]; then go get $need; fi
       go mod tidy
-      # Upstream pins clang 19; clang 23 lowers struct zeroing to an extern memset the kernel cannot resolve.
+      # libbpf is host code: gcc builds it (Wolfi clang 19 fails on the arm64 uapi headers, __u128). llvm-19 and
+      # llvm-23 conflict in apk, so the default clang is not an option.
+      make dist/libbpf/obj/libbpf.a CMD_CLANG=gcc CLANG_VERSION=19  # skips the clang version check
+      # The BPF objects need upstream's clang 19: clang 23 lowers struct zeroing to an extern memset the kernel cannot resolve.
       export PATH=/usr/lib/llvm-19/bin:$PATH
       clang --version | grep -q "version 19\." || { echo "expected clang 19"; exit 1; }
       make -j"$(nproc)" tracee RELEASE_VERSION=v${{package.version}}
