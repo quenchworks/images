@@ -1,0 +1,283 @@
+# Heimdall from the release tarball on Wolfi php-8.5-fpm + nginx (nginx comes from the sibling
+# quench-nginx package, installed by apko).
+package:
+  name: quench-heimdall
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Heimdall (application dashboard) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-fpm
+      - php-8.5-fpm-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - jq
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/linuxserver/Heimdall/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Raise laravel/framework and the Symfony packages to their fixed patch releases
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
+      grep -qF "'version' => '${{package.version}}'" config/app.php
+      composer update --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies \
+        laravel/framework symfony/filesystem symfony/http-foundation symfony/http-kernel symfony/mailer \
+        symfony/routing symfony/yaml
+      composer dump-autoload --no-dev --optimize --no-scripts
+      for want in laravel/framework=13.44.1 symfony/filesystem=8.1.11 symfony/http-foundation=8.1.11 \
+                  symfony/http-kernel=8.1.12 symfony/mailer=8.1.12 symfony/routing=8.1.12 symfony/yaml=7.4.23; do
+        p=${want%=*} min=${want#*=}
+        have=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' composer.lock | sed 's/^v//')
+        [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] || { echo "FATAL: $p $have below $min"; exit 1; }
+      done
+      # the upstream app list is fetched with TLS verification off; it is a fixed public HTTPS URL, so verify it
+      test "$(grep -c "'verify' => false" app/SupportedApps.php)" = 2
+      sed -i "s/'verify' => false/'verify' => true/" app/SupportedApps.php
+
+  - name: Lay out /var/www/heimdall and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/var/www/heimdall"
+      install -d "$d"
+      cp -a app artisan bootstrap composer.json composer.lock config database lang public resources routes vendor "$d/"
+      # boot() copies .env.example to .env when it is missing: ship one, production defaults, no key
+      sed -e 's/^APP_ENV=.*/APP_ENV=production/' -e 's/^APP_KEY=.*/APP_KEY=/' -e 's/^LOG_CHANNEL=.*/LOG_CHANNEL=stderr/' \
+        .env.example > "$d/.env"
+      grep -qx 'APP_ENV=production' "$d/.env"
+      rm -f "$d"/bootstrap/cache/*.php
+      # storage/ (uploads, sessions, views, logs, the app list) and the SQLite file live on the volume; the
+      # storage tree from the release seeds it on the first start
+      install -d "${{targets.destdir}}/usr/share/heimdall"
+      cp -a storage "${{targets.destdir}}/usr/share/heimdall/storage"
+      ln -s /var/lib/heimdall/storage "$d/storage"
+      ln -s /var/lib/heimdall/app.sqlite "$d/database/app.sqlite"
+      # boot() runs storage:link when public/storage is missing: ship the link
+      rm -rf "$d/public/storage"; ln -s /var/lib/heimdall/storage/app/public "$d/public/storage"
+      install -d "${{targets.destdir}}/usr/libexec"
+      cat > "${{targets.destdir}}/usr/libexec/heimdall-init" <<'SH'
+      #!/bin/sh
+      # seeds storage on the volume, migrates (the first run fetches the app list), gives the admin user the
+      # password from HEIMDALL_ADMIN_PASSWORD while it has none, then runs supervisord (php-fpm + nginx)
+      set -eu
+      [ -n "${APP_KEY:-}" ] || { echo "APP_KEY is not set: base64: followed by 32 random bytes in base64" >&2; exit 1; }
+      V=/var/lib/heimdall
+      if [ ! -d "$V/storage" ]; then
+        mkdir -p "$V/storage"
+        cp -r /usr/share/heimdall/storage/. "$V/storage/"
+      fi
+      mkdir -p "$V/storage/app/public/icons" "$V/storage/framework/cache/data" "$V/storage/framework/sessions" \
+        "$V/storage/framework/views" "$V/storage/logs"
+      [ -f "$V/app.sqlite" ] || : > "$V/app.sqlite"
+      cd /var/www/heimdall
+      php artisan migrate --force --seed
+      if [ -n "${HEIMDALL_ADMIN_PASSWORD:-}" ]; then
+        php -r '$db = new PDO("sqlite:/var/lib/heimdall/app.sqlite");
+          $s = $db->prepare("UPDATE users SET password = ? WHERE id = 1 AND (password IS NULL OR password = \"\")");
+          $s->execute([password_hash(getenv("HEIMDALL_ADMIN_PASSWORD"), PASSWORD_BCRYPT)]);'
+      fi
+      php artisan view:clear >/dev/null
+      exec /usr/bin/supervisord -c /etc/heimdall/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/heimdall-init"
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/heimdall.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /var/www/heimdall/public;
+          index index.php;
+          charset utf-8;
+          client_max_body_size 50M;
+          access_log off;
+
+          location ~ /\. { return 403; }
+          location / { try_files $uri /index.php$is_args$args; }
+          location ~ \.php$ {
+              try_files $uri =404;
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_pass   127.0.0.1:9000;
+          }
+          location ~* \.(js|css|png|jpg|svg|ico|woff2?|ttf|eot|map)$ { expires 30d; access_log off; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-heimdall.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; APP_KEY, DB_* and the other settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-heimdall.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 50M
+      post_max_size = 50M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/heimdall" "$d/etc/supervisor.d"
+      cat > "$d/etc/heimdall/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/heimdall/public/index.php
+        test -L /var/www/heimdall/storage
+        php -m | grep -qi zip
+        ! grep -q "'verify' => false" /var/www/heimdall/app/SupportedApps.php
