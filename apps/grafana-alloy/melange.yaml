@@ -47,6 +47,7 @@ environment:
     packages:
       - build-base
       - busybox
+      - patch
       - bash
       - ca-certificates-bundle
       - findutils
@@ -80,7 +81,8 @@ pipeline:
     runs: |
       set -eu
       export CGO_ENABLED=0
-      export GOFLAGS=-mod=mod
+      # -p=1 and GOGC=10: one compile process reached 4.7G at GOGC=50 (live heap ~3.1G) under the 5G gate cap (2026-12-07)
+      export GOFLAGS="-mod=mod -p=1" GOGC=10
       export GOTOOLCHAIN=local
       export GO111MODULE=on
       # Upstream normalizes Version to a leading "v" (internal/build.normalizeVersion).
@@ -241,6 +243,20 @@ pipeline:
       ( cd ddcompat && go mod tidy )
       ( cd third_party/cadvisor && go mod tidy )
       fi
+
+      # GHSA-vf52-ppm4-c35w: collector 1.71.0 bounds the zstd decoder window by the server's size
+      # limit (upstream 2583302d). Alloy 1.22.0 pins configgrpc v1.70.0 and confighttp v0.164.0, and
+      # its contrib modules need that core line, so build against patched copies of those two
+      # modules: the upstream diff minus tests and READMEs (collector-zstd-*.patch).
+      for mv in config/configgrpc@v1.70.0 config/confighttp@v0.164.0; do
+        m="go.opentelemetry.io/collector/${mv%@*}" n="${mv%@*}"; n="${n#config/}"
+        [ "$(GOFLAGS=-mod=mod go list -m -f '{{.Version}}' "$m")" = "${mv#*@}" ] || continue
+        GOFLAGS=-mod=mod go mod download "$m"
+        rm -rf ".qw-$n" && cp -r "$(GOFLAGS=-mod=mod go list -m -f '{{.Dir}}' "$m")" ".qw-$n" && chmod -R u+w ".qw-$n"
+        patch -p1 -d ".qw-$n" < "/home/build/collector-zstd-$n.patch"
+        grep -rq WithDecoderMaxWindow ".qw-$n" || { echo "zstd window patch did not land in $n"; exit 1; }
+        go mod edit -replace "$m=./.qw-$n"
+      done
 
       go build -trimpath -tags "netgo embedalloyui" -ldflags "${LDFLAGS}" \
         -o "${{targets.destdir}}/usr/bin/alloy" .
