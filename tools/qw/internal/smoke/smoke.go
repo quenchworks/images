@@ -355,7 +355,15 @@ func randFrom(alphabet string, n int) string {
 // regexpDev matches unstamped development versions.
 var regexpDev = regexp.MustCompile(`dev`)
 
-var httpc = &http.Client{Timeout: 10 * time.Second}
+// httpc opens a new connection per request: a server that closes an idle keep-alive connection (uWSGI's http
+// router after a 400) made the next POST fail with EOF, and net/http does not retry a POST.
+var httpc = &http.Client{Timeout: 10 * time.Second, Transport: noKeepAlive()}
+
+func noKeepAlive() http.RoundTripper {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.DisableKeepAlives = true
+	return t
+}
 
 // Get does one HTTP GET and returns the status code and body (code 0 on a transport error).
 func Get(url string) (int, string) {
