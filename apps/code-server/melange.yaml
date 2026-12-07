@@ -90,7 +90,8 @@ pipeline:
       # chat panel offers the extension instead. Core search keeps @vscode/ripgrep-universal
       # rg, built from ripgrep tag 15.0.0: its tag Cargo.lock ships beside it.
       rm -rf "$dest/lib/vscode/extensions/copilot" "$dest/lib/vscode/node_modules/@microsoft/mxc-sdk/bin"
-      rm -rf "$dest"/lib/vscode/node_modules/@github/copilot-sdk-linux-*
+      # 4.149 moved the runtime from @github/copilot-sdk-linux-* to @microsoft/copilot-sdk-linux-*
+      rm -rf "$dest"/lib/vscode/node_modules/@github/copilot-sdk-linux-* "$dest"/lib/vscode/node_modules/@microsoft/copilot-sdk-linux-*
       rg="$(ls "$dest"/lib/vscode/node_modules/@vscode/ripgrep-universal/bin/*/rg)"
       case "$("$rg" --version | head -1)" in
         # the arm64 build prints no rev; its 16 crate strings all match the same tag lock
@@ -100,6 +101,13 @@ pipeline:
       curl -fsSL -o rg.Cargo.lock https://raw.githubusercontent.com/BurntSushi/ripgrep/3a612f88b805e14aef45bfa43e25a54abc6297fc/Cargo.lock
       echo "257bfa1eeacfa4d8222e2c50f9d2f8d15ef07e96adee46eaa87839f3b6cfa3b4  rg.Cargo.lock" | sha256sum -c -
       install -Dm0644 rg.Cargo.lock "$dest/lib/vscode/node_modules/@vscode/ripgrep-universal/Cargo.lock"
+      # 4.149 bundles @vscode/diff, a Rust wasm from a private repo; its crate paths name only these two crates, so they become its Cargo.lock
+      d="$dest/lib/vscode/node_modules/@vscode/diff"
+      if [ -d "$d" ]; then
+        w="$(ls "$d"/dist/*.wasm)"
+        [ "$(LC_ALL=C grep -aoE 'registry/src/[^/]+/[A-Za-z0-9_-]+-[0-9][^/]*' "$w" | sed 's|.*/||' | sort -u | tr '\n' ' ')" = "console_error_panic_hook-0.1.7 js-sys-0.3.107 " ] || { echo "@vscode/diff wasm crates changed; update its Cargo.lock"; exit 1; }
+        printf 'version = 3\n\n[[package]]\nname = "console_error_panic_hook"\nversion = "0.1.7"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n\n[[package]]\nname = "js-sys"\nversion = "0.3.107"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n' > "$d/Cargo.lock"
+      fi
       # Every Rust artifact must carry .dep-v0 or ship beside a Cargo.lock (same dir or a parent).
       find "$dest" -type f -size +100k | while read -r f; do
         LC_ALL=C grep -qa -e 'cargo/registry/src' -e 'rustc version' "$f" || continue
@@ -119,6 +127,12 @@ pipeline:
       # CVE-2026-59869 had itself become the finding. These pins age; re-check each round.
       # under package/. sha256 pinned (version-independent of the code-server release).
       patch_pkg() {  # <target-node_modules-dir> <name> <url> <sha256>
+        # never downgrade: 4.149 bundles js-yaml 5.5.0, qs 6.17.1, basic-ftp 6.2.6 and more above these pins
+        want="${3##*-}"; want="${want%.tgz}"
+        if [ -f "$1/$2/package.json" ]; then
+          have="$(grep -o '"version": *"[^"]*"' "$1/$2/package.json" | head -1 | cut -d'"' -f4)"
+          [ "$(printf '%s\n' "$have" "$want" | sort -V | head -1)" = "$want" ] && { echo "$2 $have already >= $want at $1"; return 0; }
+        fi
         curl -fsSL -o pkg.tgz "$3"
         echo "$4  pkg.tgz" | sha256sum -c -
         rm -rf npmpkg && mkdir npmpkg && tar -xzf pkg.tgz -C npmpkg
@@ -153,8 +167,12 @@ pipeline:
       # copy; one off the 26.x line stops the build instead of taking a major jump.
       n=0
       for d in $(find "$dest" -type d -path '*/node_modules/i18next'); do
-        case "$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$d/package.json")" in 26.*) ;; *) echo "i18next off 26.x at $d"; exit 1 ;; esac
-        patch_pkg "$(dirname "$d")" i18next https://registry.npmjs.org/i18next/-/i18next-26.3.4.tgz cdf8b5644ea2abde63e67985edf500ae8b6fdcc483b1d9e26db58d650b601988
+        # 4.149 ships 27.2.7, outside GHSA-6jcc-5g8w-32mx (< 26.3.4): 27.x copies need nothing
+        case "$(sed -n 's/^  "version": "\([^"]*\)".*/\1/p' "$d/package.json")" in
+          26.*) patch_pkg "$(dirname "$d")" i18next https://registry.npmjs.org/i18next/-/i18next-26.3.4.tgz cdf8b5644ea2abde63e67985edf500ae8b6fdcc483b1d9e26db58d650b601988 ;;
+          27.*) ;;
+          *) echo "i18next off 26.x/27.x at $d"; exit 1 ;;
+        esac
         n=$((n+1))
       done
       [ "$n" -gt 0 ] || { echo "no i18next in the tree; drop this patch"; exit 1; }
