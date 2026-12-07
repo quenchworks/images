@@ -212,6 +212,22 @@ pipeline:
       # serves deployment resources as vfs:, and http stays off.
       cd wildfly && bin/jboss-cli.sh --file=/tmp/configure.cli
       grep -q 'java:/EjbcaDS' standalone/configuration/standalone.xml
+      # standalone-tls.xml: 8443 serves the keystore in /etc/ejbca/tls and asks for a client
+      # certificate the truststore accepts, which the admin and RA web read for authentication.
+      cp standalone/configuration/standalone.xml standalone/configuration/standalone-tls.xml
+      cat > /tmp/tls.cli <<'EOC'
+      embed-server --server-config=standalone-tls.xml --std-out=echo
+      /subsystem=elytron/key-store=ejbcaKS:add(path=/etc/ejbca/tls/keystore.p12,type=PKCS12,credential-reference={clear-text="${env.EJBCA_TLS_PASSWORD}"})
+      /subsystem=elytron/key-store=ejbcaTS:add(path=/etc/ejbca/tls/truststore.p12,type=PKCS12,credential-reference={clear-text="${env.EJBCA_TLS_PASSWORD}"})
+      /subsystem=elytron/key-manager=ejbcaKM:add(key-store=ejbcaKS,credential-reference={clear-text="${env.EJBCA_TLS_PASSWORD}"})
+      /subsystem=elytron/trust-manager=ejbcaTM:add(key-store=ejbcaTS)
+      /subsystem=elytron/server-ssl-context=ejbcaSSC:add(key-manager=ejbcaKM,trust-manager=ejbcaTM,want-client-auth=true,protocols=["TLSv1.3","TLSv1.2"])
+      /subsystem=undertow/server=default-server/https-listener=https:write-attribute(name=ssl-context,value=ejbcaSSC)
+      stop-embedded-server
+      EOC
+      EJBCA_TLS_PASSWORD=unused-at-build bin/jboss-cli.sh --file=/tmp/tls.cli  # the embedded server resolves it; the file keeps the expression
+      grep -q 'ssl-context="ejbcaSSC"' standalone/configuration/standalone-tls.xml
+      grep -q '${env.EJBCA_TLS_PASSWORD}' standalone/configuration/standalone-tls.xml
       rm -rf standalone/configuration/standalone_xml_history standalone/data standalone/log standalone/tmp
 
   - name: Install
@@ -244,6 +260,8 @@ pipeline:
       cp -r /opt/wildfly/standalone/configuration/. "$W/configuration/"
       cp -r /opt/wildfly/standalone/deployments/. "$W/deployments/"
       export JBOSS_BASE_DIR="$W"
+      # a mounted keystore switches 8443 to it, with client-certificate authentication
+      [ ! -f /etc/ejbca/tls/keystore.p12 ] || set -- --server-config=standalone-tls.xml "$@"
       exec /opt/wildfly/bin/standalone.sh \
         -b "${WILDFLY_BIND:-0.0.0.0}" \
         -bmanagement "${WILDFLY_BIND_MANAGEMENT:-127.0.0.1}" \
