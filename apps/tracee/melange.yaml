@@ -1,0 +1,90 @@
+# Tracee from the v__VER__ tag with upstream's `make tracee`, the Go modules raised to the house floors.
+package:
+  name: quench-tracee
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Tracee eBPF runtime security, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+    - license: GPL-2.0-only   # the BPF object embedded in the binary
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - bash
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - clang-19
+      - elfutils-dev
+      - git            # only checked for by the Makefile (libbpf is already in place)
+      - go-1.26
+      - linux-headers
+      - llvm-19
+      - make
+      - pkgconf
+      - zlib-dev
+      - zstd-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/aquasecurity/tracee/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - uses: fetch
+    with:
+      uri: https://github.com/libbpf/libbpf/archive/__LIBBPF__.tar.gz
+      expected-sha256: __LIBBPF_SHA256__
+      extract: false
+  - runs: |
+      set -eu
+      mkdir -p 3rdparty/libbpf
+      tar xzf __LIBBPF__.tar.gz --strip-components=1 -C 3rdparty/libbpf
+      export GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # floors, not pins: raise a module only where the graph has it below the floor
+      FLOOR="golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 golang.org/x/net@v0.62.0 golang.org/x/sys@v0.49.0 golang.org/x/text@v0.43.0 google.golang.org/grpc@v1.83.2 github.com/containerd/containerd@v1.7.36 github.com/gorilla/websocket@v1.5.3 github.com/klauspost/compress@v1.18.7 github.com/moby/sys/user@v0.4.1 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp@v0.72.0"
+      below_floor() {
+        awk -v floor="$FLOOR" -v tag="$1" '
+          BEGIN { n = split(floor, f, " ")
+                  for (i = 1; i <= n; i++) { split(f[i], kv, "@"); want[kv[1]] = kv[2] } }
+          ($1 in want) {
+            split(substr($2, 2), g, "."); split(substr(want[$1], 2), w, ".")
+            for (i = 1; i <= 3; i++) {
+              if ((g[i] + 0) > (w[i] + 0)) next
+              if ((g[i] + 0) < (w[i] + 0)) { print $1 "@" want[$1] " (" tag " has " $2 ")"; next }
+            }
+          }'
+      }
+      MODS="$(echo "$FLOOR" | tr ' ' '\n' | cut -d@ -f1)"
+      need="$(go list -m -e $MODS | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' | below_floor go.mod | awk '{ print $1 }')"
+      if [ -n "$need" ]; then go get $need; fi
+      go mod tidy
+      # Upstream pins clang 19; clang 23 lowers struct zeroing to an extern memset the kernel cannot resolve.
+      export PATH=/usr/lib/llvm-19/bin:$PATH
+      clang --version | grep -q "version 19\." || { echo "expected clang 19"; exit 1; }
+      make -j"$(nproc)" tracee RELEASE_VERSION=v${{package.version}}
+      if llvm-objdump -t dist/tracee.bpf.o | grep -E '\*UND\*.* (memset|memcpy|memmove)$'; then
+        echo 'tracee.bpf.o calls libc; the kernel rejects the object at load' >&2; exit 1
+      fi
+      # vex.openvex.json clears docker/docker's daemon-side CVEs: the build must link the client only
+      if go list -deps -tags core,ebpf,lsmsupport ./cmd/tracee | grep -E 'docker/docker/(daemon|plugin|libnetwork|api/server)'; then
+        echo 'a docker/docker daemon-side package is linked; vex.openvex.json no longer holds' >&2; exit 1
+      fi
+      bad="$(go version -m dist/tracee | awk '$1 == "dep" || $1 == "=>" { print $2, $3 }' | below_floor tracee)"
+      [ -z "$bad" ] || { echo "float did not reach the binary:"; echo "$bad"; exit 1; }
+      install -Dm755 dist/tracee "${{targets.destdir}}/tracee/tracee"
+      install -d "${{targets.destdir}}/tracee/signatures" "${{targets.destdir}}/usr/bin"
+      cp -a dist/signatures/. "${{targets.destdir}}/tracee/signatures/"
+      ln -s /tracee/tracee "${{targets.destdir}}/usr/bin/tracee"
+      "${{targets.destdir}}/tracee/tracee" version | grep -F "v${{package.version}}"
+
+test:
+  pipeline:
+    - runs: tracee version

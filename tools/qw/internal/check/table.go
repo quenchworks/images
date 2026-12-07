@@ -264,6 +264,7 @@ var table = map[string]check{
 	"gonic":                             {src: ghRel("sentriz/gonic"), n: 1},
 	"goatcounter":                       {src: ghRel("arp242/goatcounter"), n: 1},
 	"hexstrike-ai":                      {src: ghCommitDate("0x4m4/hexstrike-ai", "master", "6.0."), n: 1},
+	"tracee":                            {src: ghRel("aquasecurity/tracee"), n: 1},
 	"glauth":                            {src: ghRel("glauth/glauth"), n: 1, f: filter{keep: prefix("GLAuth-v"), clean: trim("GLAuth-v")}},
 	"go":                                {wolfiPrefix: "go-", lines: 2, lineOnly: false},
 	"yara":                              {src: ghRel("VirusTotal/yara"), n: 2},
