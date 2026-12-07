@@ -226,12 +226,69 @@ pipeline:
       EOS
       chmod 0755 "${{targets.destdir}}/usr/bin/docker-entrypoint.sh"
 
+      # ScyllaDB Operator layout: its sidecar reads and rewrites /etc/scylla/scylla.yaml, links
+      # io_properties.yaml into /etc/scylla.d, then execs /docker-entrypoint.py with upstream's
+      # docker flags; the bootstrap barrier calls /usr/bin/scylla.
+      install -Dm0644 "$dest/conf/scylla.yaml" "${{targets.destdir}}/etc/scylla/scylla.yaml"
+      install -Dm0644 "$dest/conf/cassandra-rackdc.properties" "${{targets.destdir}}/etc/scylla/cassandra-rackdc.properties"
+      install -d "${{targets.destdir}}/etc/scylla.d"
+      ln -s /opt/scylladb/bin/scylla "${{targets.destdir}}/usr/bin/scylla"
+      cat > "${{targets.destdir}}/docker-entrypoint.py" <<'EOS'
+      #!/bin/bash
+      # Takes the flags of upstream's docker entrypoint and execs scylla directly (no supervisord).
+      # Flags scylla does not know are mapped here; everything else passes through.
+      set -euo pipefail
+      declare -A o=([developer-mode]=1 [io-setup]=1 [blocked-reactor-notify-ms]=25)
+      pass=()
+      while [ $# -gt 0 ]; do
+        case $1 in
+          --*=*) k=${1%%=*} v=${1#*=}; shift ;;
+          --*) k=$1 v=; shift; if [ $# -gt 0 ] && [[ $1 != -* ]]; then v=$1; shift; fi ;;
+          *) pass+=("$1"); shift; continue ;;
+        esac
+        k=${k#--}
+        case $k in
+          developer-mode|io-setup|overprovisioned|cpuset|listen-address|rpc-address|alternator-address|seeds|broadcast-address|dc|rack|endpoint-snitch|blocked-reactor-notify-ms) o[$k]=$v ;;
+          disable-version-check) ;;
+          *) pass+=("--$k"); [ -z "$v" ] || pass+=("$v") ;;
+        esac
+      done
+
+      listen=${o[listen-address]:-$(hostname -i | awk '{print $1}')}
+      args=(--options-file /etc/scylla/scylla.yaml --log-to-syslog 0 --log-to-stdout 1 --network-stack posix
+        --developer-mode "${o[developer-mode]}" --listen-address "$listen" --rpc-address "${o[rpc-address]:-$listen}"
+        --seed-provider-parameters "seeds=${o[seeds]:-${o[broadcast-address]:-$listen}}"
+        --alternator-address "${o[alternator-address]:-$listen}" --blocked-reactor-notify-ms "${o[blocked-reactor-notify-ms]}")
+      [ -z "${o[broadcast-address]:-}" ] || args+=(--broadcast-address "${o[broadcast-address]}")
+      [ -z "${o[cpuset]:-}" ] || args+=(--cpuset "${o[cpuset]}")
+      if [ "${o[overprovisioned]:-}" = 1 ] || { [ -z "${o[overprovisioned]:-}" ] && [ -z "${o[cpuset]:-}" ]; }; then args+=(--overprovisioned); fi
+
+      if [ -n "${o[dc]:-}${o[rack]:-}" ]; then
+        o[endpoint-snitch]=${o[endpoint-snitch]:-GossipingPropertyFileSnitch}
+        [ "${o[endpoint-snitch]}" = GossipingPropertyFileSnitch ] || { echo "--dc/--rack need GossipingPropertyFileSnitch" >&2; exit 1; }
+        printf 'dc=%s\nrack=%s\n' "${o[dc]:-datacenter1}" "${o[rack]:-rack1}" > /etc/scylla/cassandra-rackdc.properties
+      fi
+      [ -z "${o[endpoint-snitch]:-}" ] || args+=(--endpoint-snitch "${o[endpoint-snitch]}")
+
+      mkdir -p /var/lib/scylla/data
+      # iotune once per data volume outside developer mode; the operator links the result into its cache.
+      if [ "${o[io-setup]}" = 1 ] && [ "${o[developer-mode]}" = 0 ] && [[ " ${pass[*]} " != *" --io-properties-file "* ]]; then
+        /opt/scylladb/bin/iotune --evaluation-directory /var/lib/scylla/data --properties-file /etc/scylla.d/io_properties.yaml
+        args+=(--io-properties-file /etc/scylla.d/io_properties.yaml)
+      fi
+      exec /opt/scylladb/bin/scylla "${args[@]}" "${pass[@]}"
+      EOS
+      chmod 0755 "${{targets.destdir}}/docker-entrypoint.py"
+
 test:
   pipeline:
     - runs: |
         test -x /opt/scylladb/libexec/scylla
         test -x /opt/scylladb/bin/scylla
         test -x /usr/bin/docker-entrypoint.sh
+        bash -n /docker-entrypoint.py
+        test -f /etc/scylla/scylla.yaml
+        test -d /etc/scylla.d
         test -f /opt/scylladb/conf-defaults/scylla.yaml
         # the relocated server must at least print its version via the bundled loader
         /opt/scylladb/bin/scylla --version
