@@ -1,0 +1,276 @@
+# Davis from the release tag on Wolfi php-8.5-fpm + nginx (nginx comes from the sibling
+# quench-nginx package, installed by apko).
+package:
+  name: quench-davis
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Davis (CalDAV and CardDAV server) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-fpm
+      - php-8.5-fpm-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - jq
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/tchapi/davis/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Dependencies (composer, production, Symfony and twig floated on their lines)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
+      # every symfony/* package to the newest 7.4 patch (extra.symfony.require keeps the line) and twig to the newest 3.x
+      composer update --no-install --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies 'symfony/*' twig/twig
+      # the fixed release of every flagged package on its own line, asserted (Davis 5.6.4 locks 7.4.17..7.4.22 and twig 3.28.0)
+      F="symfony/config=7.4.23 symfony/doctrine-bridge=7.4.24 symfony/expression-language=7.4.24 symfony/framework-bundle=7.4.24
+        symfony/http-client=7.4.24 symfony/http-foundation=7.4.23 symfony/http-kernel=7.4.24 symfony/mailer=7.4.24 symfony/mime=7.4.22
+        symfony/routing=7.4.24 symfony/security-core=7.4.24 symfony/security-http=7.4.24 symfony/serializer=7.4.24
+        symfony/validator=7.4.23 symfony/yaml=7.4.23 twig/twig=3.31.1"
+      php -r '$l=json_decode(file_get_contents("composer.lock"),true); $have=[];
+        foreach($l["packages"] as $p) $have[$p["name"]]=ltrim($p["version"],"v"); $bad=[];
+        foreach(preg_split("/\s+/",trim($argv[1])) as $f){ [$n,$min]=explode("=",$f);
+          if(!isset($have[$n]) || version_compare($have[$n],$min,"<")) $bad[]="$n ".($have[$n]??"missing")." < $min"; }
+        if($bad){ fwrite(STDERR,"below the floor: ".implode(", ",$bad)."\n"); exit(1); }' "$F"
+      composer install --no-dev --no-interaction --no-progress --optimize-autoloader --no-scripts
+      php vendor/symfony/intl/Resources/bin/compress
+      composer dump-autoload --no-dev --optimize --classmap-authoritative --no-scripts
+
+  - name: Lay out /opt/davis and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/opt/davis"
+      install -d "$d"
+      cp -a bin composer.json composer.lock config migrations public src templates translations vendor symfony.lock "$d/"
+      # Symfony reads defaults from .env (real environment variables override it): upstream's, switched to prod,
+      # SQLite on the volume, WebDAV off, and no secret or admin password baked in
+      sed -e 's/^APP_ENV=.*/APP_ENV=prod/' -e 's/^APP_SECRET=.*/APP_SECRET=/' -e 's/^ADMIN_PASSWORD=.*/ADMIN_PASSWORD=/' \
+        -e 's/^DATABASE_DRIVER=.*/DATABASE_DRIVER=sqlite/' -e 's|^DATABASE_URL=.*|DATABASE_URL=sqlite:////var/lib/davis/var/davis.db|' \
+        -e 's/^WEBDAV_ENABLED=.*/WEBDAV_ENABLED=false/' -e 's|^LOG_FILE_PATH=.*|LOG_FILE_PATH="php://stderr"|' .env > "$d/.env"
+      grep -qx 'APP_ENV=prod' "$d/.env" && grep -qx 'DATABASE_DRIVER=sqlite' "$d/.env" && grep -qx 'APP_SECRET=' "$d/.env"
+      ln -s /var/lib/davis/var "$d/var"
+      install -d "${{targets.destdir}}/usr/libexec"
+      cat > "${{targets.destdir}}/usr/libexec/davis-init" <<'SH'
+      #!/bin/sh
+      # prepares var/ on the volume, migrates the database, warms the cache, then runs supervisord (php-fpm + nginx)
+      set -eu
+      [ -n "${APP_SECRET:-}" ] || { echo "APP_SECRET is not set" >&2; exit 1; }
+      [ -n "${ADMIN_PASSWORD:-}" ] || { echo "ADMIN_PASSWORD is not set (the web admin login)" >&2; exit 1; }
+      mkdir -p /var/lib/davis/var/cache /var/lib/davis/var/log
+      cd /opt/davis
+      # an external database may still be starting: wait up to 2 minutes
+      i=0
+      until php bin/console doctrine:query:sql 'SELECT 1' >/dev/null 2>&1; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database at DATABASE_URL did not answer" >&2; php bin/console doctrine:query:sql 'SELECT 1' >&2 || true; exit 1; }
+        sleep 2
+      done
+      rm -rf /var/lib/davis/var/cache/prod
+      php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
+      php bin/console cache:warmup
+      exec /usr/bin/supervisord -c /etc/davis/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/davis-init"
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/davis.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /opt/davis/public;
+          index index.php;
+          charset utf-8;
+          client_max_body_size 50M;
+          access_log off;
+
+          location ~ /\. { return 404; }
+          # CalDAV/CardDAV clients discover the server through these
+          location = /.well-known/caldav { return 301 /dav/; }
+          location = /.well-known/carddav { return 301 /dav/; }
+          location / { try_files $uri /index.php$is_args$args; }
+          location ~ \.php$ {
+              try_files $uri =404;
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_pass   127.0.0.1:9000;
+          }
+          location ~* \.(js|css|png|jpg|svg|ico|woff2?|ttf|eot|map)$ { expires 30d; access_log off; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-davis.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; APP_SECRET, DATABASE_URL and the other settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-davis.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 50M
+      post_max_size = 50M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/davis" "$d/etc/supervisor.d"
+      cat > "$d/etc/davis/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /opt/davis/public/index.php
+        test -L /opt/davis/var
+        php -m | grep -qi pdo_sqlite
+        php -m | grep -qi pdo_pgsql

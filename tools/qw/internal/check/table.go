@@ -177,6 +177,7 @@ var table = map[string]check{
 	"lychee":                            {src: ghRel("LycheeOrg/Lychee"), n: 1},
 	"shaarli":                           {src: ghRel("shaarli/Shaarli"), n: 1},
 	"baikal":                            {src: ghRel("sabre-io/Baikal"), n: 1},
+	"davis":                             {src: ghRel("tchapi/davis"), n: 1},
 	"grav":                              {src: ghRel("getgrav/grav"), n: 1},
 	"dokuwiki":                          {src: dokuwikiTags, n: 1, f: mapThen(trim("release-"), full(`\d{4}-\d{2}-\d{2}[a-z]?`))},
 	"wallos":                            {src: ghRel("ellite/Wallos"), n: 1},
