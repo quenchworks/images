@@ -130,13 +130,13 @@ pipeline:
         const fs = require("fs");
         const p = JSON.parse(fs.readFileSync("package.json"));
         Object.assign(p.dependencies, {
-          "axios": "1.20.0", "colord": "2.10.0", "csv": "6.6.4", "dompurify": "3.4.17",
-          "engine.io": "6.6.12", "express": "4.22.3", "handlebars": "4.7.10", "image-size": "2.0.4",
+          "axios": "1.20.0", "colord": "2.10.0", "csv": "6.6.4", "dompurify": "3.5.1",
+          "engine.io": "6.6.13", "express": "4.22.3", "handlebars": "4.7.10", "image-size": "2.0.4",
           "js-yaml": "4.3.2", "minio": "8.0.7", "moment": "2.31.0", "morgan": "1.12.1", "piscina": "4.9.4",
           "uuid": "11.1.1", "ws": "8.23.0",
         });
         p.resolutions = Object.assign(p.resolutions || {}, {
-          "basic-ftp": "6.2.4", "socks": "2.8.10", "ip-address": "10.7.4", "dompurify": "3.4.17",
+          "basic-ftp": "6.2.4", "socks": "2.8.10", "ip-address": "10.7.4", "dompurify": "3.5.1",
           "decode-uri-component": "0.5.1", "js-yaml": "4.3.2", "on-headers": "1.1.0", "qs": "6.16.1",
           "ws": "8.23.0", "uuid": "11.1.1", "moment": "2.31.0", "follow-redirects": "1.16.2",
           "fast-xml-parser": "5.12.1",  // CVE-2026-126066 (2026-11-12), CVE-2026-141469 (2026-12-02)
@@ -165,6 +165,13 @@ pipeline:
       # forever (measured 2026-10-14: actions hung until the doc timed out). Match both.
       sed -i 's#return p.label.includes("exe") && p.parentLabel.includes("exe");#return (p.label.includes("exe") \&\& p.parentLabel.includes("exe")) || (p.label.includes("gvisor_sentry") \&\& p.parentLabel.includes("gvisor_sentry"));#' app/server/lib/NSandbox.ts
       grep -q 'p.parentLabel.includes("gvisor_sentry"));' app/server/lib/NSandbox.ts
+      # DOMPurify 3.5 (GHSA-hrxw-jjj6-2g2j has no 3.4 fix) types a RETURN_DOM_FRAGMENT result as
+      # DocumentFragment | null; sanitizeHTMLIntoDOM never passes null input, so assert non-null.
+      f=app/client/ui/sanitizeHTML.ts
+      if ! grep -q 'RETURN_DOM_FRAGMENT: true })!;' "$f"; then
+        sed -i 's|RETURN_DOM_FRAGMENT: true });|RETURN_DOM_FRAGMENT: true })!;|; /dompurify actually calls\./{n;s|^      });$|      })!;|}' "$f"
+        test "$(grep -c '})!;' "$f")" -eq 2 || { echo "sanitizeHTML.ts non-null patch did not land"; exit 1; }
+      fi
       yarn install --network-timeout 600000
       yarn run build:prod
       yarn install --production --frozen-lockfile --ignore-scripts --network-timeout 600000
@@ -213,9 +220,9 @@ pipeline:
       echo "tar backport swapped into $n copies"
       # every pin must be what actually got installed, and the patched modules must load
       node -e '
-        const want = { dompurify: "3.4.17", "js-yaml": "4.3.2", moment: "2.31.0", "image-size": "2.0.4",
+        const want = { dompurify: "3.5.1", "js-yaml": "4.3.2", moment: "2.31.0", "image-size": "2.0.4",
           uuid: "11.1.1", "basic-ftp": "6.2.4", "ip-address": "10.7.4", "decode-uri-component": "0.5.1",
-          qs: "6.16.1", ws: "8.23.0", minio: "8.0.7", "engine.io": "6.6.12", "cross-spawn": "7.1.2", express: "4.22.3", "follow-redirects": "1.16.2" };
+          qs: "6.16.1", ws: "8.23.0", minio: "8.0.7", "engine.io": "6.6.13", "cross-spawn": "7.1.2", express: "4.22.3", "follow-redirects": "1.16.2" };
         for (const [k, v] of Object.entries(want)) {
           const got = require("./node_modules/" + k + "/package.json").version;
           if (got !== v) { console.error(k, "is", got, "not", v); process.exit(1); }
