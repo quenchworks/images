@@ -1,0 +1,122 @@
+# Synapse from the release tag: a venv over Wolfi's Python natives, the Rust extension built with cargo auditable.
+package:
+  name: quench-synapse
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Synapse, built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-or-later
+  dependencies:
+    runtime:
+      - python-3.13
+      - py3.13-bcrypt
+      - py3.13-cffi
+      - py3.13-cryptography
+      - py3.13-markupsafe
+      - py3.13-msgpack
+      - py3.13-pillow
+      - py3.13-psycopg2
+      - py3.13-pydantic
+      - py3.13-pydantic-core
+      - py3.13-pynacl
+      - py3.13-pyyaml
+      - py3.13-rpds-py
+      - py3.13-thrift
+      - py3.13-tornado
+      - py3.13-zope.interface
+      - libpq-18
+      - xmlsec
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - python-3.13
+      - python-3.13-dev
+      - py3.13-pip
+      - py3.13-bcrypt
+      - py3.13-cffi
+      - py3.13-cryptography
+      - py3.13-markupsafe
+      - py3.13-msgpack
+      - py3.13-pillow
+      - py3.13-psycopg2
+      - py3.13-pydantic
+      - py3.13-pydantic-core
+      - py3.13-pynacl
+      - py3.13-pyyaml
+      - py3.13-rpds-py
+      - py3.13-thrift
+      - py3.13-tornado
+      - py3.13-zope.interface
+      - libpq-18
+      - rust-1.96
+      - uv
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/element-hq/synapse/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Python venv
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" PIP_NO_CACHE_DIR=1 UV_PYTHON=python3.13
+      grep -q '^version = "${{package.version}}"$' pyproject.toml
+      # upstream's poetry.lock pins everything (as constraints); the CVE fixes and Wolfi's natives override it:
+      # soupsieve 4 (CVE-2026-126190/126191/126193), tornado 6.6.1 (CVE-2026-126347), setuptools 84.1 (GHSA-xmj3),
+      # Wolfi's cryptography 51 (pyopenssl 26.5 is the first to allow it), pydantic 2.14.4 for Wolfi's pydantic-core
+      printf '%s\n' 'soupsieve>=4.0.0' 'tornado>=6.6.1' 'setuptools>=84.1.0' 'cryptography>=51.0.1' 'pyopenssl>=26.5.1' \
+        'pydantic==2.14.4' 'pydantic-core==2.50.5' > overrides.txt
+      skip="$(sed 's/[<>=].*//' overrides.txt | paste -sd'|')"
+      python3.13 -c 'import tomllib; print("\n".join(p["name"] + "==" + p["version"] for p in tomllib.load(open("poetry.lock", "rb"))["package"]))' \
+        | grep -viE "^($skip)==" > pins.txt
+      uv pip compile pyproject.toml --extra all -c pins.txt --override overrides.txt --python-platform linux \
+        --no-header --no-annotate -q -o req.full.txt
+      grep -qE '^psycopg2==' req.full.txt && grep -qE '^pysaml2==' req.full.txt && grep -qE '^authlib==' req.full.txt
+      # natives come from Wolfi (system site packages)
+      grep -viE '^(bcrypt|cffi|pycparser|cryptography|markupsafe|msgpack|pillow|psycopg2|pydantic|pydantic-core|pynacl|pyyaml|rpds-py|thrift|tornado|zope-interface)==' req.full.txt > req.txt
+      a=/usr/src/synapse
+      install -d "${{targets.destdir}}$a"
+      V="${{targets.destdir}}$a/venv"
+      python3.13 -m venv --system-site-packages "$V"
+      "$V/bin/pip" install -q -r req.txt
+      # Rust extensions (synapse's own) through cargo auditable
+      SITE="$V/lib/python3.13/site-packages"
+      CW=$(mktemp -d); export CARGO_HOME="$(mktemp -d)"
+      printf '#!/bin/sh\ncase "$1" in build|rustc) exec /usr/bin/cargo auditable "$@";; esac\nexec /usr/bin/cargo "$@"\n' > "$CW/cargo"
+      chmod +x "$CW/cargo"
+      PATH="$CW:$PATH" "$V/bin/pip" install -q --no-deps .
+      for so in $(find "$SITE" -name '*.so' -type f); do
+        if grep -qa 'rustc version\|/cargo/registry/src/' "$so" && ! grep -qa '\.dep-v0' "$so"; then
+          echo "FATAL: Rust extension without .dep-v0: $so"; exit 1
+        fi
+      done
+      grep -qa '\.dep-v0' "$SITE"/synapse/synapse_rust*.so
+      "$V/bin/pip" check
+      for m in PIL cryptography psycopg2 pydantic pydantic_core nacl yaml rpds tornado; do
+        test ! -e "$SITE/$m" || { echo "FATAL: $m installed into the venv instead of from Wolfi"; exit 1; }
+      done
+      install -d "${{targets.destdir}}$a/bin"
+      cp quench_start.py "${{targets.destdir}}$a/bin/"
+      cp LICENSE-AGPL-3.0 "${{targets.destdir}}$a/"
+      "$V/bin/python" -m pip uninstall -y -q pip
+      rm -rf "$V/bin/__pycache__"
+      find "$V/bin" -maxdepth 1 -type f -exec sed -i "s|${{targets.destdir}}||g" {} +
+      sed -i "s|${{targets.destdir}}||g" "$V/pyvenv.cfg"
+      if grep -rq "${{targets.destdir}}" "$V/bin" "$V/pyvenv.cfg"; then echo "FATAL: build path left in the venv"; exit 1; fi
+
+test:
+  pipeline:
+    - runs: |
+        /usr/src/synapse/venv/bin/python -c "import synapse.app.homeserver, synapse.synapse_rust, psycopg2, saml2, authlib, txredisapi; print(synapse.__version__)" | grep -qx '${{package.version}}'

@@ -1,0 +1,57 @@
+# synapse runtime: see build.conf. quench_start.py writes /tmp/homeserver.yaml from SYNAPSE_* and runs the homeserver on
+# 8008 (client + federation, no TLS). /var/lib/synapse (volume) holds the signing key, generated secrets, media and
+# the SQLite database when no SYNAPSE_DB_HOST is set.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - libpq-18                  # before the app: libpq-19 (provider priority 19) would win so:libpq.so.5
+    - quench-synapse@local
+
+accounts:
+  groups:
+    - groupname: synapse
+      gid: 1001
+  users:
+    - username: synapse
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+environment:
+  HOME: /tmp
+  PATH: /usr/src/synapse/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  PYTHONDONTWRITEBYTECODE: "1"
+  SYNAPSE_DATA_DIR: /var/lib/synapse
+
+paths:
+  - path: /var/lib/synapse
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+work-dir: /var/lib/synapse
+
+entrypoint:
+  command: /usr/src/synapse/venv/bin/python /usr/src/synapse/bin/quench_start.py
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-synapse"
+  org.opencontainers.image.licenses: "AGPL-3.0-or-later"
+  org.opencontainers.image.version: "__VER__"

@@ -236,6 +236,7 @@ var table = map[string]check{
 	"ghostfolio":                        {src: ghRel("ghostfolio/ghostfolio"), n: 1},
 	"paperless-ngx":                     {src: ghRel("paperless-ngx/paperless-ngx"), n: 1},
 	"wger":                              {src: ghRel("wger-project/wger"), n: 1},
+	"synapse":                           {src: ghRel("element-hq/synapse"), n: 1},
 	"pentagi":                           {src: ghRel("vxcontrol/pentagi"), n: 1},
 	"external-dns":                      {src: ghRel("kubernetes-sigs/external-dns")},
 	"external-secrets":                  {src: ghRel("external-secrets/external-secrets")},
