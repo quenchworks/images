@@ -48,11 +48,12 @@ pipeline:
       # (8.x leaves 9.0.1/10.x advisories; createTransport/sendMail unchanged); glob 10.5.0 and 13.0.6 -> 14.0.2 and
       # minimatch 10.2.6 -> 11.0.1 for typeorm's entity and migration loader (both still ship CommonJS; the smoke
       # test boots through the migrations); postcss-selector-parser 6.0.10 -> 6.1.5 (same line). 2026-12-01: glob 14.0.6
-      # (CVE-2026-137196) and cross-spawn 7.1.2 / 6.0.9 (CVE-2026-137199, CommonJS, same deps)
+      # (CVE-2026-137196) and cross-spawn 7.1.2 / 6.0.9 (CVE-2026-137199, CommonJS, same deps); 2026-12-06: minimatch
+      # 11.0.10 (CVE-2026-141514 in 11.0.6 to 11.0.9)
       test ! -e pnpm-workspace.yaml
       printf '%s\n' 'onlyBuiltDependencies: []' 'overrides:' \
         '  "@types/express-session": 1.18.2' '  "@types/react": 19.2.14' '  "@types/react-dom": 19.2.3' \
-        '  next: 16.4.5' '  nodemailer: 10.6.0' '  "glob@10": 14.0.6' '  "glob@13": 14.0.6' '  "glob@14": 14.0.6' '  "minimatch@10": 11.0.9' '  "cross-spawn@7": 7.1.2' '  "cross-spawn@6": 6.0.9' '  "ws@7": 7.5.14' \
+        '  next: 16.4.5' '  nodemailer: 10.6.0' '  "glob@10": 14.0.6' '  "glob@13": 14.0.6' '  "glob@14": 14.0.6' '  "minimatch@10": 11.0.10' '  "minimatch@11": 11.0.10' '  "cross-spawn@7": 7.1.2' '  "cross-spawn@6": 6.0.9' '  "ws@7": 7.5.14' \
         '  "postcss-selector-parser@6": 6.1.5' > pnpm-workspace.yaml
       jq '.dependencies.next = "16.4.5" | .dependencies.nodemailer = "10.6.0"' package.json > p.json && mv p.json package.json
       pnpm install --no-frozen-lockfile --ignore-scripts
@@ -63,6 +64,17 @@ pipeline:
       pnpm build
       test -f dist/index.js && test -d .next
       pnpm install --prod --no-frozen-lockfile --ignore-scripts
+      # glob 7.2.3 (CVE-2026-144291, fixed only in 14.0.6) is held only by the dev tools commitizen and copyfiles,
+      # which the prod install leaves in the store: drop all three, and stop if a kept package still wants glob 7
+      rm -rf node_modules/.pnpm/commitizen@* node_modules/.pnpm/copyfiles@* node_modules/.pnpm/glob@7.*
+      find -L node_modules/.pnpm/node_modules -maxdepth 1 -name glob -type l -delete 2>/dev/null || true
+      node -e 'const fs=require("fs"),path=require("path");const bad=[];
+        for (const e of fs.readdirSync("node_modules/.pnpm")) { const nm=path.join("node_modules/.pnpm",e,"node_modules");
+          if (!fs.existsSync(nm)) continue;
+          for (const d of fs.readdirSync(nm).flatMap(n=>n.startsWith("@")?fs.readdirSync(path.join(nm,n)).map(m=>n+"/"+m):[n])) {
+            const f=path.join(nm,d,"package.json"); if (!fs.existsSync(f)) continue; const p=JSON.parse(fs.readFileSync(f));
+            const g={...p.dependencies,...p.optionalDependencies}.glob; if (g && /^[~^]?7\./.test(g)) bad.push(d); } }
+        if (bad.length) { console.error("kept packages depend on glob 7: "+[...new Set(bad)]); process.exit(1); }'
       # npm-style install scripts did not run: compile the addons against Wolfi's Node (sqlite3 on Wolfi SQLite)
       for d in node_modules/.pnpm/sqlite3@*/node_modules/sqlite3; do
         ( cd "$d" && node-gyp rebuild --release --nodedir=/usr --sqlite=/usr --sqlite_libname=sqlite3 )
@@ -75,7 +87,7 @@ pipeline:
       fi
       node -e 'const s=require("sqlite3");new s.Database(":memory:").get("select 1",(e)=>{if(e)throw e});require("bcrypt").hashSync("x",4);console.log("natives ok")'
       [ "$(node -p 'require("next/package.json").version')" = 16.4.5 ]
-      if find node_modules/.pnpm -maxdepth 1 -name 'glob@1[03].*' -o -maxdepth 1 -name 'glob@14.0.[0-5]' -o -maxdepth 1 -name 'glob@14.0.[0-5]_*' -o -maxdepth 1 -name 'minimatch@10.*' -o -maxdepth 1 -name 'cross-spawn@7.0.*' -o -maxdepth 1 -name 'cross-spawn@6.0.[0-8]*' | grep -q .; then
+      if find node_modules/.pnpm -maxdepth 1 -name 'glob@1[03].*' -o -maxdepth 1 -name 'glob@14.0.[0-5]' -o -maxdepth 1 -name 'glob@14.0.[0-5]_*' -o -maxdepth 1 -name 'minimatch@10.*' -o -maxdepth 1 -name 'minimatch@11.0.[0-9]' -o -maxdepth 1 -name 'minimatch@11.0.[0-9]_*' -o -maxdepth 1 -name 'cross-spawn@7.0.*' -o -maxdepth 1 -name 'cross-spawn@6.0.[0-8]*' | grep -q .; then
         echo "glob below 14.0.6, minimatch 10 or cross-spawn below 7.1.2/6.0.9 left"; exit 1
       fi
       # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
