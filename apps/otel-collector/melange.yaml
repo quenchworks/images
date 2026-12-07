@@ -49,6 +49,7 @@ environment:
     packages:
       - build-base
       - busybox
+      - patch
       - ca-certificates-bundle
       # curl: fetch + sha256-verify the OBI source-generated tarball (see the OBI
       # prep step in the pipeline), mirroring upstream's scripts/prepare-obi.sh.
@@ -61,7 +62,8 @@ environment:
 pipeline:
   - runs: |
       export CGO_ENABLED=0
-      export GOFLAGS=-mod=mod
+      # -p=1 and GOGC=10: grafana-alloy (same collector tree) had one compile process at 4.7G with GOGC=50 under the 5G gate cap (2026-12-07)
+      export GOFLAGS="-mod=mod -p=1" GOGC=10
       export GOTOOLCHAIN=local
       export GOPATH="${PWD}/.gopath"
       export GOBIN="${GOPATH}/bin"
@@ -154,6 +156,19 @@ pipeline:
         else
           echo "float: every floored module is already at or above its floor -- no-op"
         fi
+        # GHSA-vf52-ppm4-c35w: core 1.71.0 / 0.165.0 bounds the zstd decoder window by the server's
+        # size limit (upstream 2583302d). The 0.163 and 0.164 distributions predate it: build them
+        # against patched copies of configgrpc and confighttp (the upstream diff minus tests and
+        # READMEs, collector-zstd-*.patch; it applies to both lines).
+        for m in go.opentelemetry.io/collector/config/configgrpc go.opentelemetry.io/collector/config/confighttp; do
+          case "$(GOFLAGS=-mod=mod go list -m -f '{{.Version}}' "$m")" in v1.69.*|v1.70.*|v0.163.*|v0.164.*) ;; *) continue ;; esac
+          n="${m##*/}"
+          GOFLAGS=-mod=mod go mod download "$m"
+          cp -r "$(GOFLAGS=-mod=mod go list -m -f '{{.Dir}}' "$m")" ".qw-$n" && chmod -R u+w ".qw-$n"
+          patch -p1 -d ".qw-$n" < "/home/build/collector-zstd-$n.patch"
+          grep -rq WithDecoderMaxWindow ".qw-$n" || { echo "zstd window patch did not land in $n"; exit 1; }
+          go mod edit -replace "$m=./.qw-$n"
+        done
         go build -trimpath -tags grpcnotrace -ldflags "-s -w" -o otelcol-contrib .
       )
 
