@@ -126,10 +126,14 @@ pipeline:
       # never module-info.class, and prune anything the patched release deleted.
       getj "$MC/org/apache/logging/log4j/log4j-api/2.25.5/log4j-api-2.25.5.jar" log4j-api-2.25.5.jar 64777f73ea0b3104c04eb82befbdccc30a425a19e83ad06cb2f93aa303511863
       apmjar="$(find "$dest/modules/apm" -maxdepth 1 -name 'elastic-apm-agent-*.jar')"
-      test "$(printf '%s\n' "$apmjar" | grep -c .)" -eq 1 || { echo "FATAL: expected exactly 1 APM agent jar:"; printf '%s\n' "$apmjar"; exit 1; }
+      # 9.6 replaced the Elastic APM agent with the OpenTelemetry SDK: no agent jar, nothing to overlay
+      test "$(printf '%s\n' "$apmjar" | grep -c .)" -le 1 || { echo "FATAL: expected at most 1 APM agent jar:"; printf '%s\n' "$apmjar"; exit 1; }
       l4pom='agent/META-INF/maven/org.apache.logging.log4j/log4j-api/pom.properties'
-      l4ver="$(unzip -p "$apmjar" "$l4pom" | sed -n 's/^version=//p')"
+      l4ver=none
+      [ -z "$apmjar" ] || l4ver="$(unzip -p "$apmjar" "$l4pom" | sed -n 's/^version=//p')"
       case "$l4ver" in
+        none)
+          echo "no Elastic APM agent jar (9.6+); no overlay" ;;
         2.25.4)
           echo "overlaying log4j-api 2.25.5 over the agent's shaded $l4ver"
           w="$PW/apm"; rm -rf "$w"; mkdir -p "$w/x" "$w/o/agent/META-INF"
