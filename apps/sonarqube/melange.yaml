@@ -117,8 +117,11 @@ pipeline:
         test "$((n + kept))" -gt 0 || { echo "FATAL: no jar matched $1; the dist moved"; exit 1; }
         echo "  $1 -> $2 ($n replaced, $kept already at or above it)"
       }
-      swapbelow 'jackson-core-2.18.*.jar'     jackson-core-2.18.11.jar
-      swapbelow 'jackson-databind-2.18.*.jar' jackson-databind-2.18.11.jar
+      # 26.12 (Elasticsearch 9.4) ships no standalone x-pack jackson jars
+      if [ -n "$(find "$dest" -name 'jackson-core-2.18.*.jar')" ]; then
+        swapbelow 'jackson-core-2.18.*.jar'     jackson-core-2.18.11.jar
+        swapbelow 'jackson-databind-2.18.*.jar' jackson-databind-2.18.11.jar
+      fi
 
       # (c) x-content embeds jackson-core as an exploded IMPL-JARS dir named in LISTING.TXT
       xc_surgery() {
@@ -128,7 +131,7 @@ pipeline:
         old="$(cd "$imp" && ls -d jackson-core-*.jar)"
         case "$old" in
           jackson-core-2.18.[0-9].jar|jackson-core-2.18.10.jar) ;;
-          jackson-core-2.18.11.jar) echo "x-content already embeds $old"; rm -rf "$w"; return 0 ;;
+          jackson-core-2.18.11.jar|jackson-core-2.21.[89].jar|jackson-core-2.21.[1-9][0-9].jar) echo "x-content already embeds $old"; rm -rf "$w"; return 0 ;;
           *) echo "FATAL: x-content embeds $old; re-audit"; exit 1 ;;
         esac
         rm -rf "$imp/$old"; mkdir -p "$imp/jackson-core-2.18.11.jar"
