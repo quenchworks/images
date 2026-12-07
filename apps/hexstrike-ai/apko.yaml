@@ -1,0 +1,63 @@
+# HexStrike AI runtime: the API server on 8888 (HEXSTRIKE_API_TOKEN required off loopback, see
+# quench-auth.patch) and the MCP client as hexstrike-mcp. busybox is the /bin/sh the server runs
+# tool commands with. The tools are Wolfi packages with OSI licences that gate clean (2026-12-07:
+# amass, gobuster, kube-bench and trivy were out: their public Wolfi builds carry fixable Go findings);
+# HexStrike reports the rest as missing. Derive an image to add more.
+# The server writes hexstrike.log to its working directory and scratch under /tmp.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - curl
+    - jq
+    - checksec
+    - exiftool
+    - nuclei
+    - sqlmap
+    - quench-hexstrike-ai@local
+
+accounts:
+  groups:
+    - groupname: hexstrike
+      gid: 1001
+  users:
+    - username: hexstrike
+      uid: 1001
+      gid: 1001
+      homedir: /var/lib/hexstrike
+  run-as: 1001
+
+work-dir: /var/lib/hexstrike
+
+environment:
+  HEXSTRIKE_HOST: 0.0.0.0
+  HEXSTRIKE_PORT: "8888"
+  HOME: /var/lib/hexstrike
+
+paths:
+  - path: /var/lib/hexstrike
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+entrypoint:
+  command: /usr/bin/hexstrike-server
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-hexstrike-ai"
+  org.opencontainers.image.licenses: "MIT"

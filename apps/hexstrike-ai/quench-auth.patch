@@ -1,0 +1,59 @@
+--- a/hexstrike_server.py
++++ b/hexstrike_server.py
+@@ -60,10 +60,7 @@
+ from selenium.webdriver.support.ui import WebDriverWait
+ from selenium.webdriver.support import expected_conditions as EC
+ from selenium.common.exceptions import TimeoutException, WebDriverException
+-import mitmproxy
+-from mitmproxy import http as mitmhttp
+-from mitmproxy.tools.dump import DumpMaster
+-from mitmproxy.options import Options as MitmOptions
++# QuenchWorks: the mitmproxy imports were unused; dropping them drops mitmproxy and its pinned deps
+ 
+ # ============================================================================
+ # LOGGING CONFIGURATION (MUST BE FIRST)
+@@ -92,6 +89,23 @@
+ 
+ # Flask app configuration
+ app = Flask(__name__)
++
++# QuenchWorks: upstream serves /api/command (any shell command) with no authentication. With
++# HEXSTRIKE_API_TOKEN set, every request except /health needs "Authorization: Bearer <token>";
++# without it the server only listens on loopback (see __main__).
++import hmac as _qw_hmac
++_QW_TOKEN = os.environ.get("HEXSTRIKE_API_TOKEN", "")
++_QW_LOOPBACK = ("127.0.0.1", "localhost", "::1")
++
++
++@app.before_request
++def _qw_require_token():
++    if not _QW_TOKEN or request.path == "/health":
++        return None
++    sent = request.headers.get("Authorization", "")
++    if _qw_hmac.compare_digest(sent.encode(), ("Bearer " + _QW_TOKEN).encode()):
++        return None
++    return jsonify({"error": "unauthorized"}), 401
+ app.config['JSON_SORT_KEYS'] = False
+ 
+ # API Configuration
+@@ -17286,4 +17300,7 @@
+         if line.strip():
+             logger.info(line)
+ 
+-    app.run(host="0.0.0.0", port=API_PORT, debug=DEBUG_MODE)
++    if not _QW_TOKEN and API_HOST not in _QW_LOOPBACK:
++        sys.exit(f"refusing to serve command execution without authentication on {API_HOST}: set HEXSTRIKE_API_TOKEN")
++    # the Werkzeug debugger runs arbitrary Python: only on loopback
++    app.run(host=API_HOST, port=API_PORT, debug=DEBUG_MODE and API_HOST in _QW_LOOPBACK)
+--- a/hexstrike_mcp.py
++++ b/hexstrike_mcp.py
+@@ -158,6 +158,9 @@
+         self.server_url = server_url.rstrip("/")
+         self.timeout = timeout
+         self.session = requests.Session()
++        # QuenchWorks: the patched server requires this token when it is set
++        if os.environ.get("HEXSTRIKE_API_TOKEN"):
++            self.session.headers["Authorization"] = "Bearer " + os.environ["HEXSTRIKE_API_TOKEN"]
+ 
+         # Try to connect to server with retries
+         connected = False

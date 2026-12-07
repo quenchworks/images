@@ -39,6 +39,22 @@ func ghLatest(r string) func() ([]string, error) {
 	return func() ([]string, error) { return core.Gh("repos/"+r+"/releases/latest", ".tag_name") }
 }
 
+// ghCommitDate versions an untagged repo by its default branch head: prefix + the commit's UTC date
+// (YYYYMMDD), e.g. hexstrike-ai 6.0.20260803. The recipe pins the commit itself.
+func ghCommitDate(r, branch, prefix string) func() ([]string, error) {
+	return func() ([]string, error) {
+		d, err := core.Gh("repos/"+r+"/commits/"+branch, ".commit.committer.date")
+		if err != nil || len(d) == 0 {
+			return nil, err
+		}
+		t, err := time.Parse(time.RFC3339, strings.TrimSpace(d[0]))
+		if err != nil {
+			return nil, err
+		}
+		return []string{prefix + t.UTC().Format("20060102")}, nil
+	}
+}
+
 func ghTags(r string) func() ([]string, error) {
 	return func() ([]string, error) { return core.GithubTags(r) }
 }

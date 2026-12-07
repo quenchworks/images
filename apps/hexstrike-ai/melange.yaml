@@ -1,0 +1,88 @@
+# HexStrike AI from a pinned commit in a Python 3.14 venv on Wolfi. The compiled dependencies
+# (pydantic-core, rpds-py, cryptography, psutil, aiohttp and its C extensions) come from Wolfi via
+# system site-packages, so no wheel brings a hidden OpenSSL or Rust crate set; the build fails if any
+# of them lands in the venv instead.
+package:
+  name: quench-hexstrike-ai
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened HexStrike AI (API server and MCP client), built on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - python-3.14
+      - py3.14-aiohttp
+      - py3.14-cryptography
+      - py3.14-psutil
+      - py3.14-pydantic
+      - py3.14-pydantic-core
+      - py3.14-rpds-py
+      - py3.14-pyyaml
+      - py3.14-markupsafe
+      - py3.14-charset-normalizer
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - patch
+      - python-3.14
+      - py3.14-pip
+      - py3.14-aiohttp
+      - py3.14-cryptography
+      - py3.14-psutil
+      - py3.14-pydantic
+      - py3.14-pydantic-core
+      - py3.14-rpds-py
+      - py3.14-pyyaml
+      - py3.14-markupsafe
+      - py3.14-charset-normalizer
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/0x4m4/hexstrike-ai/archive/__COMMIT__.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      set -eu
+      patch -p1 < quench-auth.patch
+      V=/opt/hexstrike/venv
+      SITE=$V/lib/python3.14/site-packages
+      python3.14 -m venv --system-site-packages "$V"
+      # upstream's requirements.txt minus mitmproxy (unused), pwntools/angr/bcrypt (optional
+      # binary analysis) and fastmcp (the code imports mcp.server.fastmcp: mcp 1.x; 2.x renamed it)
+      "$V/bin/pip" install --no-cache-dir "flask>=3.1.3" requests beautifulsoup4 selenium \
+        webdriver-manager "mcp>=1.30,<2"
+      "$V/bin/python" -m pip uninstall -y pip
+      for m in pydantic_core rpds cryptography psutil aiohttp yarl multidict frozenlist propcache markupsafe charset_normalizer yaml; do
+        test ! -e "$SITE/$m" || { echo "$m installed into the venv instead of from Wolfi" >&2; exit 1; }
+      done
+      if grep -n '^import mitmproxy' hexstrike_server.py; then echo 'the patch did not apply' >&2; exit 1; fi
+      grep 'HEXSTRIKE_API_TOKEN' hexstrike_server.py hexstrike_mcp.py >/dev/null
+      install -d "${{targets.destdir}}/opt/hexstrike" "${{targets.destdir}}/usr/bin"
+      cp -a "$V" "${{targets.destdir}}/opt/hexstrike/"
+      for f in hexstrike_server.py hexstrike_mcp.py; do
+        head -1 "$f" | grep '^#!/usr/bin/env python3$' >/dev/null
+        sed '1s|.*|#!/opt/hexstrike/venv/bin/python3|' "$f" > "${{targets.destdir}}/opt/hexstrike/$f"
+        chmod 755 "${{targets.destdir}}/opt/hexstrike/$f"
+      done
+      install -m644 LICENSE "${{targets.destdir}}/opt/hexstrike/LICENSE"
+      ln -s /opt/hexstrike/hexstrike_server.py "${{targets.destdir}}/usr/bin/hexstrike-server"
+      ln -s /opt/hexstrike/hexstrike_mcp.py "${{targets.destdir}}/usr/bin/hexstrike-mcp"
+      # certifi's bundled cacert.pem points at the system bundle, so CA updates come from Wolfi
+      c="${{targets.destdir}}$SITE/certifi/cacert.pem"
+      test -f "$c"
+      ln -sf /etc/ssl/certs/ca-certificates.crt "$c"
+      cd /tmp && "${{targets.destdir}}/opt/hexstrike/venv/bin/python3" -c "import flask, mcp.server.fastmcp, selenium, bs4, aiohttp, psutil"
+
+test:
+  pipeline:
+    - runs: |
+        hexstrike-mcp --help
