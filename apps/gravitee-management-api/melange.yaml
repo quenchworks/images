@@ -221,6 +221,16 @@ pipeline:
       rm -rf "$t"
       EOF
       bash gate.sh "$d"
+      # CVE-2026-59281 VEX holds only while no Spring MVC/WebFlux ships and nothing but spring-web's own
+      # EscapedErrors class references it
+      if find "$d" -name 'spring-webmvc-*.jar' -o -name 'spring-webflux-*.jar' | grep -q .; then
+        echo "spring-webmvc/webflux present: the CVE-2026-59281 VEX no longer holds"; exit 1
+      fi
+      find "$d" -name '*.jar' ! -name 'spring-web-[0-9]*.jar' | while IFS= read -r j; do
+        if unzip -p "$j" '*.class' 2>/dev/null | grep -aq 'web/bind/EscapedErrors'; then
+          echo "$j references EscapedErrors: the CVE-2026-59281 VEX no longer holds"; exit 1
+        fi
+      done || exit 1
       # one stable bootstrap path for the entrypoint (outside lib/, which is a classpath dir)
       boot="$(cd "$d/lib" && ls gravitee-apim-rest-api-standalone-bootstrap-*.jar)"
       ln -s "lib/$boot" "$d/gravitee-bootstrap.jar"
