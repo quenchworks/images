@@ -1,0 +1,70 @@
+# wger runtime: the default command migrates, loads the fixtures on an empty database (admin password from
+# WGER_ADMIN_PASSWORD), sets the site URL, then runs gunicorn on 8000 (WGER_PORT; GUNICORN_CMD_ARGS for workers).
+# PostgreSQL via DJANGO_DB_HOST, _USER, _PASSWORD, _DATABASE; SECRET_KEY and SITE_URL from the environment; the JWT
+# keypair from JWT_PRIVATE_KEY / JWT_PUBLIC_KEY or generated once into /var/lib/wger. /var/lib/wger (volume) holds
+# that and the uploaded media. Static files are in the image. No TLS listener.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - libpq-18                  # before the app: libpq-19 (provider priority 19) would win so:libpq.so.5
+    - quench-wger@local
+
+accounts:
+  groups:
+    - groupname: wger
+      gid: 1001
+  users:
+    - username: wger
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+environment:
+  HOME: /tmp
+  PATH: /usr/src/wger/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONPATH: /usr/src/wger/src
+  DJANGO_SETTINGS_MODULE: settings.main
+  DJANGO_DB_ENGINE: django.db.backends.postgresql
+  DJANGO_DB_PORT: "5432"
+  DJANGO_STATIC_ROOT: /usr/src/wger/static
+  DJANGO_MEDIA_ROOT: /var/lib/wger/media
+  WGER_PORT: "8000"
+
+paths:
+  - path: /var/lib/wger
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /var/lib/wger/media
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+work-dir: /usr/src/wger/src
+
+entrypoint:
+  command: /usr/src/wger/venv/bin/python /usr/src/wger/src/quench_start.py
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-wger"
+  org.opencontainers.image.licenses: "AGPL-3.0-or-later"
+  org.opencontainers.image.version: "__VER__"

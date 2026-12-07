@@ -1,0 +1,191 @@
+# wger from the release tag: a venv over Wolfi's Python natives, the npm assets collected into the static root.
+package:
+  name: quench-wger
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened wger, built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-or-later
+  dependencies:
+    runtime:
+      - python-3.13
+      - py3.13-pillow
+      - py3.13-cryptography
+      - py3.13-psycopg
+      - py3.13-cffi
+      - py3.13-gevent
+      - py3.13-greenlet
+      - py3.13-zope.event
+      - py3.13-zope.interface
+      - py3.13-argon2-cffi-bindings
+      - libpq-18
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - gettext
+      - nodejs-24
+      - npm
+      - python-3.13
+      - python-3.13-dev
+      - py3.13-pip
+      - py3.13-pillow
+      - py3.13-cryptography
+      - py3.13-psycopg
+      - py3.13-cffi
+      - py3.13-gevent
+      - py3.13-greenlet
+      - py3.13-zope.event
+      - py3.13-zope.interface
+      - py3.13-argon2-cffi-bindings
+      - libpq-18
+      - postgresql-18-dev
+      - rust-1.96
+      - uv
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/wger-project/wger/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: mkdir -p lingua-src
+  # lingua-language-detector publishes wheels only: its source is lingua-rs (the Python bindings, maturin)
+  - uses: fetch
+    with:
+      uri: https://github.com/pemistahl/lingua-rs/archive/refs/tags/v__LINGUA_RS__.tar.gz
+      expected-sha256: __LINGUA_RS_SHA256__
+      directory: lingua-src
+
+  - name: npm assets (as upstream's Dockerfile)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_fetch_retries=5 npm_config_update_notifier=false
+      npm ci --omit=dev --ignore-scripts
+      S="$(mktemp -d)"
+      npm install --prefix "$S" --omit=optional --ignore-scripts --no-audit --no-fund sass@1.108.2
+      "$S/node_modules/.bin/sass" wger/core/static/scss/main.scss wger/core/static/bootstrap-compiled.css
+      # the React components are a devDependency fetched alone: check the tarball against the lock's integrity
+      P=@wger-project/react-components
+      V=$(node -p "require('./package.json').devDependencies['$P']")
+      WANT=$(node -p "require('./package-lock.json').packages['node_modules/$P'].integrity")
+      T="$(mktemp -d)"
+      npm pack --pack-destination "$T" "$P@$V" > /dev/null
+      GOT=$(node -p "'sha512-' + require('crypto').createHash('sha512').update(require('fs').readFileSync(process.argv[1])).digest('base64')" "$T"/*.tgz)
+      test "$GOT" = "$WANT" || { echo "FATAL: $P $V integrity $GOT, lock says $WANT"; exit 1; }
+      mkdir -p "node_modules/$P"
+      tar -xzf "$T"/*.tgz -C "node_modules/$P" --strip-components=1
+      test -f "node_modules/$P/build/main.js"
+
+  - name: Python venv
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" PIP_NO_CACHE_DIR=1 UV_PYTHON=python3.13
+      grep -q "^VERSION_STRING = '${{package.version}}\(\.0\)\?'$" wger/version.py
+      # psycopg's C implementation comes from Wolfi, not the binary wheel
+      sed -i 's/"psycopg\[binary\]~=/"psycopg~=/' pyproject.toml
+      # Wolfi's natives and the CVE fixes, resolved by uv with the rest: pillow 13, djangorestframework 3.18.2,
+      # oauthlib 4.0.1, pyjwt 2.15.1 (CVE-2026-103001 fix commit 0c87c8c is in 2.14.0), certifi, soupsieve 4,
+      # tornado 6.6.1, urllib3 2.8.0; pydantic and rpds-py past pyo3 < 0.29 (GHSA-36hh);
+      # nh3 0.3.8 (bundles ammonia 4.2.5: CVE-2026-63430, CVE-2026-102342)
+      sed -i '/^\[tool.uv\]$/a override-dependencies = ["pillow>=13.0.0", "cryptography>=51.0.1", "psycopg>=3.3.9", "gevent>=26.9.0", "greenlet>=3.5.6", "zope-interface>=8.7", "argon2-cffi-bindings>=26.2.0", "djangorestframework>=3.18.2", "oauthlib>=4.0.1", "pyjwt>=2.15.1", "certifi>=2026.10.18", "soupsieve>=4.0.0", "tornado>=6.6.1", "urllib3>=2.8.0", "pydantic>=2.14.3", "rpds-py>=2026.9.1", "whitenoise>=6.12.0", "nh3>=0.3.8"]' pyproject.toml
+      grep -q '^override-dependencies = \["pillow>=13.0.0"' pyproject.toml
+      # whitenoise serves /static/ under gunicorn (quench_wsgi.py)
+      sed -i 's/^docker = \[$/docker = [\n    "whitenoise>=6.12.0",/' pyproject.toml
+      grep -q '"whitenoise>=6.12.0",' pyproject.toml
+      uv lock -q
+      uv export --quiet --no-dev --group docker --no-emit-project --format requirements-txt --no-hashes -o req.full.txt
+      grep -qE '^whitenoise==' req.full.txt && grep -qE '^gunicorn==' req.full.txt
+      if grep -qE '^psycopg-binary==' req.full.txt; then echo "FATAL: psycopg-binary still resolved"; exit 1; fi
+      # natives come from Wolfi (system site packages)
+      grep -viE '^(lingua-language-detector|pillow|cryptography|cffi|pycparser|psycopg|psycopg-c|gevent|greenlet|zope-event|zope-interface|argon2-cffi-bindings)==' req.full.txt > req.txt
+      a=/usr/src/wger
+      install -d "${{targets.destdir}}$a"
+      V="${{targets.destdir}}$a/venv"
+      python3.13 -m venv --system-site-packages "$V"
+      "$V/bin/pip" install -q -r req.txt
+      # Rust extensions (nh3, lingua, pydantic-core, rpds-py) from their sdists through cargo auditable
+      SITE="$V/lib/python3.13/site-packages"
+      RUSTSO='
+      import importlib.metadata as m, os, sys
+      for d in m.distributions(path=[sys.argv[1]]):
+          for f in d.files or ():
+              p = str(f.locate())
+              if ".so" not in f.name or os.path.islink(p):
+                  continue
+              b = open(p, "rb").read()
+              if b"rustc version" not in b and b".dep-v0" not in b and b"/cargo/registry/src/" not in b:
+                  continue
+              if sys.argv[2] == "all" or b".dep-v0" not in b:
+                  print(d.metadata["Name"] + "==" + d.version)
+                  break
+      '
+      CW=$(mktemp -d); export CARGO_HOME="$(mktemp -d)"
+      printf '#!/bin/sh\ncase "$1" in build|rustc) exec /usr/bin/cargo auditable "$@";; esac\nexec /usr/bin/cargo "$@"\n' > "$CW/cargo"
+      chmod +x "$CW/cargo"
+      # lingua from lingua-rs with pyo3 raised past GHSA-36hh (< 0.29) to 0.30.1, plus the one source change upstream
+      # main made for that bump (from_py_object on its three pyclasses)
+      (
+        cd lingua-src
+        grep -q '^version = "'"$(grep -iE '^lingua-language-detector==' ../req.full.txt | cut -d= -f3 | cut -d' ' -f1)"'"$' pyproject.toml
+        sed -i 's/^pyo3 = { version = "[0-9.]*"/pyo3 = { version = "0.30.1"/' Cargo.toml
+        grep -q '^pyo3 = { version = "0.30.1"' Cargo.toml
+        sed -i 's/pyclass(eq, eq_int, frozen/pyclass(from_py_object, eq, eq_int, frozen/' src/isocode.rs
+        sed -i '/pyo3::prelude::pyclass($/,/)/s/^        eq,$/        from_py_object,\n        eq,/' src/language.rs
+        test "$(cat src/isocode.rs src/language.rs | grep -c from_py_object)" = 3
+        cargo update -p pyo3 --precise 0.30.1
+        grep -A1 '^name = "pyo3"$' Cargo.lock | grep -q '^version = "0.30.1"$'
+      )
+      PATH="$CW:$PATH" "$V/bin/pip" install -q --no-deps ./lingua-src
+      for spec in $("$V/bin/python" -c "$RUSTSO" "$SITE" blind); do
+        PATH="$CW:$PATH" "$V/bin/pip" install -q --no-deps --force-reinstall --no-binary "${spec%%==*}" "$spec"
+      done
+      BLIND=$("$V/bin/python" -c "$RUSTSO" "$SITE" blind)
+      test -z "$BLIND" || { echo "FATAL: Rust extensions without .dep-v0: $BLIND"; exit 1; }
+      echo "Rust extensions, all auditable:" $("$V/bin/python" -c "$RUSTSO" "$SITE" all)
+      "$V/bin/pip" check
+      for m in PIL cryptography psycopg gevent greenlet _argon2_cffi_bindings; do
+        test ! -e "$SITE/$m" || { echo "FATAL: $m installed into the venv instead of from Wolfi"; exit 1; }
+      done
+      # uploaded media: wger serves it only under DEBUG (upstream puts nginx in front); serve it from Django
+      printf '%s\n' '' \
+        '# QuenchWorks: serve uploaded media without a separate web server' \
+        'if not settings.DEBUG and settings.MEDIA_URL.startswith("/"):' \
+        '    import re as _quench_re' \
+        '    from django.urls import re_path as _quench_re_path' \
+        '    from django.views.static import serve as _quench_serve' \
+        '    urlpatterns += [_quench_re_path(r"^%s(?P<path>.*)$" % _quench_re.escape(settings.MEDIA_URL.lstrip("/")), _quench_serve, {"document_root": settings.MEDIA_ROOT})]' \
+        >> wger/urls.py
+      grep -q '^from django.conf import settings$' wger/urls.py
+      install -d "${{targets.destdir}}$a/src"
+      cp -a manage.py settings wger quench_wsgi.py quench_start.py "${{targets.destdir}}$a/src/"
+      cp LICENSE.txt AUTHORS.md "${{targets.destdir}}$a/"
+      cd "${{targets.destdir}}$a/src"
+      # collectstatic also picks up the npm assets (STATICFILES_DIRS points at src/node_modules: a link to the workspace copy)
+      ln -s "$OLDPWD/node_modules" node_modules
+      export DJANGO_SETTINGS_MODULE=settings.main DJANGO_DB_ENGINE=django.db.backends.sqlite3 DJANGO_DB_DATABASE="$(mktemp -d)/build.sqlite" \
+        SECRET_KEY=build-time-dummy DJANGO_STATIC_ROOT="${{targets.destdir}}$a/static" DJANGO_MEDIA_ROOT="$(mktemp -d)"
+      "$V/bin/python" manage.py collectstatic --no-input
+      rm node_modules
+      test -f "${{targets.destdir}}$a/static/staticfiles.json"
+      ls "${{targets.destdir}}$a/static/node/@wger-project/react-components/build/main."*js > /dev/null
+      (cd wger && env -u DJANGO_SETTINGS_MODULE "$V/bin/django-admin" compilemessages > /dev/null)
+      "$V/bin/python" -m pip uninstall -y -q pip
+      rm -rf "$V/bin/__pycache__"
+      find "$V/bin" -maxdepth 1 -type f -exec sed -i "s|${{targets.destdir}}||g" {} +
+      sed -i "s|${{targets.destdir}}||g" "$V/pyvenv.cfg"
+      if grep -rq "${{targets.destdir}}" "$V/bin" "$V/pyvenv.cfg"; then echo "FATAL: build path left in the venv"; exit 1; fi
+
+test:
+  pipeline:
+    - runs: |
+        cd /usr/src/wger/src && DJANGO_SETTINGS_MODULE=settings.main DJANGO_DB_ENGINE=django.db.backends.sqlite3 DJANGO_DB_DATABASE=/tmp/t.sqlite SECRET_KEY=t /usr/src/wger/venv/bin/python -c "import django; django.setup(); import quench_wsgi, gunicorn, nh3, lingua"
