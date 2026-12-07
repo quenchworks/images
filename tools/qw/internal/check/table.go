@@ -187,6 +187,7 @@ var table = map[string]check{
 	"silverbullet":                      {src: ghRel("silverbulletmd/silverbullet"), n: 1},
 	"flatnotes":                         {src: ghRel("dullage/flatnotes"), n: 1},
 	"thelounge":                         {src: npmPkg("thelounge"), n: 1, f: filter{keep: noDash}},
+	"node-red":                          {src: npmPkg("node-red"), n: 1, f: filter{keep: noDash}},
 	"soju":                              {src: codebergRel("emersion/soju"), n: 1},
 	"go-httpbin":                        {src: ghRel("mccutchen/go-httpbin"), n: 1},
 	"radicale":                          {src: ghRel("Kozea/Radicale"), n: 1},
