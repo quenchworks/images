@@ -178,6 +178,7 @@ var table = map[string]check{
 	"shaarli":                           {src: ghRel("shaarli/Shaarli"), n: 1},
 	"baikal":                            {src: ghRel("sabre-io/Baikal"), n: 1},
 	"grav":                              {src: ghRel("getgrav/grav"), n: 1},
+	"dokuwiki":                          {src: dokuwikiTags, n: 1, f: mapThen(trim("release-"), full(`\d{4}-\d{2}-\d{2}[a-z]?`))},
 	"wallos":                            {src: ghRel("ellite/Wallos"), n: 1},
 	"rss-bridge":                        {src: ghRel("RSS-Bridge/rss-bridge"), n: 1},
 	"chhoto-url":                        {src: ghRel("SinTan1729/chhoto-url"), n: 1},
@@ -1210,3 +1211,11 @@ var dotnetCheck = check{src: jsonList("https://builds.dotnet.microsoft.com/dotne
 		}
 		return out
 	}), n: 1}
+
+// DokuWiki ships hotfixes as letter releases (2026-07-14c); version keys ignore letters, and the stable sort keeps
+// source order among ties, so hand the tags over newest-letter first (tag names order correctly as strings).
+func dokuwikiTags() ([]string, error) {
+	v, err := ghTags("dokuwiki/dokuwiki")()
+	sort.Sort(sort.Reverse(sort.StringSlice(v)))
+	return v, err
+}

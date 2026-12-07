@@ -1,0 +1,273 @@
+# DokuWiki from the release tag archive on Wolfi php-8.5-fpm + nginx (nginx comes from the sibling
+# quench-nginx package, installed by apko).
+package:
+  name: quench-dokuwiki
+  version: __PKGVER__
+  epoch: 0
+  description: "Quenchworks hardened DokuWiki flat-file wiki on Wolfi php-fpm + nginx"
+  copyright:
+    - license: GPL-2.0-only
+  dependencies:
+    runtime:
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-fpm
+      - php-8.5-fpm-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      - composer
+      - git
+      - jq
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/dokuwiki/dokuwiki/archive/refs/tags/release-__VER__.tar.gz
+      expected-sha256: __SHA256__
+
+  # the tag commits composer.json and composer.lock but export-ignores them from the archive
+  - uses: fetch
+    with:
+      uri: https://raw.githubusercontent.com/dokuwiki/dokuwiki/release-__VER__/composer.json
+      expected-sha256: __CJSON_SHA256__
+      extract: false
+
+  - uses: fetch
+    with:
+      uri: https://raw.githubusercontent.com/dokuwiki/dokuwiki/release-__VER__/composer.lock
+      expected-sha256: __CLOCK_SHA256__
+      extract: false
+
+  - name: Raise phpseclib to its fixed patch release
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
+      grep -q '^__VER__ ' VERSION
+      composer config --global github-protocols https
+      # the php-ixr vcs fork: clone over https with git, not the GitHub API
+      jq '.repositories |= map(if .type == "vcs" then . + {"no-api": true} else . end)' composer.json > composer.json.new && mv composer.json.new composer.json
+      composer update --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies phpseclib/phpseclib
+      composer dump-autoload --no-dev --optimize --no-scripts
+      have=$(jq -r '(.packages // .)[] | select(.name == "phpseclib/phpseclib") | .version' vendor/composer/installed.json)
+      [ "$(printf '%s\n%s\n' 3.0.57 "$have" | sort -V | head -1)" = 3.0.57 ] || { echo "FATAL: phpseclib $have below 3.0.57"; exit 1; }
+
+  - name: Lay out /var/www/dokuwiki and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/var/www/dokuwiki"
+      s="${{targets.destdir}}/usr/share/dokuwiki"
+      install -d "$d" "$s"
+      cp -a bin doku.php feed.php inc index.php lib vendor VERSION COPYING "$d/"
+      # wiki content and site config live on the volume: data is seeded once, conf defaults refresh every start
+      cp -a data "$s/data"
+      cp -a conf "$s/conf"
+      ln -s /var/lib/dokuwiki/data "$d/data"
+      ln -s /var/lib/dokuwiki/conf "$d/conf"
+      install -d "${{targets.destdir}}/usr/libexec"
+      cat > "${{targets.destdir}}/usr/libexec/dokuwiki-init" <<'SH'
+      #!/bin/sh
+      # seeds the wiki on the volume, writes the site config and first admin from the environment, runs supervisord
+      set -eu
+      V=/var/lib/dokuwiki
+      mkdir -p "$V/data" "$V/conf"
+      # seed on the first start only (busybox cp -n with SRC/. copies nothing)
+      [ -n "$(ls -A "$V/data")" ] || cp -r /usr/share/dokuwiki/data/. "$V/data/"
+      # shipped defaults follow the image; local.php, users.auth.php, acl.auth.php and *.local.* are never shipped
+      cp -rf /usr/share/dokuwiki/conf/. "$V/conf/"
+      if [ ! -f "$V/conf/local.php" ]; then
+        printf '%s\n' '<?php' "\$conf['title'] = 'DokuWiki';" "\$conf['useacl'] = 1;" "\$conf['superuser'] = '@admin';" \
+          "\$conf['disableactions'] = 'register';" > "$V/conf/local.php"
+      fi
+      if [ ! -f "$V/conf/acl.auth.php" ]; then
+        # public wiki: everyone reads, signed-in users edit and upload
+        printf '%s\n' '*               @ALL          1' '*               @user         8' > "$V/conf/acl.auth.php"
+      fi
+      if [ ! -f "$V/conf/users.auth.php" ]; then
+        if [ -z "${DOKUWIKI_ADMIN_USER:-}" ] || [ -z "${DOKUWIKI_ADMIN_PASSWORD:-}" ]; then
+          echo "dokuwiki-init: no users yet; set DOKUWIKI_ADMIN_USER and DOKUWIKI_ADMIN_PASSWORD for the first admin" >&2
+          exit 1
+        fi
+        case "$DOKUWIKI_ADMIN_USER" in *[!a-z0-9._-]*) echo "dokuwiki-init: DOKUWIKI_ADMIN_USER must be lowercase a-z 0-9 . _ -" >&2; exit 1;; esac
+        hash=$(php -r 'echo password_hash(getenv("DOKUWIKI_ADMIN_PASSWORD"), PASSWORD_BCRYPT);')
+        mail=${DOKUWIKI_ADMIN_EMAIL:-$DOKUWIKI_ADMIN_USER@example.invalid}
+        printf '%s:%s:%s:%s:admin,user\n' "$DOKUWIKI_ADMIN_USER" "$hash" "${DOKUWIKI_ADMIN_FULLNAME:-Admin}" "$mail" > "$V/conf/users.auth.php"
+        chmod 0600 "$V/conf/users.auth.php"
+      fi
+      exec /usr/bin/supervisord -c /etc/dokuwiki/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/dokuwiki-init"
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/dokuwiki.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /var/www/dokuwiki;
+          index doku.php;
+          client_max_body_size 20M;
+          access_log off;
+
+          # wiki content, config, code and CLI tools are never served directly
+          location ~ ^/(data|conf|bin|inc|vendor)/ { return 404; }
+          location ~ /\. { return 404; }
+          location ~ ^/lib/.*\.(js|css|gif|png|ico|jpe?g|svg|woff2?)$ { expires 30d; try_files $uri =404; }
+          location / { try_files $uri $uri/ =404; }
+          location ~ \.php$ {
+              try_files $uri =404;
+              include       /etc/nginx/fastcgi_params;
+              fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_pass  127.0.0.1:9000;
+          }
+      }
+      NGINX
+
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-dokuwiki.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; DOKUWIKI_* settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-dokuwiki.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 20M
+      post_max_size = 20M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/dokuwiki" "$d/etc/supervisor.d"
+      cat > "$d/etc/dokuwiki/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/dokuwiki/doku.php
+        test ! -e /var/www/dokuwiki/install.php
+        test -L /var/www/dokuwiki/data
+        php -r 'require "/var/www/dokuwiki/vendor/autoload.php"; new phpseclib3\Crypt\AES("cbc");'
