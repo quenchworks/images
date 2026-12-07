@@ -81,6 +81,10 @@ pipeline:
       GOFLAGS=-mod=mod go list -m -e $MODS
       need="$(GOFLAGS=-mod=mod go list -m -e $MODS | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' | below_floor go.mod | awk '{ print $1 }')"
       if [ -n "$need" ]; then GOFLAGS=-mod=mod go get $need; fi
+      # istio.io/istio has only pseudo-versions, which below_floor reads as 0.0.0: order them by commit time.
+      # f36614deb086 (release-1.32 line, 174 commits past 2.5.2's pin) holds all 14 istiod fixes of 2026-11/12.
+      iv="$(GOFLAGS=-mod=mod go list -m -f '{{.Version}}' istio.io/istio)"
+      if [ "$(echo "$iv" | cut -d- -f2)" -lt 20261203004201 ]; then GOFLAGS=-mod=mod go get istio.io/istio@v0.0.0-20261203004201-f36614deb086; fi
       GOFLAGS=-mod=mod go mod tidy
 
       go build -trimpath \
