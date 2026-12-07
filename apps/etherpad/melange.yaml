@@ -87,13 +87,15 @@ pipeline:
         }
       ' pnpm-workspace.yaml > pw.tmp && mv pw.tmp pnpm-workspace.yaml
       grep -q "^  basic-ftp: '>=6.2.4 <7.0.0'$" pnpm-workspace.yaml
-      sed -i "/^  tar@<7.5.16:/s/.*/  tar@<7.5.21: '>=7.5.21'/" pnpm-workspace.yaml
-      grep -q "^  tar@<7.5.21:" pnpm-workspace.yaml
+      # tar 8 (CVE-2026-140229..140252; 7.x has no release with the fixes). Its one consumer, live-plugin-manager
+      # 1.1.0, calls only the promise form tar.extract({file, cwd, strip}), which tar 8 keeps (tried on 8.1.3).
+      sed -i "/^  tar@<7.5.16:/s/.*/  tar@<8.1.3: '>=8.1.3'/" pnpm-workspace.yaml
+      grep -q "^  tar@<8.1.3:" pnpm-workspace.yaml
       sed -n '/^packages:/,/^[a-z]/p' pnpm-workspace.yaml
       rm -rf node_modules */node_modules admin/tools/openapi-codegen/node_modules
       ETHERPAD_PRODUCTION=true pnpm --recursive install --prod --no-frozen-lockfile
       # floors reached the tree
-      for pv in undici:7.30.1 qs:6.16.1 engine.io:6.6.13 socket.io-parser:4.2.7 basic-ftp:6.2.4 @azure/msal-node:7.1.0; do
+      for pv in tar:8.1.3 undici:7.30.1 qs:6.16.1 engine.io:6.6.13 socket.io-parser:4.2.7 basic-ftp:6.2.4 @azure/msal-node:7.1.0; do
         p="${pv%:*}"; want="${pv##*:}"
         for f in $(find node_modules/.pnpm -path "*/node_modules/$p/package.json" 2>/dev/null); do
           have="$(node -p "require('./$f').version")"
