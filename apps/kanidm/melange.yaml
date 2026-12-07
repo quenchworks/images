@@ -28,6 +28,7 @@ environment:
       - sqlite-dev
       - linux-pam-dev
       - systemd-dev
+      - patch
 
 pipeline:
   - uses: fetch
@@ -39,7 +40,14 @@ pipeline:
     runs: |
       set -eu
       export CARGO_HOME="$(mktemp -d)" KANIDM_BUILD_PROFILE=container_generic CC=clang RUSTFLAGS="-Clinker=clang"
-      cargo auditable build --locked --release -p daemon
+      # rsa 0.10.0 for CVE-2023-49092: backport upstream 22da17b68a (crypto-glue 0.2.3 and its salt fix) until a release carries it
+      if grep -A1 '^name = "crypto-glue"' Cargo.lock | grep -q '"0.2.2"'; then
+        patch -p1 < crypto-glue-0.2.3.patch
+        cargo update -p crypto-glue --precise 0.2.3
+        grep -A1 '^name = "rsa"' Cargo.lock | grep -q '"0.10.0"' || { echo "rsa did not reach 0.10.0"; exit 1; }
+      fi
+      # one rustc, no debug info, 16 codegen units: kanidmd_lib alone holds 3.7G and sat at the 5G gate cap for 30 min beside kanidmd_core (2026-12-07)
+      CARGO_PROFILE_RELEASE_DEBUG=false CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo auditable build --locked --release --jobs 1 -p daemon
       install -Dm755 target/release/kanidmd "${{targets.destdir}}/usr/bin/kanidmd"
       # the container_generic profile serves the web UI from /hpkg, as upstream's image does
       mkdir -p "${{targets.destdir}}/hpkg"
