@@ -28,6 +28,7 @@ environment:
       - busybox
       - ca-certificates-bundle
       - cargo-auditable
+      - patch
       - mariadb-connector-c-dev
       - openssl-4.0-dev
       - pkgconf
@@ -64,8 +65,14 @@ pipeline:
       # cookie 0.18.3: CVE-2026-140014 (2026-12-02 scan; same 0.18 line)
       cargo update -p cookie --precise 0.18.3
       grep -A1 '^name = "cookie"$' Cargo.lock | grep -qx 'version = "0.18.3"'
-      # 4 jobs: one rustc per host core (16 here) broke the 5 GB local gate cap on meilisearch and vector (2026-12-03)
-      cargo auditable build --release --locked --jobs 4 --features sqlite,mysql,postgresql
+      # jsonwebtoken 12 signs session JWTs on rsa 0.10.0 (CVE-2023-49092); same change as upstream 4a0acc3314
+      if grep -q '^jsonwebtoken = { version = "11.1.0"' Cargo.toml; then
+        patch -p1 < jsonwebtoken-12.patch
+        cargo update -p jsonwebtoken
+        grep -A1 '^name = "jsonwebtoken"$' Cargo.lock | grep -qx 'version = "12.0.0"'
+      fi
+      # thin LTO, 16 codegen units, 2 jobs: fat LTO with one codegen unit OOM-killed the 5 GB gate at --jobs 4 and --jobs 2 once jsonwebtoken 12 landed (2026-12-07); same knobs as sozu
+      CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 cargo auditable build --release --locked --jobs 2 --features sqlite,mysql,postgresql
       readelf -S target/release/vaultwarden | grep dep-v0 >/dev/null || { echo "no .dep-v0 section"; exit 1; }
       install -Dm0755 target/release/vaultwarden "${{targets.destdir}}/usr/bin/vaultwarden"
       "${{targets.destdir}}/usr/bin/vaultwarden" --version | grep -F "${{package.version}}"
