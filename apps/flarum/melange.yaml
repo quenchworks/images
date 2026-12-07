@@ -1,0 +1,340 @@
+# Flarum from the release tarball on Wolfi php-8.5-fpm + nginx (nginx comes from the sibling
+# quench-nginx package, installed by apko).
+package:
+  name: quench-flarum
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Flarum (application dashboard) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-fpm
+      - php-8.5-fpm-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - jq
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/flarum/flarum/archive/refs/tags/v2.0.0.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Dependencies (flarum/core pinned to the package version, the bundled extensions on 2.x, production)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
+      composer require --no-update --no-interaction "flarum/core:${{package.version}}"
+      composer update --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader
+      have=$(jq -r '.packages[] | select(.name == "flarum/core") | .version' composer.lock | sed 's/^v//')
+      [ "$have" = "${{package.version}}" ] || { echo "FATAL: flarum/core $have, want ${{package.version}}"; exit 1; }
+      composer check-platform-reqs --no-dev
+
+  - name: Lay out /opt/flarum and the init scripts
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/opt/flarum"
+      install -d "$d"
+      cp -a composer.json composer.lock flarum public vendor "$d/"
+      # public/index.php and the flarum console load site.php relative to the working directory: make it the file's
+      sed -i "s|require '../site.php';|require __DIR__.'/../site.php';|" "$d/public/index.php"
+      grep -qF "require __DIR__.'/../site.php';" "$d/public/index.php"
+      sed -i "s|require 'site.php';|require __DIR__.'/site.php';|" "$d/flarum"
+      grep -qF "require __DIR__.'/site.php';" "$d/flarum"
+      # the base path (config.php, extend.php), storage and the compiled assets live on the volume
+      cat > "$d/site.php" <<'PHP'
+      <?php
+      require __DIR__.'/vendor/autoload.php';
+
+      return Flarum\Foundation\Site::fromPaths([
+          'base' => '/var/lib/flarum',
+          'public' => __DIR__.'/public',
+          'storage' => '/var/lib/flarum/storage',
+          'vendor' => __DIR__.'/vendor',
+      ]);
+      PHP
+      rm -rf "$d/public/assets"
+      ln -s /var/lib/flarum/assets "$d/public/assets"
+      install -d "${{targets.destdir}}/usr/share/flarum"
+      cp extend.php "${{targets.destdir}}/usr/share/flarum/extend.php"
+      install -d "${{targets.destdir}}/usr/libexec"
+      cat > "${{targets.destdir}}/usr/libexec/flarum-init" <<'SH'
+      #!/bin/sh
+      # prepares the volume, installs or updates the forum (flarum-setup.php), then runs supervisord (php-fpm + nginx)
+      set -eu
+      V=/var/lib/flarum
+      for s in cache formatter less locale logs sessions tmp views; do mkdir -p "$V/storage/$s"; done
+      mkdir -p "$V/assets"
+      [ -f "$V/extend.php" ] || cp /usr/share/flarum/extend.php "$V/extend.php"
+      cd /opt/flarum
+      php /usr/libexec/flarum-setup.php
+      exec /usr/bin/supervisord -c /etc/flarum/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/flarum-init"
+      cat > "${{targets.destdir}}/usr/libexec/flarum-setup.php" <<'PHP'
+      <?php
+      // First start: `flarum install` from the FLARUM_* environment. Later starts: config.php follows the environment
+      // (URL and database), then migrations and assets.
+      $env = fn (string $k, string $d = '') => (($v = getenv($k)) === false || $v === '') ? $d : $v;
+      $driver = $env('FLARUM_DB_DRIVER', 'mysql');
+      $db = [
+          'driver' => $driver,
+          'host' => $env('FLARUM_DB_HOST', 'localhost'),
+          'port' => (int) $env('FLARUM_DB_PORT', $driver === 'pgsql' ? '5432' : '3306'),
+          'database' => $env('FLARUM_DB_NAME', $driver === 'sqlite' ? '/var/lib/flarum/flarum.sqlite' : 'flarum'),
+          'username' => $env('FLARUM_DB_USER', 'flarum'),
+          'password' => $env('FLARUM_DB_PASSWORD'),
+          'prefix' => $env('FLARUM_DB_PREFIX'),
+      ];
+      $url = rtrim($env('FLARUM_URL', 'http://localhost:8080'), '/');
+      $run = function (string $cmd): void {
+          passthru('php /opt/flarum/flarum '.$cmd, $rc);
+          if ($rc !== 0) { fwrite(STDERR, "flarum $cmd failed ($rc)\n"); exit(1); }
+      };
+      // an external database may still be starting: wait up to 2 minutes
+      if ($driver !== 'sqlite') {
+          $dsn = ($driver === 'pgsql' ? 'pgsql' : 'mysql').":host={$db['host']};port={$db['port']};dbname={$db['database']}";
+          for ($i = 0; ; $i++) {
+              try { new PDO($dsn, $db['username'], $db['password']); break; } catch (PDOException $e) {
+                  if ($i >= 60) { fwrite(STDERR, "the database did not answer: {$e->getMessage()}\n"); exit(1); }
+                  sleep(2);
+              }
+          }
+      } elseif (!file_exists($db['database'])) {
+          touch($db['database']);
+      }
+      $config = '/var/lib/flarum/config.php';
+      if (!file_exists($config)) {
+          $pass = $env('FLARUM_ADMIN_PASSWORD');
+          if (strlen($pass) < 8) { fwrite(STDERR, "FLARUM_ADMIN_PASSWORD must be at least 8 characters\n"); exit(1); }
+          $file = tempnam('/tmp', 'flarum-install');
+          file_put_contents($file, json_encode([
+              'debug' => false,
+              'baseUrl' => $url,
+              'databaseConfiguration' => $db,
+              'adminUser' => [
+                  'username' => $env('FLARUM_ADMIN_USERNAME', 'admin'),
+                  'password' => $pass,
+                  'email' => $env('FLARUM_ADMIN_EMAIL', 'admin@example.com'),
+              ],
+              // no sendmail in the image: mail goes to the log until it is set up in the admin panel
+              'settings' => ['forum_title' => $env('FLARUM_TITLE', 'Flarum'), 'mail_driver' => 'log'],
+          ]));
+          passthru('php /opt/flarum/flarum install --file='.escapeshellarg($file), $rc);
+          unlink($file);
+          if ($rc !== 0) { exit(1); }
+          exit(0);
+      }
+      $c = include $config;
+      $c['url'] = $url;
+      $c['debug'] = false;
+      $c['database'] = array_merge($c['database'] ?? [], $db);
+      file_put_contents($config, '<?php return '.var_export($c, true).";\n");
+      $run('migrate');
+      $run('assets:publish');
+      $run('cache:clear');
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/flarum.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /opt/flarum/public;
+          index index.php;
+          charset utf-8;
+          client_max_body_size 32M;
+          access_log off;
+
+          location ~ /\. { return 404; }
+          location = /favicon.ico { try_files $uri /index.php?$query_string; }
+          location / { try_files $uri $uri/ /index.php?$query_string; }
+          location = /index.php {
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_pass   127.0.0.1:9000;
+          }
+          # no other PHP file is executed, assets included
+          location ~ \.php$ { return 404; }
+          location ~* \.(css|js|jpg|jpeg|gif|png|webp|ico|svg|woff2?|ttf|eot|map)$ { expires 30d; access_log off; try_files $uri =404; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-flarum.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; FLARUM_* settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-flarum.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 50M
+      post_max_size = 50M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/flarum" "$d/etc/supervisor.d"
+      cat > "$d/etc/flarum/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /opt/flarum/public/index.php
+        test -L /opt/flarum/public/assets
+        php -m | grep -qi pdo_pgsql
+        php -m | grep -qi gd
+        php -r 'require "/opt/flarum/vendor/autoload.php"; exit(Flarum\Foundation\Application::VERSION === "${{package.version}}" ? 0 : 1);'
