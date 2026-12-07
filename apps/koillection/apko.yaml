@@ -1,0 +1,113 @@
+# Koillection runtime: supervisord runs php-fpm (127.0.0.1:9000), QuenchWorks' nginx (:8080) and the import and
+# scheduler Messenger consumers after /usr/libexec/koillection-init migrates, warms the cache, creates the JWT keypair
+# and the first admin (KOILLECTION_ADMIN_*). APP_SECRET, JWT_PASSPHRASE and DB_DRIVER/NAME/HOST/PORT/USER/PASSWORD/
+# VERSION are required (PostgreSQL or MySQL). var/, uploads and the keypair are on /var/lib/koillection (the volume).
+# Nonroot uid 1001, writable paths /tmp and /var/lib/koillection.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - supervisor
+    # supervisor needs a supervisor-config provider; docker-selenium-supervisor-config (4.44) also provides it and
+    # wins on version, so pin the real 4.3 line
+    - supervisor-config~4.3
+    - quench-nginx@local          # QuenchWorks' hardened nginx (from source), 8080/nonroot
+    - quench-koillection@local
+    - php-8.6
+    - php-8.6-fpm
+    - php-8.6-fpm-config
+    - php-8.6-config
+    - php-8.6-ctype
+    - php-8.6-ctype-config
+    - php-8.6-curl
+    - php-8.6-curl-config
+    - php-8.6-dom
+    - php-8.6-dom-config
+    - php-8.6-fileinfo
+    - php-8.6-fileinfo-config
+    - php-8.6-gd
+    - php-8.6-gd-config
+    - php-8.6-iconv
+    - php-8.6-iconv-config
+    - php-8.6-intl
+    - php-8.6-intl-config
+    - php-8.6-mbstring
+    - php-8.6-mbstring-config
+    - php-8.6-mysqlnd
+    - php-8.6-mysqlnd-config
+    - php-8.6-pdo
+    - php-8.6-pdo-config
+    - php-8.6-pdo_mysql
+    - php-8.6-pdo_mysql-config
+    - php-8.6-pdo_pgsql
+    - php-8.6-pdo_pgsql-config
+    - php-8.6-simplexml
+    - php-8.6-simplexml-config
+    - php-8.6-xml
+    - php-8.6-xml-config
+    - php-8.6-xmlwriter
+    - php-8.6-xmlwriter-config
+    - php-8.6-xmlreader
+    - php-8.6-xmlreader-config
+    - php-8.6-openssl
+    - php-8.6-openssl-config
+    - php-8.6-zip
+    - php-8.6-zip-config
+    - php-8.6-sodium
+    - php-8.6-sodium-config
+    - php-8.6-sockets
+    - php-8.6-sockets-config
+
+accounts:
+  groups:
+    - groupname: koillection
+      gid: 1001
+  users:
+    - username: koillection
+      uid: 1001
+      gid: 1001
+  run-as: 1001
+
+environment:
+  APP_ENV: prod
+
+entrypoint:
+  command: /usr/libexec/koillection-init
+
+work-dir: /opt/koillection
+
+paths:
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+  - path: /var/lib
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /var/lib/koillection
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-koillection"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"

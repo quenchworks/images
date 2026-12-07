@@ -1,0 +1,354 @@
+# Koillection from the release tag on Wolfi php-8.6-fpm + nginx (nginx comes from the sibling
+# quench-nginx package, installed by apko).
+package:
+  name: quench-koillection
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Koillection (collection manager) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - php-8.6
+      - php-8.6-config
+      - php-8.6-fpm
+      - php-8.6-fpm-config
+      - php-8.6-ctype
+      - php-8.6-ctype-config
+      - php-8.6-curl
+      - php-8.6-curl-config
+      - php-8.6-dom
+      - php-8.6-dom-config
+      - php-8.6-fileinfo
+      - php-8.6-fileinfo-config
+      - php-8.6-gd
+      - php-8.6-gd-config
+      - php-8.6-iconv
+      - php-8.6-iconv-config
+      - php-8.6-intl
+      - php-8.6-intl-config
+      - php-8.6-mbstring
+      - php-8.6-mbstring-config
+      - php-8.6-mysqlnd
+      - php-8.6-mysqlnd-config
+      - php-8.6-pdo
+      - php-8.6-pdo-config
+      - php-8.6-pdo_mysql
+      - php-8.6-pdo_mysql-config
+      - php-8.6-pdo_pgsql
+      - php-8.6-pdo_pgsql-config
+      - php-8.6-simplexml
+      - php-8.6-simplexml-config
+      - php-8.6-xml
+      - php-8.6-xml-config
+      - php-8.6-xmlwriter
+      - php-8.6-xmlwriter-config
+      - php-8.6-xmlreader
+      - php-8.6-xmlreader-config
+      - php-8.6-openssl
+      - php-8.6-openssl-config
+      - php-8.6-zip
+      - php-8.6-zip-config
+      - php-8.6-sodium
+      - php-8.6-sodium-config
+      - php-8.6-sockets
+      - php-8.6-sockets-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - nodejs-26
+      - php-8.6
+      - php-8.6-config
+      - php-8.6-ctype
+      - php-8.6-ctype-config
+      - php-8.6-curl
+      - php-8.6-curl-config
+      - php-8.6-dom
+      - php-8.6-dom-config
+      - php-8.6-fileinfo
+      - php-8.6-fileinfo-config
+      - php-8.6-gd
+      - php-8.6-gd-config
+      - php-8.6-iconv
+      - php-8.6-iconv-config
+      - php-8.6-intl
+      - php-8.6-intl-config
+      - php-8.6-mbstring
+      - php-8.6-mbstring-config
+      - php-8.6-mysqlnd
+      - php-8.6-mysqlnd-config
+      - php-8.6-pdo
+      - php-8.6-pdo-config
+      - php-8.6-pdo_mysql
+      - php-8.6-pdo_mysql-config
+      - php-8.6-pdo_pgsql
+      - php-8.6-pdo_pgsql-config
+      - php-8.6-simplexml
+      - php-8.6-simplexml-config
+      - php-8.6-xml
+      - php-8.6-xml-config
+      - php-8.6-xmlwriter
+      - php-8.6-xmlwriter-config
+      - php-8.6-xmlreader
+      - php-8.6-xmlreader-config
+      - php-8.6-openssl
+      - php-8.6-openssl-config
+      - php-8.6-zip
+      - php-8.6-zip-config
+      - php-8.6-sodium
+      - php-8.6-sodium-config
+      - php-8.6-sockets
+      - php-8.6-sockets-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/koillection/koillection/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Dependencies (composer, production, from the lock)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
+      composer check-platform-reqs --no-dev
+      composer install --no-dev --no-interaction --no-progress --no-scripts --classmap-authoritative
+      php vendor/symfony/intl/Resources/bin/compress
+      # PHP encrypts an exported private key with 3DES unless told otherwise, and OpenSSL 4's default provider has no
+      # DES ("digital envelope routines::unsupported"), so the JWT keypair command fails: encrypt with AES-256-CBC
+      f=vendor/lexik/jwt-authentication-bundle/Command/GenerateKeyPairCommand.php
+      sed -i 's|\\openssl_pkey_export($resource, $privateKey, $passphrase);|\\openssl_pkey_export($resource, $privateKey, $passphrase, ["encrypt_key_cipher" => \\OPENSSL_CIPHER_AES_256_CBC]);|' "$f"
+      grep -q 'encrypt_key_cipher" => \\OPENSSL_CIPHER_AES_256_CBC' "$f"
+
+  - name: Front end (translations for JavaScript, then vite with the repository's yarn release)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)"
+      # the console boots the kernel only; no database is contacted
+      export APP_ENV=prod APP_DEBUG=0 APP_SECRET=build-only-secret JWT_PASSPHRASE=build-only DB_DRIVER=pdo_pgsql \
+        DB_NAME=x DB_HOST=127.0.0.1 DB_PORT=5432 DB_USER=x DB_PASSWORD=x DB_VERSION=18
+      php bin/console app:translations:dump
+      php bin/console assets:install public --no-interaction
+      cd assets
+      # yarn 4 opens 50 registry connections at once by default; the build sandbox drops many of them
+      export YARN_NETWORK_CONCURRENCY=4 YARN_HTTP_RETRY=5 YARN_HTTP_TIMEOUT=120000 YARN_ENABLE_TELEMETRY=0
+      node .yarn/releases/yarn-4.19.0.cjs install --immutable
+      node .yarn/releases/yarn-4.19.0.cjs build
+      cd ..
+      test -f public/build/.vite/manifest.json || test -f public/build/manifest.json || test -f public/build/entrypoints.json
+      rm -rf var/cache
+
+  - name: Lay out /opt/koillection and the init scripts
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/opt/koillection"
+      install -d "$d"
+      cp -a bin composer.json composer.lock config migrations public src templates translations vendor symfony.lock "$d/"
+      # Symfony reads defaults from .env (real environment variables override it): upstream's, switched to prod with
+      # no secrets baked in
+      sed -e 's/^APP_ENV=.*/APP_ENV=prod/' -e 's/^APP_DEBUG=.*/APP_DEBUG=0/' -e 's/^APP_SECRET=.*/APP_SECRET=/' \
+        -e 's/^JWT_PASSPHRASE=.*/JWT_PASSPHRASE=/' -e 's/^DB_PASSWORD=.*/DB_PASSWORD=/' \
+        -e 's|^JWT_SECRET_KEY=.*|JWT_SECRET_KEY=/var/lib/koillection/jwt/private.pem|' \
+        -e 's|^JWT_PUBLIC_KEY=.*|JWT_PUBLIC_KEY=/var/lib/koillection/jwt/public.pem|' .env > "$d/.env"
+      grep -qx 'APP_ENV=prod' "$d/.env" && grep -qx 'APP_SECRET=' "$d/.env" && grep -qx 'DB_PASSWORD=' "$d/.env"
+      grep -qx 'JWT_SECRET_KEY=/var/lib/koillection/jwt/private.pem' "$d/.env"
+      # errors to stderr instead of var/log on the volume
+      sed -i '/^when@prod:/,$ s|path: "%kernel.logs_dir%/%kernel.environment%.log"|path: "php://stderr"|' "$d/config/packages/monolog.yaml"
+      sed -n '/^when@prod:/,$p' "$d/config/packages/monolog.yaml" | grep -q 'path: "php://stderr"'
+      ln -s /var/lib/koillection/var "$d/var"
+      rm -rf "$d/public/uploads"
+      ln -s /var/lib/koillection/uploads "$d/public/uploads"
+      install -d "${{targets.destdir}}/usr/libexec"
+      cat > "${{targets.destdir}}/usr/libexec/koillection-init" <<'SH'
+      #!/bin/sh
+      # prepares the volume, migrates the database, warms the cache, creates the JWT keypair and the first admin,
+      # then runs supervisord (php-fpm, nginx and the two Messenger consumers)
+      set -eu
+      for v in APP_SECRET JWT_PASSPHRASE DB_DRIVER DB_NAME DB_HOST DB_PORT DB_USER DB_PASSWORD DB_VERSION; do
+        eval "x=\${$v:-}"
+        [ -n "$x" ] || { echo "$v is not set" >&2; exit 1; }
+      done
+      mkdir -p /var/lib/koillection/var/cache /var/lib/koillection/var/log /var/lib/koillection/var/share \
+        /var/lib/koillection/uploads /var/lib/koillection/jwt
+      cd /opt/koillection
+      # the database may still be starting: wait up to 2 minutes
+      i=0
+      until php bin/console dbal:run-sql 'SELECT 1' >/dev/null 2>&1; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database did not answer" >&2; php bin/console dbal:run-sql 'SELECT 1' >&2 || true; exit 1; }
+        sleep 2
+      done
+      rm -rf /var/lib/koillection/var/cache/prod
+      php bin/console doctrine:migrations:migrate --no-interaction --allow-no-migration
+      php bin/console cache:warmup
+      php bin/console app:refresh-cached-values
+      php bin/console lexik:jwt:generate-keypair --skip-if-exists
+      php /usr/libexec/koillection-admin.php
+      exec /usr/bin/supervisord -c /etc/koillection/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/koillection-init"
+      cat > "${{targets.destdir}}/usr/libexec/koillection-admin.php" <<'PHP'
+      <?php
+      // Creates the first admin from KOILLECTION_ADMIN_USERNAME / _EMAIL / _PASSWORD while the database has no user.
+      // The entity listener hashes the password, as on upstream's first-connection page.
+      use App\Entity\User;
+      use App\Kernel;
+      use Symfony\Component\Dotenv\Dotenv;
+
+      require '/opt/koillection/vendor/autoload.php';
+      $name = getenv('KOILLECTION_ADMIN_USERNAME') ?: '';
+      $pass = getenv('KOILLECTION_ADMIN_PASSWORD') ?: '';
+      if ($name === '' && $pass === '') {
+          exit(0);
+      }
+      if (!preg_match('/^[a-z\d_]{2,32}$/i', $name)) {
+          fwrite(STDERR, "KOILLECTION_ADMIN_USERNAME must be 2 to 32 letters, digits or _\n");
+          exit(1);
+      }
+      if (strlen($pass) < 8) {
+          fwrite(STDERR, "KOILLECTION_ADMIN_PASSWORD must be at least 8 characters\n");
+          exit(1);
+      }
+      (new Dotenv())->bootEnv('/opt/koillection/.env');
+      $kernel = new Kernel($_SERVER['APP_ENV'] ?? 'prod', false);
+      $kernel->boot();
+      $em = $kernel->getContainer()->get('doctrine')->getManager();
+      if ($em->getRepository(User::class)->count([]) > 0) {
+          exit(0);
+      }
+      $user = new User();
+      $user->setUsername($name);
+      $user->setEmail(getenv('KOILLECTION_ADMIN_EMAIL') ?: $name . '@localhost.localdomain');
+      $user->setPlainPassword($pass);
+      $user->setTimezone(getenv('TZ') ?: 'UTC');
+      $user->setEnabled(true);
+      $user->addRole('ROLE_ADMIN');
+      $em->persist($user);
+      $em->flush();
+      fwrite(STDERR, "created the admin user $name\n");
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/koillection.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /opt/koillection/public;
+          index index.php;
+          charset utf-8;
+          client_max_body_size 64M;
+          access_log off;
+
+          location ~ /\. { return 404; }
+          location / { try_files $uri /index.php$is_args$args; }
+          location ~ ^/index\.php(/|$) {
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_split_path_info ^(.+\.php)(/.*)$;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_param  DOCUMENT_ROOT $document_root;
+              fastcgi_pass   127.0.0.1:9000;
+              internal;
+          }
+          # no other PHP file is executed, uploads included
+          location ~ \.php$ { return 404; }
+          location ~* \.(js|css|png|jpg|jpeg|webp|avif|gif|svg|ico|woff2?|ttf|eot|map)$ { expires 30d; access_log off; try_files $uri =404; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-koillection.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; APP_SECRET, the DB_* settings and the rest come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-koillection.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 512M
+      upload_max_filesize = 64M
+      post_max_size = 64M
+      max_execution_time = 300
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      INI
+
+  - name: supervisord (php-fpm, nginx and the Messenger consumers)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/koillection" "$d/etc/supervisor.d"
+      cat > "$d/etc/koillection/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      prog() {
+        n=$1; shift
+        printf '%s\n' "[program:$n]" "command=$*" 'directory=/opt/koillection' 'autostart=true' 'autorestart=true' \
+          'stopwaitsecs=120' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' 'stderr_logfile=/dev/stderr' \
+          'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/$n.conf"
+      }
+      prog php-fpm /usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf
+      prog nginx '/usr/bin/nginx -g "daemon off;"'
+      prog messenger-import /usr/bin/php /opt/koillection/bin/console messenger:consume import --time-limit=3600 --memory-limit=256M
+      prog messenger-scheduler /usr/bin/php /opt/koillection/bin/console messenger:consume scheduler_default --time-limit=3600 --memory-limit=256M
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /opt/koillection/public/index.php
+        test -L /opt/koillection/var
+        test -L /opt/koillection/public/uploads
+        test -d /opt/koillection/public/build
+        php -m | grep -qi pdo_pgsql
+        php -m | grep -qi pdo_mysql
+        php -r 'exit(PHP_VERSION_ID >= 80600 ? 0 : 1);'
