@@ -25,6 +25,13 @@ func gcAPI(method, url, token, body string) (int, string) {
 	return r.StatusCode, string(b)
 }
 
+// gcInit is the charts' init script (charts/quench/goatcounter): create the site and its superuser on
+// the first start, then keep the password in step with the Secret.
+const gcInit = `set -e
+goatcounter db show site -find "$GC_VHOST" >/dev/null 2>&1 ||
+  goatcounter db create site -createdb -vhost "$GC_VHOST" -user.email "$GC_EMAIL" -user.password "$GC_PASSWORD"
+goatcounter db update user -find "$GC_EMAIL" -password "$GC_PASSWORD"`
+
 func init() {
 	// On a read-only rootfs with goatcounter-data on a volume: `db create site` makes the database, a site
 	// and its user; an API token from `db create apitoken` is accepted and a wrong one refused; a pageview
@@ -44,8 +51,14 @@ func init() {
 			}
 			return out
 		}
-		cli("db", "create", "site", "-createdb", "-vhost", "stats.smoke.test",
-			"-user.email", "smoke@quench.test", "-user.password", "Smoke-Pass-2026")
+		// the chart's init script, run twice: the second run must find the site and only reset the password
+		for i := 0; i < 2; i++ {
+			env := []string{"-e", "GC_VHOST=stats.smoke.test", "-e", "GC_EMAIL=smoke@quench.test", "-e", "GC_PASSWORD=Smoke-Pass-2026", "--entrypoint", "/bin/sh"}
+			if out, rc := t.RunCode(append(append([]string{}, flags...), env...), "-c", gcInit); rc != 0 {
+				t.Fatalf("init script run %d failed (%d):\n%s", i+1, rc, out)
+			}
+		}
+		t.Contains(cli("db", "query", "select count(*) as n from sites"), "\n1", "one site after two init runs")
 		cli("db", "create", "apitoken", "-user", "1", "-name", "smoke", "-perm", "count")
 		token := ""
 		for _, l := range strings.Split(cli("db", "query", "select token from api_tokens"), "\n") {
@@ -82,6 +95,6 @@ func init() {
 		if c, _ := gcAPI("GET", base+"/api/v0/me", token, ""); c != http.StatusOK {
 			t.Fatalf("the token stopped working after a restart (%d)", c)
 		}
-		t.Logf("smoke test passed (goatcounter %s: read-only boot, site + user + API token from the CLI, wrong token refused, a pageview counted into hit_counts and kept across a restart; user %s)", t.Want, u)
+		t.Logf("smoke test passed (goatcounter %s: read-only boot, site + superuser from the chart's init script (run twice), API token from the CLI, wrong token refused, a pageview counted into hit_counts and kept across a restart; user %s)", t.Want, u)
 	})
 }
