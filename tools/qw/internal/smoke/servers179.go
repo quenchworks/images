@@ -28,7 +28,8 @@ func init() {
 			envOr("VALKEY_IMAGE", "ghcr.io/quenchworks/images/valkey:9.1.4"), "--requirepass", pw)
 		t.Cleanup(func() { docker("rm", "-f", kv) })
 		t.waitFor(90, 2*time.Second, db, "mysql never answered", func() bool {
-			_, err := docker("exec", db, "mysqladmin", "--socket=/run/mysqld/mysqld.sock", "-uroot", "-p"+pw, "ping")
+			// over TCP: the socket answers during first-start init, which runs with networking off
+			_, err := docker("exec", db, "mysqladmin", "--protocol=tcp", "-h127.0.0.1", "-uroot", "-p"+pw, "ping")
 			return err == nil
 		})
 		vol := t.Name("storage")
