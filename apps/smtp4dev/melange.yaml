@@ -1,0 +1,108 @@
+# smtp4dev from the release tag: the Vue client is built with vite into wwwroot, then dotnet publish of
+# Rnwood.Smtp4dev, self-contained for the build arch, into /app (upstream's layout). The SDK is Microsoft's
+# official tarball, checked against the sha512 Microsoft publishes.
+package:
+  name: quench-smtp4dev
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened smtp4dev, built from source on Wolfi"
+  copyright:
+    - license: BSD-3-Clause
+  dependencies:
+    runtime:
+      # loaded by the self-contained .NET runtime (dlopen, invisible to the SCA)
+      - ca-certificates-bundle
+      - glibc
+      - icu
+      - libgcc
+      - libstdc++
+      - zlib
+      - so:libssl.so.4
+      - so:libcrypto.so.4
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - icu
+      - libstdc++
+      - zlib
+      - openssl
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/rnwood/smtp4dev/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: .NET SDK
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64)  rid=linux-x64;   sha=__SDK_SHA_X64__ ;;
+        aarch64) rid=linux-arm64; sha=__SDK_SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL -o /tmp/sdk.tgz "https://builds.dotnet.microsoft.com/dotnet/Sdk/__SDK__/dotnet-sdk-__SDK__-$rid.tar.gz"
+      echo "$sha  /tmp/sdk.tgz" | sha512sum -c -
+      mkdir -p /opt/dotnet && tar -xzf /tmp/sdk.tgz -C /opt/dotnet && rm /tmp/sdk.tgz
+      echo "$rid" > /tmp/rid
+
+  - name: Client
+    runs: |
+      set -eu
+      cd Rnwood.Smtp4dev/ClientApp
+      # floors for libraries vite bundles into the browser client, where no scanner sees them: axios 1.13.6
+      # (fixed after 1.19.0), sanitize-html 2.17.7 (after 2.17.7), lodash and lodash-es 4.17.23 (after 4.17.23)
+      node -e '
+        const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json"));
+        p.devDependencies.axios = "1.22.0"; p.devDependencies["sanitize-html"] = "2.18.2";
+        p.overrides = { "lodash": "4.18.1", "lodash-es": "4.18.1" };
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2));'
+      npm install --no-audit --no-fund --ignore-scripts
+      for want in axios@1.22.0 sanitize-html@2.18.2 lodash@4.18.1 lodash-es@4.18.1; do
+        v=$(node -p "require('./node_modules/${want%@*}/package.json').version")
+        [ "$v" = "${want#*@}" ] || { echo "floor missing: $want (have $v)"; exit 1; }
+      done
+      npx vite build
+      test -f ../wwwroot/index.html
+      # source maps carry every bundled module's source; the UI does not need them
+      find ../wwwroot -name '*.map' -delete
+
+  - name: Publish
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
+      rid=$(cat /tmp/rid)
+      # NuGet floors: MailKit/MimeKit 4.15.1 (CVE-2026-41319, fixed in 4.16.0) and AngleSharp 1.4.0, pulled in by
+      # Html2Markdown (CVE-2026-54570, fixed in 1.5.0); each stays on its major
+      p=Rnwood.Smtp4dev/Rnwood.Smtp4dev.csproj
+      sed -i -e 's|Include="MailKit" Version="4.15.1"|Include="MailKit" Version="4.18.2"|' \
+        -e 's|Include="MimeKit" Version="4.15.1" />|Include="MimeKit" Version="4.18.2" />\n    <PackageReference Include="AngleSharp" Version="1.11.1" />|' "$p"
+      for want in 'MailKit" Version="4.18.2' 'MimeKit" Version="4.18.2' 'AngleSharp" Version="1.11.1'; do
+        grep -q "$want" "$p" || { echo "floor missing: $want"; exit 1; }
+      done
+      # SkipClientApp: the client is already in wwwroot; PublishRunNpm still copies it into the output
+      /opt/dotnet/dotnet publish Rnwood.Smtp4dev/Rnwood.Smtp4dev.csproj -c Release -r "$rid" --self-contained true \
+        -p:SkipClientApp=true -p:Version=${{package.version}} -p:InvariantGlobalization=false -p:DebugType=none \
+        -p:GenerateDocumentationFile=false -o "${{targets.destdir}}/app"
+      test -x "${{targets.destdir}}/app/Rnwood.Smtp4dev"
+      test -f "${{targets.destdir}}/app/wwwroot/index.html"
+      # LTTng tracing provider: optional (the runtime skips it when absent) and the only user of liblttng-ust
+      rm -f "${{targets.destdir}}/app/libcoreclrtraceptprovider.so"
+      # debug symbols
+      find "${{targets.destdir}}/app" -name '*.pdb' -delete
+
+test:
+  pipeline:
+    - runs: |
+        test -x /app/Rnwood.Smtp4dev

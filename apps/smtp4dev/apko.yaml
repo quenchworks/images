@@ -1,0 +1,60 @@
+# smtp4dev runtime: /app/Rnwood.Smtp4dev, web UI and API on :8080, SMTP on :2525, IMAP on :1143, POP3 on :1110
+# (unprivileged ports, the image runs as 1001; upstream's image listens on 80/25/143/110 as root).
+# Data (database.db, appsettings.json written by the settings dialog) lives in /smtp4dev, as upstream:
+# XDG_CONFIG_HOME=/ makes the app's data dir /smtp4dev. Mount a volume there to keep mail across restarts.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-smtp4dev@local
+
+accounts:
+  groups:
+    - groupname: smtp4dev
+      gid: 1001
+  users:
+    - username: smtp4dev
+      uid: 1001
+      gid: 1001
+      homedir: /smtp4dev
+  run-as: 1001
+
+paths:
+  - path: /smtp4dev
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  XDG_CONFIG_HOME: /
+  HOME: /smtp4dev
+  ServerOptions__Urls: "http://*:8080"
+  ServerOptions__Port: "2525"
+  ServerOptions__ImapPort: "1143"
+  ServerOptions__Pop3Port: "1110"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_USE_POLLING_FILE_WATCHER: "true"
+
+work-dir: /app
+
+entrypoint:
+  command: /app/Rnwood.Smtp4dev
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-smtp4dev"
+  org.opencontainers.image.licenses: "BSD-3-Clause"
+  org.opencontainers.image.version: "__VER__"
