@@ -32,7 +32,22 @@ pipeline:
       set -eu
       export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
       npm install -g --prefix "$HOME/pnpm" pnpm@__PNPM__
-      export PATH="$HOME/pnpm/bin:$PATH" FLEETBASE_HOST_MODULES=1 NODE_OPTIONS=--max-old-space-size=6144
+      # Node 23 removed the util.is* helpers that clean-css (via ember-cli) still calls; upstream builds on
+      # Node 22, which public Wolfi no longer ships. Build-time only: the image serves static files.
+      cat > "$HOME/util-is.cjs" <<'JS'
+      const u = require("util");
+      Object.assign(u, {
+        isArray: Array.isArray, isRegExp: (v) => v instanceof RegExp, isDate: (v) => v instanceof Date,
+        isError: (v) => v instanceof Error, isFunction: (v) => typeof v === "function",
+        isString: (v) => typeof v === "string", isNumber: (v) => typeof v === "number",
+        isBoolean: (v) => typeof v === "boolean", isSymbol: (v) => typeof v === "symbol",
+        isUndefined: (v) => v === undefined, isNull: (v) => v === null, isNullOrUndefined: (v) => v == null,
+        isObject: (v) => v !== null && typeof v === "object",
+        isPrimitive: (v) => v === null || (typeof v !== "object" && typeof v !== "function"),
+      });
+      JS
+      export PATH="$HOME/pnpm/bin:$PATH" FLEETBASE_HOST_MODULES=1 \
+        NODE_OPTIONS="--max-old-space-size=6144 --require $HOME/util-is.cjs"
       cd console
       pnpm install --frozen-lockfile
       pnpm build --environment production
