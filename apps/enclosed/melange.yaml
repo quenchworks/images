@@ -1,0 +1,67 @@
+# Enclosed from the release tag, laid out like upstream's image: /app/index.cjs (the esbuild server bundle) and
+# /app/public (the client build). The bundle carries its dependencies, so a scanner cannot see them: the floors go
+# into the lockfile and the build asserts the old versions are gone.
+package:
+  name: quench-enclosed
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Enclosed, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - nodejs-24
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/CorentinTh/enclosed/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" CI=true
+      npm install -g --prefix "$HOME/.npm-global" pnpm@9.15.0 --ignore-scripts
+      export PATH="$HOME/.npm-global/bin:$PATH"
+      # Floors inside each package's major: hono, @hono/node-server and h3/defu (unstorage) end up in the server
+      # bundle; fast-uri and ajv in the build toolchain.
+      node -e '
+        const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json"));
+        p.pnpm = { overrides: {
+          "hono": "^4.12.34", "@hono/node-server": "^1.19.18", "h3": "^1.15.9", "defu": "^6.1.5",
+          "fast-uri@3": "^3.1.9", "ajv@8": "^8.18.0", "ajv@6": "^6.14.0" } };
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");'
+      pnpm install --no-frozen-lockfile --ignore-scripts
+      # unocss fetches the Inter CSS from fonts.bunny.net at build to inline it, and fails the build when that fetch
+      # times out; the fonts load from bunny.net in the browser either way, so emit the @import instead
+      sed -i "s|provider: 'bunny',|provider: 'bunny',\n      inlineImports: false,|" packages/app-client/uno.config.ts
+      grep -q 'inlineImports: false' packages/app-client/uno.config.ts
+      # whole lockfile keys: h3@1.15.1 must not match the fixed h3@1.15.11
+      for old in hono@4.7.5 @hono/node-server@1.13.8 h3@1.15.1 defu@6.1.4 fast-uri@3.0.1 ajv@8.17.1 ajv@6.12.6; do
+        if grep -qE "^  '?${old}'?[:(]" pnpm-lock.yaml; then echo "floor not applied: $old"; exit 1; fi
+      done
+      pnpm --filter @enclosed/crypto run build
+      pnpm --filter @enclosed/lib run build
+      pnpm --filter @enclosed/app-client run build
+      pnpm --filter @enclosed/app-server run build:node
+      # the client stamps its package version (VITE_ENCLOSED_VERSION)
+      grep -rqF '"${{package.version}}"' packages/app-client/dist/assets
+      mkdir -p "${{targets.destdir}}/app"
+      cp packages/app-server/dist-node/index.cjs "${{targets.destdir}}/app/index.cjs"
+      cp -r packages/app-client/dist "${{targets.destdir}}/app/public"
+      cp LICENSE "${{targets.destdir}}/app/LICENSE"
