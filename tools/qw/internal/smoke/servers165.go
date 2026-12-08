@@ -32,7 +32,7 @@ func hexCommand(base, auth, cmd string) (int, map[string]any) {
 func init() {
 	// On a read-only rootfs: the server refuses to listen off loopback without HEXSTRIKE_API_TOKEN (the
 	// QuenchWorks patch); with one, /health is open, /api/command refuses a missing or wrong token and
-	// runs a shell command and a bundled tool (nuclei) with the right one; the MCP client starts.
+	// runs a shell command and a bundled tool (jq) with the right one; the MCP client starts.
 	register("hexstrike-ai", func(t *T) {
 		const base = "http://127.0.0.1:18888"
 		const token = "smoke-token-2026"
@@ -56,13 +56,13 @@ func init() {
 		if c, _ := hexCommand(base, "Bearer wrong-token", "echo hi"); c != http.StatusUnauthorized {
 			t.Fatalf("/api/command with a wrong token answered %d", c)
 		}
-		for cmd, want := range map[string]string{"echo quench-smoke-$((40+2))": "quench-smoke-42", "nuclei -version 2>&1": "Nuclei Engine Version"} {
+		for cmd, want := range map[string]string{"echo quench-smoke-$((40+2))": "quench-smoke-42", "jq --version": "jq-1."} {
 			c, res := hexCommand(base, "Bearer "+token, cmd)
 			stdout, _ := res["stdout"].(string)
 			if c != http.StatusOK || !strings.Contains(stdout, want) {
 				t.Fatalf("/api/command %q: %d %v\n%s", cmd, c, res, t.Logs(name))
 			}
 		}
-		t.Logf("smoke test passed (hexstrike-ai %s: refuses an unauthenticated non-loopback start, token required on /api/command, runs a shell command and nuclei through the API, MCP client starts; user %s)", t.Want, u)
+		t.Logf("smoke test passed (hexstrike-ai %s: refuses an unauthenticated non-loopback start, token required on /api/command, runs a shell command and a bundled tool through the API, MCP client starts; user %s)", t.Want, u)
 	})
 }
