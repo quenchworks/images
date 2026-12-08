@@ -68,6 +68,26 @@ pipeline:
       # the install also pulls musl variants of the platform packages; on this glibc image they only add so:libc.musl
       find "$d/node_modules" -maxdepth 2 -type d \( -name '*linuxmusl*' -o -name '*-musl' \) -prune -exec rm -rf {} +
       if find "$d/node_modules" -maxdepth 2 -type d \( -name '*linuxmusl*' -o -name '*-musl' \) | grep -q .; then exit 1; fi
+      # prebuilt packages ship binaries for every arch (the x86 package carried an aarch64 one, run 47955884678):
+      # keep only ELF files for this arch (e_machine 62 = x86_64, 183 = aarch64)
+      node -e '
+        const fs = require("fs"), path = require("path");
+        const want = { x64: 62, arm64: 183 }[process.arch];
+        let dropped = 0;
+        const walk = (dir) => {
+          for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            const f = path.join(dir, e.name);
+            if (e.isDirectory()) { walk(f); continue; }
+            if (!e.isFile()) continue;
+            const fd = fs.openSync(f, "r"), b = Buffer.alloc(20);
+            const n = fs.readSync(fd, b, 0, 20, 0); fs.closeSync(fd);
+            if (n < 20 || b.readUInt32BE(0) !== 0x7f454c46) continue;
+            if (b.readUInt16LE(18) !== want) { console.log("drop foreign-arch ELF", f); fs.rmSync(f); dropped++; }
+          }
+        };
+        walk(process.argv[1]);
+        console.log("dropped", dropped, "foreign-arch ELF files");
+      ' "$d"
       test -f "$d/apps/nextjs/server.js"
       test -f "$d/db/migrations/sqlite/migrate.cjs"
 
