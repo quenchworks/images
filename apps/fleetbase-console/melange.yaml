@@ -1,0 +1,79 @@
+# The Fleetbase console build (console/dist) under /opt/fleetbase-console with an nginx server block
+# on :4200. Only static files ship: no Node in the runtime.
+package:
+  name: quench-fleetbase-console
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Fleetbase console (static Ember app) for QuenchWorks nginx"
+  copyright:
+    - license: AGPL-3.0-or-later
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - npm
+      - git
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/fleetbase/fleetbase/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: pnpm install + ember build (production)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      npm install -g --prefix "$HOME/pnpm" pnpm@__PNPM__
+      export PATH="$HOME/pnpm/bin:$PATH" FLEETBASE_HOST_MODULES=1 NODE_OPTIONS=--max-old-space-size=6144
+      cd console
+      pnpm install --frozen-lockfile
+      pnpm build --environment production
+      test -f dist/index.html
+
+  - name: Lay out /opt/fleetbase-console + the nginx server block
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/opt/fleetbase-console" "$d/etc/nginx/conf.d"
+      cp -a console/dist/. "$d/opt/fleetbase-console/"
+      # the runtime config is mounted by the chart; the build's copy points at localhost
+      rm -f "$d/opt/fleetbase-console/fleetbase.config.json"
+      cat > "$d/etc/nginx/conf.d/fleetbase-console.conf" <<'NGINX'
+      server {
+          listen 4200;
+          listen [::]:4200;
+          server_name _;
+          root /opt/fleetbase-console;
+          access_log off;
+
+          gzip on;
+          gzip_comp_level 6;
+          gzip_min_length 1024;
+          gzip_vary on;
+          gzip_proxied any;
+          gzip_types text/css text/javascript application/javascript application/json image/svg+xml text/plain application/xml;
+
+          location / { try_files $uri $uri/ /index.html =404; }
+
+          # runtime config, never cached; without one the app falls back to its built-in defaults
+          location = /fleetbase.config.json {
+              default_type application/json;
+              add_header Cache-Control "no-cache, no-store, must-revalidate";
+              try_files /fleetbase.config.json @config_fallback;
+          }
+          location @config_fallback { return 200 '{}'; }
+      }
+      NGINX
+
+test:
+  pipeline:
+    - runs: |
+        test -f /opt/fleetbase-console/index.html
