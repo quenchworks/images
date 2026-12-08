@@ -1,0 +1,52 @@
+# The socket/ directory of the Fleetbase release under /opt/fleetbase-socket with its production
+# dependencies. ws and uuid are raised past their CVE fixes with npm overrides.
+package:
+  name: quench-fleetbase-socket
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Fleetbase socket server (SocketCluster), on Wolfi"
+  copyright:
+    - license: AGPL-3.0-or-later
+  dependencies:
+    runtime:
+      - nodejs-24
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/fleetbase/fleetbase/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - runs: |
+      set -eu
+      export HOME="$(mktemp -d)"
+      cd socket
+      # ws 8.22.0 and uuid 8.3.2 (via scc-broker-client > socketcluster-client) carry fixable
+      # advisories. uuid 11 still ships CommonJS, which socketcluster-client requires.
+      node -e '
+        const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json"));
+        p.overrides = { ...(p.overrides || {}), ws: "8.23.0", uuid: "11.1.1" };
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");'
+      npm install --omit=dev --ignore-scripts --no-audit --no-fund
+      for want in ws=8.23.0 uuid=11.1.1; do
+        n=${want%=*}
+        test "$(node -p "require('./node_modules/$n/package.json').version")" = "${want#*=}"
+      done
+      node -e 'require("uuid").v4(); require("socketcluster-server"); require("scc-broker-client")'
+      d="${{targets.destdir}}/opt/fleetbase-socket"
+      install -d "$d"
+      cp -a package.json server.js lib node_modules "$d/"
+      chmod -R a+rX "$d"

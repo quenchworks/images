@@ -255,6 +255,7 @@ var table = map[string]check{
 	"floci":                             {src: ghRel("floci-io/floci"), n: 3},
 	"fluent-bit":                        {src: ghRel("fluent/fluent-bit")},
 	"fluentd":                           {src: ghRel("fluent/fluentd"), lines: 2},
+	"fleetbase-socket":                  {src: ghRel("fleetbase/fleetbase"), n: 1},
 	"flux-helm-controller":              {src: ghRel("fluxcd/helm-controller"), n: 1},
 	"flux-image-automation-controller":  {src: ghRel("fluxcd/image-automation-controller"), n: 1},
 	"flux-image-reflector-controller":   {src: ghRel("fluxcd/image-reflector-controller"), n: 1},
