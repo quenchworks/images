@@ -1,0 +1,87 @@
+# Spoolman from the release tag: the legacy React client (client/dist) and the Svelte client
+# (client_v2/build) built with npm, then the app and its locked dependencies into a venv with uv.
+# The app reads pyproject.toml, alembic.ini, migrations and both clients relative to its working
+# directory, so the whole tree installs to /opt/spoolman. psycopg2 is built from source against
+# Wolfi libpq instead of psycopg2-binary, whose wheel bundles its own libpq and OpenSSL.
+package:
+  name: quench-spoolman
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Spoolman filament inventory, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - libpq-18
+      - python-3.14
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - npm
+      - postgresql-18-dev
+      - python-3.14
+      - python-3.14-dev
+      - uv
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Donkie/Spoolman/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Clients
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      # as upstream's release workflow: the legacy client gets the API path at build time,
+      # client_v2 resolves it from its base path
+      ( cd client && rm -f .env && echo "VITE_APIURL=/api/v1" > .env.production && npm ci --no-audit --no-fund && npm run build )
+      ( cd client_v2 && npm ci --no-audit --no-fund && npm run build )
+      test -s client/dist/index.html
+      test -s client_v2/build/index.html
+
+  - name: Python app
+    runs: |
+      set -eu
+      export UV_PYTHON=/usr/bin/python3.14 UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR="$(mktemp -d)" UV_LINK_MODE=copy
+      export UV_PROJECT_ENVIRONMENT=/opt/spoolman/.venv
+      # the data-dir mount warning shells out to `mount`, which the image does not ship: read the kernel's table instead
+      sed -i 's|mounts = subprocess.run("mount", check=True, stdout=subprocess.PIPE, text=True)  # noqa: S607|mounts = subprocess.CompletedProcess("mount", 0, Path("/proc/self/mounts").read_text())|' spoolman/env.py
+      grep -q 'Path("/proc/self/mounts")' spoolman/env.py
+      uv sync --frozen --no-dev --no-editable
+      py=/opt/spoolman/.venv/bin/python
+      # psycopg2 from source against Wolfi libpq instead of the binary wheel
+      v="$($py -c 'import importlib.metadata as m; print(m.version("psycopg2-binary"))')"
+      uv pip uninstall --python $py psycopg2-binary
+      uv pip install --python $py --no-binary psycopg2 "psycopg2==$v"
+      SPOOLMAN_DIR_DATA="$(mktemp -d)" $py -c 'import psycopg2, spoolman.main; print("psycopg2", psycopg2.__version__)'
+
+  - name: Install
+    runs: |
+      set -eu
+      o="${{targets.destdir}}/opt/spoolman"
+      install -d "$o/client" "$o/client_v2" "${{targets.destdir}}/data"
+      cp -a /opt/spoolman/.venv "$o/.venv"
+      cp -a spoolman migrations alembic.ini pyproject.toml README.md "$o/"
+      cp -a client/dist "$o/client/dist"
+      cp -a client_v2/build "$o/client_v2/build"
+      printf 'GIT_COMMIT=%s\nBUILD_DATE=%s\n' "$(echo __COMMIT__ | cut -c1-7)" "$(date -u -d @"${SOURCE_DATE_EPOCH:-0}" +%Y-%m-%dT%H:%M:%SZ)" > "$o/build.txt"
+      find "$o" -name __pycache__ -prune -exec rm -rf {} +
+      rm -f "$o/.venv/.lock"   # uv's environment lock, mode 666
+      grep -qx 'version = "${{package.version}}"' "$o/pyproject.toml"
+
+test:
+  pipeline:
+    - runs: |
+        cd /opt/spoolman && SPOOLMAN_DIR_DATA="$(mktemp -d)" .venv/bin/python -c "import psycopg2, spoolman.main"

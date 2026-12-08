@@ -1,0 +1,57 @@
+# Spoolman runtime: uvicorn on 8000, working directory /opt/spoolman (the app reads its
+# version, migrations and clients from there). Data (SQLite database, backups, logs) in /data:
+# mount a volume there. Database settings are SPOOLMAN_DB_* environment variables.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - libpq-18                  # before the app: libpq-19 (provider priority 19) would win so:libpq.so.5
+    - quench-spoolman@local
+
+accounts:
+  groups:
+    - groupname: spoolman
+      gid: 1001
+  users:
+    - username: spoolman
+      uid: 1001
+      gid: 1001
+      homedir: /data
+  run-as: 1001
+
+environment:
+  PATH: /opt/spoolman/.venv/bin:/usr/sbin:/sbin:/usr/bin:/bin
+  VIRTUAL_ENV: /opt/spoolman/.venv
+  PYTHONUNBUFFERED: "1"
+  HOME: /data
+  SPOOLMAN_DIR_DATA: /data
+
+work-dir: /opt/spoolman
+
+paths:
+  - path: /data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+entrypoint:
+  command: /opt/spoolman/.venv/bin/uvicorn spoolman.main:app --host 0.0.0.0 --port 8000
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-spoolman"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"
