@@ -1,0 +1,142 @@
+# Komodo Periphery from the release tag as upstream's aio.Dockerfile builds it, with the workspace version set to
+# the tag. Same lockfile floors as komodo-core (one workspace lock).
+package:
+  name: quench-komodo-periphery
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Komodo Periphery, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - bash          # default terminal command
+      - busybox
+      - docker-cli
+      - git           # repos and stack sources
+      - openssl       # periphery shells out to `openssl req` for its self-signed TLS cert
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - openssl-dev
+      - pkgconf
+      - git
+      - go-1.26       # docker-compose and docker-buildx from source
+      - rust-1.100    # edition 2024; upstream builds with 1.98
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/moghtech/komodo/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build periphery (cargo auditable)
+    runs: |
+      set -eu
+      export CARGO_HOME="$(mktemp -d)"
+      sed -i '/^\[workspace.package\]/,/^\[/ s/^version = "0.0.0"$/version = "${{package.version}}"/' Cargo.toml
+      grep -q '^version = "${{package.version}}"$' Cargo.toml
+      # aws-sdk-ec2 defaults to the "rustls" feature: the legacy hyper 0.14 client on rustls 0.21 (rustls-webpki 0.101,
+      # no fixed release). Spell out the other defaults; default-https-client is the rustls 0.23 client.
+      sed -i 's|^aws-config = "\(1\.[0-9.]*\)"$|aws-config = { version = "\1", default-features = false, features = ["default-https-client", "rt-tokio", "credentials-process", "sso"] }|; s|^aws-sdk-ec2 = "\(1\.[0-9.]*\)"$|aws-sdk-ec2 = { version = "\1", default-features = false, features = ["default-https-client", "rt-tokio"] }|' Cargo.toml
+      grep -q '^aws-config = { .*default-features = false' Cargo.toml
+      grep -q '^aws-sdk-ec2 = { .*default-features = false' Cargo.toml
+      # lockfile floors (same major/minor lines)
+      cargo update -p rustls@0.23.43 --precise 0.23.46
+      cargo update -p quinn-proto --precise 0.11.15
+      cargo update -p cookie --precise 0.18.3
+      # hickory-resolver must move with hickory-net and hickory-proto (same release train)
+      cargo update -p hickory-net -p hickory-proto -p hickory-resolver
+      grep -A1 '^name = "hickory-resolver"$' Cargo.lock | grep -qE 'version = "0\.26\.([2-9]|[1-9][0-9])"'
+      cargo update -p openssl --precise 0.10.80
+      cargo update -p serde_with --precise 3.21.0
+      cargo update -p cmov --precise 0.5.4
+      # mogh_logger 1.5 moves the OpenTelemetry family 0.31 -> 0.33 (opentelemetry_sdk unbounded allocation fixed in 0.32.1)
+      cargo update -p mogh_logger --precise 1.5.0
+      grep -A1 '^name = "opentelemetry_sdk"$' Cargo.lock | grep -qE 'version = "0\.(3[3-9]|[4-9][0-9])\.'
+      cargo auditable build --release --locked -p komodo_periphery
+      for b in periphery; do
+        install -Dm755 "target/release/$b" "${{targets.destdir}}/usr/bin/$b"
+        readelf -S "${{targets.destdir}}/usr/bin/$b" | grep -q '\.dep-v0'
+      done
+      readelf -d "${{targets.destdir}}/usr/bin/periphery" | grep -q 'libssl'
+      # --version prints the komodo_client crate version (2.3.3 in the 2.3.4 tag); the smoke checks /version instead
+      "${{targets.destdir}}/usr/bin/periphery" --version | grep -q "^periphery "
+      # the legacy client is really gone (rustls 0.21 no longer in the build graph)
+      if cargo tree -q -p komodo_periphery -i rustls@0.21.12 --target all >/dev/null 2>&1; then echo "rustls 0.21 still compiled in"; exit 1; fi
+
+  # Compose and buildx from source instead of Wolfi's apks (compose 5.8.1-r0 carried golang.org/x/net 0.60,
+  # buildx 0.39.1 links github.com/docker/docker v28 for one stdlib-only helper). Same recipe as coolify-helper.
+  - uses: git-checkout
+    with:
+      repository: https://github.com/docker/compose
+      tag: v5.8.1
+      expected-commit: 60046ef6022f64924562cb01806aaee0353ea5a1
+      destination: compose-src
+
+  - uses: git-checkout
+    with:
+      repository: https://github.com/docker/buildx
+      tag: v0.39.1
+      expected-commit: 334b63fe2bb0f0e89a8fd067704a0d113f57ec25
+      destination: buildx-src
+
+  - uses: git-checkout
+    with:
+      repository: https://github.com/moby/moby
+      tag: v28.5.2
+      expected-commit: 89c5e8fd66634b6128fc4c0e6f1236e2540e46e0
+      destination: docker-src
+
+  - name: Build docker-compose and docker-buildx from source
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local
+      export GOPATH="$(mktemp -d)" GOCACHE="$(mktemp -d)"
+      plugins="${{targets.destdir}}/usr/libexec/docker/cli-plugins"
+      install -d "$plugins"
+      # floors only: a module the tag already carries at or above the floor is left alone
+      floor() {
+        FLOOR="golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 golang.org/x/text@v0.43.0 golang.org/x/sys@v0.49.0 google.golang.org/grpc@v1.83.2 github.com/containerd/containerd/v2@v2.4.2 github.com/moby/go-archive@v0.3.0 github.com/klauspost/compress@v1.19.1"
+        # CVE-2026-128085 (otel 1.47.0): every otel module the build uses moves as one family
+        for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
+          FLOOR="$FLOOR $m"
+        done
+        for f in $FLOOR; do
+          have="$(go list -m -f "{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}" "${f%%@*}" 2>/dev/null || true)"
+          case "$have" in v[0-9]*) ;; *) continue ;; esac
+          [ "$have" = "${f#*@}" ] && continue
+          [ "$(printf '%s\n%s\n' "${have#v}" "${f#*@v}" | sort -V | head -1)" = "${have#v}" ] || continue
+          go mod edit -replace "${f%%@*}=${f}"
+        done
+        go mod tidy
+      }
+      (cd compose-src && floor && go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=v5.8.1" -o "$plugins/docker-compose" ./cmd)
+      "$plugins/docker-compose" version | grep -F v5.8.1
+      cd buildx-src
+      # drop github.com/docker/docker: buildx uses only its stdlib-only namesgenerator (and worker/label on older tags)
+      mkdir -p internal/namesgenerator internal/workerlabel
+      cp ../docker-src/pkg/namesgenerator/names-generator.go internal/namesgenerator/
+      cp ../docker-src/builder/builder-next/worker/label/label.go internal/workerlabel/
+      find . -name '*.go' -type f -exec sed -i \
+        -e 's|github.com/docker/docker/pkg/namesgenerator|github.com/docker/buildx/internal/namesgenerator|g' \
+        -e 's|github.com/docker/docker/builder/builder-next/worker/label|github.com/docker/buildx/internal/workerlabel|g' {} +
+      floor
+      if grep -qE '^\s*github\.com/docker/docker ' go.mod; then echo "github.com/docker/docker still in buildx go.mod"; exit 1; fi
+      go build -trimpath -ldflags "-s -w -X github.com/docker/buildx/version.Version=v0.39.1" -o "$plugins/docker-buildx" ./cmd/buildx
+      "$plugins/docker-buildx" version | grep -F v0.39.1
+
+test:
+  pipeline:
+    - runs: |
+        periphery --version

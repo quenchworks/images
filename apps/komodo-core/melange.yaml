@@ -1,0 +1,120 @@
+# Komodo Core from the release tag as upstream's aio.Dockerfile builds it: core + km with the workspace version
+# set to the tag, the UI from ui/ linked to client/core/ts, the default config at /config/.default.config.toml.
+package:
+  name: quench-komodo-core
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Komodo Core, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - git           # repos and resource syncs
+      - libssl3
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - curl
+      - nodejs-24
+      - npm
+      - openssl-dev
+      - pkgconf
+      - rust-1.100    # edition 2024; upstream builds with 1.98
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/moghtech/komodo/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build core and km (cargo auditable)
+    runs: |
+      set -eu
+      export CARGO_HOME="$(mktemp -d)"
+      sed -i '/^\[workspace.package\]/,/^\[/ s/^version = "0.0.0"$/version = "${{package.version}}"/' Cargo.toml
+      grep -q '^version = "${{package.version}}"$' Cargo.toml
+      # aws-sdk-ec2 defaults to the "rustls" feature: the legacy hyper 0.14 client on rustls 0.21 (rustls-webpki 0.101,
+      # no fixed release). Spell out the other defaults; default-https-client is the rustls 0.23 client.
+      sed -i 's|^aws-config = "\(1\.[0-9.]*\)"$|aws-config = { version = "\1", default-features = false, features = ["default-https-client", "rt-tokio", "credentials-process", "sso"] }|; s|^aws-sdk-ec2 = "\(1\.[0-9.]*\)"$|aws-sdk-ec2 = { version = "\1", default-features = false, features = ["default-https-client", "rt-tokio"] }|' Cargo.toml
+      grep -q '^aws-config = { .*default-features = false' Cargo.toml
+      grep -q '^aws-sdk-ec2 = { .*default-features = false' Cargo.toml
+      # lockfile floors (same major/minor lines)
+      cargo update -p rustls@0.23.43 --precise 0.23.46
+      cargo update -p quinn-proto --precise 0.11.15
+      cargo update -p cookie --precise 0.18.3
+      # hickory-resolver must move with hickory-net and hickory-proto (same release train)
+      cargo update -p hickory-net -p hickory-proto -p hickory-resolver
+      grep -A1 '^name = "hickory-resolver"$' Cargo.lock | grep -qE 'version = "0\.26\.([2-9]|[1-9][0-9])"'
+      cargo update -p openssl --precise 0.10.80
+      cargo update -p serde_with --precise 3.21.0
+      cargo update -p cmov --precise 0.5.4
+      # mogh_logger 1.5 moves the OpenTelemetry family 0.31 -> 0.33 (opentelemetry_sdk unbounded allocation fixed in 0.32.1)
+      cargo update -p mogh_logger --precise 1.5.0
+      grep -A1 '^name = "opentelemetry_sdk"$' Cargo.lock | grep -qE 'version = "0\.(3[3-9]|[4-9][0-9])\.'
+      cargo auditable build --release --locked -p komodo_core -p komodo_cli
+      for b in core km; do
+        install -Dm755 "target/release/$b" "${{targets.destdir}}/usr/bin/$b"
+        readelf -S "${{targets.destdir}}/usr/bin/$b" | grep -q '\.dep-v0'
+      done
+      readelf -d "${{targets.destdir}}/usr/bin/core" | grep -q 'libssl'
+      # the legacy client is really gone (rustls 0.21 no longer in the build graph)
+      if cargo tree -q -p komodo_core -i rustls@0.21.12 --target all >/dev/null 2>&1; then echo "rustls 0.21 still compiled in"; exit 1; fi
+
+  - name: Build the UI (yarn)
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" CI=true
+      npm install -g --prefix "$HOME/.g" yarn@1.22.22
+      export PATH="$HOME/.g/bin:$PATH"
+      ( cd client/core/ts && yarn install --frozen-lockfile && yarn build && yarn link )
+      cd ui
+      # floors for the bundled runtime libraries and build tooling (newest patch of each locked line)
+      node -e '
+        const f="package.json", p=JSON.parse(require("fs").readFileSync(f));
+        p.resolutions=Object.assign(p.resolutions||{}, {"dompurify":"3.4.18","nanoid":"3.3.20","postcss":"8.5.34",
+          "react-router":"7.18.7","react-router-dom":"7.18.7","sanitize-html":"2.18.2","shell-quote":"1.12.0",
+          "source-map-js":"1.2.4","yaml":"2.8.4"});
+        require("fs").writeFileSync(f, JSON.stringify(p,null,2));'
+      yarn link komodo_client
+      yarn install --non-interactive
+      grep -A1 '^dompurify@' yarn.lock | grep -q 'version "3.4.18"'
+      yarn build
+      test -f dist/index.html
+      install -d "${{targets.destdir}}/app"
+      cp -r dist "${{targets.destdir}}/app/ui"
+
+  - name: Deno for Actions (official release binary)
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64) sum=__DENO_SHA256_X86_64__ ;;
+        aarch64) sum=__DENO_SHA256_AARCH64__ ;;
+      esac
+      d="$(mktemp -d)"
+      curl -fsSL -o "$d/deno.zip" "https://github.com/denoland/deno/releases/download/v__DENO__/deno-$(uname -m)-unknown-linux-gnu.zip"
+      echo "$sum  $d/deno.zip" | sha256sum -c -
+      unzip -q "$d/deno.zip" -d "$d"
+      install -Dm755 "$d/deno" "${{targets.destdir}}/usr/bin/deno"
+      "${{targets.destdir}}/usr/bin/deno" --version | grep -F "deno __DENO__"
+      rm -rf "$d"
+
+  - name: Config and runtime directories
+    runs: |
+      set -eu
+      install -Dm644 config/core.config.toml "${{targets.destdir}}/config/.default.config.toml"
+
+test:
+  pipeline:
+    - runs: |
+        km --version
