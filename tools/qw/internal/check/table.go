@@ -651,6 +651,16 @@ var table = map[string]check{
 				return strings.TrimLeft(common.Str(common.Path(r, "tag_name")), "v")
 			})
 		})},
+	"glitchtip": {src: jsonList("https://gitlab.com/api/v4/projects/glitchtip%2Fglitchtip-backend/repository/tags?per_page=40",
+		func(d any) []string {
+			return common.Each(d, func(r any) string {
+				v := strings.TrimLeft(common.Str(common.Path(r, "name")), "v")
+				if strings.Contains(v, "rc") || strings.Contains(v, "-") {
+					return ""
+				}
+				return v
+			})
+		}), n: 1},
 	"gitlab-shell": {src: jsonList("https://gitlab.com/api/v4/projects/gitlab-org%2Fgitlab-shell/repository/tags?per_page=40",
 		func(d any) []string {
 			return common.Each(d, func(r any) string { return strings.TrimLeft(common.Str(common.Path(r, "name")), "v") })

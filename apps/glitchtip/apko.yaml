@@ -1,0 +1,59 @@
+# Assembles the GlitchTip image: Wolfi python-3.14, nonroot uid 1001, upstream's layout under /code.
+# bin/start.sh migrates (SKIP_INIT=true skips it) and starts granian on 8000; the same process runs the task
+# worker and the scheduler. Uploads (debug files, source maps) live in /code/uploads, which should be a volume.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - libpq-18             # before the app: libpq-19 (provider priority 19) would win so:libpq.so.5
+    - quench-glitchtip@local
+
+accounts:
+  groups:
+    - groupname: glitchtip
+      gid: 1001
+  users:
+    - username: glitchtip
+      uid: 1001
+      gid: 1001
+      homedir: /code
+  run-as: 1001
+
+paths:
+  - path: /code/uploads
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  VIRTUAL_ENV: /code/.venv
+  PATH: /code/.venv/bin:/usr/sbin:/sbin:/usr/bin:/bin
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PORT: "8000"
+  DUCKDB_EXTENSION_DIRECTORY: /tmp/duckdb
+  GLITCHTIP_VERSION: "__VER__"
+
+work-dir: /code
+
+# CMD only, like upstream: `docker run <image> python manage.py ...` runs one-off commands
+cmd: /bin/sh /code/bin/start.sh
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-glitchtip"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"
