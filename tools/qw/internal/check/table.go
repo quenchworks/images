@@ -188,6 +188,7 @@ var table = map[string]check{
 	"chhoto-url":                        {src: ghRel("SinTan1729/chhoto-url"), n: 1},
 	"donetick":                          {src: ghRel("donetick/donetick"), n: 1},
 	"apprise-api":                       {src: ghRel("caronc/apprise-api"), n: 1},
+	"appsmith":                          {src: ghRel("appsmithorg/appsmith"), n: 1},
 	"zipline":                           {src: ghRel("diced/zipline"), n: 1},
 	"silverbullet":                      {src: ghRel("silverbulletmd/silverbullet"), n: 1},
 	"flatnotes":                         {src: ghRel("dullage/flatnotes"), n: 1},

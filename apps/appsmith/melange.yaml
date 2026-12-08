@@ -1,0 +1,207 @@
+# Appsmith CE from the release tag: the Maven server and plugins, the esbuild RTS bundle, and
+# upstream's static editor from its image layer. Files land under /opt/appsmith as upstream's
+# image has them, since caddy-reconfigure.mjs reads them from there.
+package:
+  name: quench-appsmith
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Appsmith CE, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - git
+      - nodejs-24
+      - openjdk-25-default-jvm
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - go-1.27
+      - maven-3.9
+      - nodejs-24
+      - npm
+      - openjdk-25-default-jdk
+      - python3
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/appsmithorg/appsmith/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Server
+    runs: |
+      set -eu
+      export JAVA_HOME=/usr/lib/jvm/java-25-openjdk PATH="/usr/lib/jvm/java-25-openjdk/bin:$PATH"
+      export MAVEN_OPTS="-Xmx3g"
+      cd app/server
+      # Maven Central rate-limits CI runners; Google's mirror serves the same artifacts
+      mkdir -p /tmp/m2
+      cat > /tmp/m2/settings.xml <<'XML'
+      <settings><mirrors><mirror><id>gcs</id><mirrorOf>central</mirrorOf>
+      <url>https://maven-central.storage-download.googleapis.com/maven2</url></mirror></mirrors></settings>
+      XML
+      # the Databricks plugin bundles Simba's driver with old netty, log4j, guava and nimbus inside
+      sed -i '/<module>databricksPlugin<\/module>/d' appsmith-plugins/pom.xml
+      # floors the parent does not manage
+      sed -i 's|<version>1.43.0</version>|<version>1.67.0</version>|' appsmith-server/pom.xml
+      grep -q '<version>1.67.0</version>' appsmith-server/pom.xml
+      sed -i 's|<version>20231013</version>|<version>20260719</version>|; s|<version>20240303</version>|<version>20260719</version>|' \
+        appsmith-interfaces/pom.xml
+      python3 - <<'PY'
+      import re
+      p = "pom.xml"
+      s = open(p).read()
+      dm = "".join(
+          f"<dependency><groupId>{g}</groupId><artifactId>{a}</artifactId><version>{v}</version></dependency>"
+          for g, a, v in [
+              ("com.google.guava", "guava", "33.7.2-jre"),
+              ("io.vertx", "vertx-core", "4.5.27"),
+              ("org.json", "json", "20260719"),
+          ])
+      s, n = re.subn(r"(<dependencyManagement>\s*<dependencies>)", r"\1" + dm, s, count=1)
+      assert n == 1
+      open(p, "w").write(s)
+      # graphql-java 21.5 shades guava 32.1.2 (CVE-2026-102554); 26.2 shades 33.8.0 and keeps
+      # new Parser().parseDocument(String), the only API Appsmith uses
+      for p in ["appsmith-server/pom.xml", "appsmith-plugins/graphqlPlugin/pom.xml"]:
+          s = open(p).read()
+          s, n = re.subn(r"(<artifactId>graphql-java</artifactId>\s*<version>)21\.5(</version>)", r"\g<1>26.2\2", s)
+          assert n == 1, p
+          open(p, "w").write(s)
+      # sshj 0.35.0 brings bcpkix-jdk15on 1.70 (a dead line); the jdk18on build matches bcprov 1.85
+      p = "appsmith-interfaces/pom.xml"
+      s = open(p).read()
+      ex = "<exclusion><groupId>org.bouncycastle</groupId><artifactId>bcpkix-jdk15on</artifactId></exclusion>"
+      s, n = re.subn(r"(<artifactId>sshj</artifactId>\s*<version>[^<]+</version>\s*<exclusions>)", r"\1" + ex, s)
+      assert n == 1
+      s, n = re.subn(r"(<artifactId>bcprov-jdk18on</artifactId>\s*<version>([^<]+)</version>\s*<scope>compile</scope>\s*</dependency>)",
+          r"\1<dependency><groupId>org.bouncycastle</groupId><artifactId>bcpkix-jdk18on</artifactId><version>\2</version></dependency>", s)
+      assert n == 1
+      open(p, "w").write(s)
+      PY
+      node scripts/check-field-constants.mjs
+      # Stamp the release (upstream CI does too); a 1.0-SNAPSHOT jar matches advisories fixed in 1.99/2.0.
+      # No "v": Trivy orders v2.7.3 below 1.99.
+      mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo versions:set \
+        -DnewVersion=__VER__ -DgenerateBackupPoms=false -DprocessAllModules=true
+      mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo package -DskipTests \
+        -Dspotless.check.skip -Dspotless.apply.skip \
+        -Djackson-bom.version=2.18.11 -Dlog4j2.version=2.25.5 -Dhttpclient5.version=5.6.3
+      d="${{targets.destdir}}/opt/appsmith/server/mongo"
+      mkdir -p "$d/plugins"
+      cp appsmith-server/target/server-*.jar "$d/server.jar"
+      for j in appsmith-plugins/*/target/*.jar; do
+        case "$j" in */original-*) continue ;; esac
+        cp "$j" "$d/plugins/"
+      done
+      ls "$d/plugins" | grep -qi postgres
+
+  - name: RTS
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" CYPRESS_INSTALL_BINARY=0 HUSKY=0
+      cd app/client
+      # RTS imports @shared/dsl and its deps through the root workspace (hoisting), so a focused
+      # install cannot resolve them. Full install, no lifecycle scripts: esbuild bundles
+      # everything into dist/bundle and node_modules never ships.
+      node .yarn/releases/yarn-3.5.1.cjs install --immutable --mode=skip-build
+      cd packages/rts
+      node build.js
+      d="${{targets.destdir}}/opt/appsmith/rts"
+      mkdir -p "$d"
+      cp -a dist/bundle "$d/bundle"
+      test -s "$d/bundle/server.js"
+
+  - name: Caddy
+    # Wolfi's caddy is 2.11.4; the same from-source build and floors as apps/caddy (keep in step)
+    runs: |
+      set -eu
+      mkdir caddy-src && cd caddy-src
+      curl -fsSL -o ../caddy.tgz https://github.com/caddyserver/caddy/releases/download/v__CADDY__/caddy___CADDY___buildable-artifact.tar.gz
+      echo "__CADDY_SHA256__  ../caddy.tgz" | sha256sum -c -
+      tar -xzf ../caddy.tgz && rm ../caddy.tgz
+      export CGO_ENABLED=0
+      export GOTOOLCHAIN=local
+      # Only the x/net floor below: 2.11.7's go.mod already requires more than every floor the 2.11.4
+      # recipe raised (otel 1.46 family, x/net 0.59, x/crypto 0.57, grpc 1.83.2, cel.dev/cel-go
+      # 0.32). Floating below a requirement makes `go get` DOWNGRADE caddy itself to a release
+      # that accepts it (2026-10-04: the build vendored 2.11.4's cmd/main.go and failed on
+      # memlimit.SetGoMemLimitWithOpts). Re-add a float only for a module the scan flags, and
+      # only above what go.mod already requires.
+      # 0-CVE floor (raise only below it): x/net v0.60.0 closes CVE-2026-78659 and its siblings.
+      # go-jose/v3 has no fixed release (CVE-2026-116587, -116585, -116586; fixed in v4 4.1.6 only).
+      # caddypki reaches it through smallstep/certificates v0.30.2 -> go.step.sm/crypto/jose.
+      # crypto v0.92.0 is on v4, and certificates master 0d8a80647845 (2026-11-10) is the first
+      # code that builds against it; no certificates release has it yet. Replace the pseudo-version
+      # with v0.30.3 or later once smallstep tags it.
+      FLOOR="golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 github.com/moby/sys/user@v0.4.1 golang.org/x/net@v0.62.0 github.com/go-jose/go-jose/v4@v4.1.6 github.com/go-chi/chi/v5@v5.4.0 go.step.sm/crypto@v0.92.0 github.com/smallstep/certificates@v0.30.3-0.20261110092624-0d8a80647845"
+      # CVE-2026-128085 (otel 1.47.0): floor every otel v1 module the build uses, as one family
+      for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
+        FLOOR="$FLOOR $m"
+      done
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      need=""
+      for mv in $FLOOR; do
+        have="$(GOFLAGS=-mod=mod go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        vlt "$have" "${mv#*@}" && need="$need $mv"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || { GOFLAGS=-mod=mod go get $need; GOFLAGS=-mod=mod go mod tidy; }
+      GOFLAGS=-mod=mod go mod tidy
+      GOFLAGS=-mod=mod go mod vendor
+      export GOFLAGS=-mod=vendor
+      # Stamp the version so `caddy version` reports the pinned release even if
+      # build-info extraction ever changes. CustomVersion is Caddy's documented
+      # override hook (caddy.go).
+      LDFLAGS="-s -w \
+        -X github.com/caddyserver/caddy/v2.CustomVersion=v__CADDY__"
+      go build -trimpath -ldflags "${LDFLAGS}" \
+        -installsuffix nocgo \
+        -o "${{targets.destdir}}/usr/bin/caddy" .
+      cd .. && rm -rf caddy-src
+      if go version -m "${{targets.destdir}}/usr/bin/caddy" | grep -q 'go-jose/go-jose/v3'; then
+        echo "go-jose/v3 is still linked into caddy"; exit 1
+      fi
+
+  - name: Editor
+    runs: |
+      set -eu
+      # upstream's own editor build for this tag, one image layer, verified by its digest
+      tok="$(curl -fsS 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:appsmith/appsmith-ce:pull' \
+        | sed -n 's/.*"token":"\([^"]*\)".*/\1/p')"
+      curl -fsSL -H "Authorization: Bearer $tok" -o /tmp/editor.tgz \
+        https://registry-1.docker.io/v2/appsmith/appsmith-ce/blobs/__EDITOR__
+      echo "__EDITOR__  /tmp/editor.tgz" | sed 's/^sha256://' | sha256sum -c -
+      mkdir -p /tmp/editor
+      tar -xzf /tmp/editor.tgz -C /tmp/editor
+      cp -a /tmp/editor/opt/appsmith/editor "${{targets.destdir}}/opt/appsmith/editor"
+      test -s "${{targets.destdir}}/opt/appsmith/editor/index.html"
+
+  - name: Runtime files
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/opt/appsmith"
+      cp deploy/docker/fs/opt/appsmith/caddy-reconfigure.mjs "$d/"
+      cp deploy/docker/fs/opt/appsmith/templates/loading.html "$d/loading.html"
+      printf '{"version":"v%s","commitSha":"","imageBuiltAt":""}\n' "${{package.version}}" > "$d/info.json"
+      install -m 0644 quench_start.mjs "$d/quench_start.mjs"
+
+test:
+  pipeline:
+    - runs: |
+        test -s /opt/appsmith/server/mongo/server.jar
+        test -s /opt/appsmith/rts/bundle/server.js
+        test -s /opt/appsmith/editor/index.html
