@@ -69,7 +69,8 @@ pipeline:
       find "$d/node_modules" -maxdepth 2 -type d \( -name '*linuxmusl*' -o -name '*-musl' \) -prune -exec rm -rf {} +
       if find "$d/node_modules" -maxdepth 2 -type d \( -name '*linuxmusl*' -o -name '*-musl' \) | grep -q .; then exit 1; fi
       # prebuilt packages ship binaries for every arch (the x86 package carried an aarch64 one, run 47955884678):
-      # keep only ELF files for this arch (e_machine 62 = x86_64, 183 = aarch64)
+      # keep only glibc ELF files for this arch (e_machine 62 = x86_64, 183 = aarch64); musl builds nested below the
+      # directory-name filter above still needed so:libc.musl (run 47957412724)
       node -e '
         const fs = require("fs"), path = require("path");
         const want = { x64: 62, arm64: 183 }[process.arch];
@@ -82,7 +83,9 @@ pipeline:
             const fd = fs.openSync(f, "r"), b = Buffer.alloc(20);
             const n = fs.readSync(fd, b, 0, 20, 0); fs.closeSync(fd);
             if (n < 20 || b.readUInt32BE(0) !== 0x7f454c46) continue;
-            if (b.readUInt16LE(18) !== want) { console.log("drop foreign-arch ELF", f); fs.rmSync(f); dropped++; }
+            if (b.readUInt16LE(18) !== want || fs.readFileSync(f).includes("libc.musl-")) {
+              console.log("drop foreign-arch or musl ELF", f); fs.rmSync(f); dropped++;
+            }
           }
         };
         walk(process.argv[1]);
