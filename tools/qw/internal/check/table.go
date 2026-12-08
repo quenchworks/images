@@ -124,6 +124,7 @@ var table = map[string]check{
 	"arcane":                            {src: ghRel("getarcaneapp/arcane"), n: 1},
 	"komodo-core":                       {src: ghRel("moghtech/komodo"), n: 1},
 	"komodo-periphery":                  {src: ghRel("moghtech/komodo"), n: 1},
+	"ryot":                              {src: ghRel("IgnisDa/ryot"), n: 1},
 	"dragonfly":                         {src: ghRel("dragonflydb/dragonfly")},
 	"dragonfly-operator":                {src: ghRel("dragonflydb/dragonfly-operator"), n: 1},
 	"opensearch-operator":               {src: ghRel("opensearch-project/opensearch-k8s-operator"), n: 1},

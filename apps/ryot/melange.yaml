@@ -1,0 +1,191 @@
+# Ryot from the release tag as upstream's Dockerfile and CI build it: the email templates (@ryot/transactional)
+# first, because the backend embeds them; the backend with cargo auditable; the frontend with its production
+# dependencies only. Upstream runs backend, frontend and Caddy under npm `concurrently`; launch.mjs runs the first
+# two and serves Caddy's routes itself.
+package:
+  name: quench-ryot
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Ryot, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - nodejs-24
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - cmake         # aws-lc-sys (rustls' crypto provider)
+      - nodejs-24
+      - perl
+      - rust-1.100
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/IgnisDa/ryot/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Lockfile floors
+    runs: |
+      set -eu
+      # aws-sdk-s3's default "rustls" feature pulls the legacy hyper 0.14 client on rustls 0.21 / webpki 0.101;
+      # the default HTTPS client stays.
+      # 1.163.0: aws-smithy-json 0.62.5 (CVE-2026-18140) needs a newer smithy runtime, which needs serde 1.0.229.
+      sed -i 's|^aws-sdk-s3 = { version = "=1.123.0", features = \["behavior-version-latest"\] }|aws-sdk-s3 = { version = "=1.163.0", default-features = false, features = ["behavior-version-latest", "sigv4a", "http-1x", "default-https-client", "rt-tokio"] }|' Cargo.toml
+      grep -q 'aws-sdk-s3 = { version = "=1.163.0", default-features = false' Cargo.toml
+      sed -i 's|^serde = { version = "=1.0.228"|serde = { version = "=1.0.229"|' Cargo.toml
+      sed -i 's|^rand = "=0.9.2"|rand = "=0.9.3"|' Cargo.toml && grep -q '^rand = "=0.9.3"' Cargo.toml
+      grep -q '^serde = { version = "=1.0.229"' Cargo.toml
+      sed -i 's|^zip = "=7.4.0"|zip = "=9.0.5"|; s|^lettre = { version = "=0.11.19"|lettre = { version = "=0.11.22"|; s|^serde_with = { version = "=3.16.1"|serde_with = { version = "=3.21.0"|' Cargo.toml
+      # zip 9 needs digest 0.11 final; argon2 0.6.0-rc.2 needs a digest rc: argon2 0.6.0, whose hash_password
+      # makes the salt itself
+      sed -i 's|^argon2 = { version = "=0.6.0-rc.2"|argon2 = { version = "=0.6.0"|' Cargo.toml
+      grep -q '^zip = "=9.0.5"' Cargo.toml && grep -q '^argon2 = { version = "=0.6.0"' Cargo.toml
+      cargo update -q -p zip -p lettre -p serde_with -p argon2
+      cargo update -q $(grep -oE '^name = "aws-[a-z0-9-]+"' Cargo.lock | cut -d'"' -f2 | sort -u | sed 's/^/-p /') -p serde
+      cargo update -q -p rand@0.8.5 --precise 0.8.6
+      if grep -A1 '^name = "rand"$' Cargo.lock | grep -q 'version = "0.9.2"'; then echo "rand 0.9.2 still locked"; exit 1; fi
+      cargo update -q -p bytes -p quinn-proto -p rustls-webpki@0.103.8 -p rsa
+      cargo update -q -p rustls@0.23.35 --precise 0.23.46
+      for f in crates/models/database/src/user.rs crates/services/user/src/two_factor_operations.rs; do
+        sed -i -e 's|, password_hash::SaltString}|}|' -e '/let salt = SaltString::generate();/d' -e 's|, &salt)|)|' "$f"
+        if grep -q 'SaltString\|&salt)' "$f"; then echo "argon2 salt patch missed $f"; exit 1; fi
+      done
+      # zip 9: mangled_name() and name() return Results (unsafe entry paths are refused)
+      f=crates/services/importer/netflix/src/lib.rs
+      sed -i -e 's|temp_dir.path().join(file.mangled_name());|temp_dir.path().join(file.mangled_name()?);|' -e "s|if file.name().ends_with('/') {|if file.is_dir() {|" "$f"
+      grep -q 'mangled_name()?' "$f" && grep -q 'if file.is_dir() {' "$f"
+      f=crates/services/importer/trakt/src/export.rs
+      sed -i 's|let Some(name) = Path::new(entry.name())|let entry_name = entry.name()?;\n        let Some(name) = Path::new(entry_name.as_ref() as \&str)|' "$f"
+      grep -q 'let entry_name = entry.name()?;' "$f"
+      # rustc newer than upstream's 1.93.1 overflows the default query depth on the async-graphql resolvers
+      sed -i '1i #![recursion_limit = "256"]' apps/backend/src/main.rs
+
+  - name: Email templates
+    runs: |
+      set -eu
+      yarn="node .yarn/releases/yarn-4.1.1.cjs"
+      # same-major floors for the frontend's runtime libraries, as yarn resolutions on the lockfile's descriptors
+      node yarn-floors.mjs
+      YARN_ENABLE_IMMUTABLE_INSTALLS=false $yarn install
+      $yarn turbo run build --filter=@ryot/transactional
+      $yarn workspace @ryot/transactional copy-templates
+      test -s crates/services/notification/templates/generic.html
+
+  - name: Backend (cargo auditable)
+    runs: |
+      set -eu
+      rm -f rust-toolchain.toml
+      # APP_VERSION is compiled in; an empty UNKEY_ROOT_KEY means no Pro key check ever calls out
+      APP_VERSION="v${{package.version}}" UNKEY_ROOT_KEY="" cargo auditable build --release --locked -p backend
+      install -Dm755 target/release/backend "${{targets.destdir}}/usr/bin/backend"
+      readelf -S "${{targets.destdir}}/usr/bin/backend" | grep -q '\.dep-v0'
+      if cargo tree -q -i rustls@0.21.12 --target all >/dev/null 2>&1; then echo "rustls 0.21 still compiled in"; exit 1; fi
+
+  - name: Frontend
+    runs: |
+      set -eu
+      yarn="node .yarn/releases/yarn-4.1.1.cjs"
+      $yarn turbo run build --filter=@ryot/frontend
+      # vite-plugin-pwa is listed as a runtime dependency but only runs in the build (its client code is bundled);
+      # as one it pulled vite, rollup, babel and workbox into the production tree
+      node -e '
+        const fs = require("fs"), f = "apps/frontend/package.json", p = JSON.parse(fs.readFileSync(f));
+        p.devDependencies["vite-plugin-pwa"] = p.dependencies["vite-plugin-pwa"]; delete p.dependencies["vite-plugin-pwa"];
+        fs.writeFileSync(f, JSON.stringify(p, null, "\t") + "\n");'
+      YARN_ENABLE_IMMUTABLE_INSTALLS=false $yarn workspaces focus @ryot/frontend --production
+      # build-only packages the server bundle never imports: safe-routes' vite plugin (vite, vite-node, rollup,
+      # esbuild with its Go binary) and @react-router/fs-routes (app/routes.ts, with minimatch 9)
+      (cd apps/frontend/node_modules && rm -rf vite vite-node rollup @rollup esbuild @esbuild @react-router/fs-routes minimatch brace-expansion)
+      if grep -oE 'from ?"(vite|rollup|esbuild|@react-router/fs-routes|minimatch)[/"]' apps/frontend/build/server/index.js; then
+        echo "the server bundle imports a removed package"; exit 1
+      fi
+      # hoistingLimits=workspaces: the frontend's production tree is apps/frontend/node_modules
+      cd apps/frontend
+      install -d "${{targets.destdir}}/app"
+      cp -a build server.mjs package.json node_modules "${{targets.destdir}}/app/"
+      # workspace links point outside the copied tree (busybox find has no -xtype)
+      find "${{targets.destdir}}/app/node_modules" -type l | while read -r l; do [ -e "$l" ] || { echo "dangling: $l"; rm "$l"; }; done
+
+  - name: Launcher
+    runs: |
+      set -eu
+      install -d "${{targets.destdir}}/usr/lib/ryot"
+      cat > "${{targets.destdir}}/usr/lib/ryot/launch.mjs" <<'EOF'
+      // Runs Ryot like upstream's image (npm `concurrently --kill-others`): the backend on 5000, the frontend on
+      // 3000, and on $PORT (8000) the routes of upstream's ci/Caddyfile, served here by node:http instead of
+      // Caddy (one Go binary less to keep patched). One process exits, all stop.
+      import http from "node:http";
+      import { spawn } from "node:child_process";
+      const BACKEND = 5000, FRONTEND = 3000;
+      const procs = [
+        // the backend keeps scratch files in ./tmp: run it from the writable /tmp
+        ["backend", "/usr/bin/backend", [], { BACKEND_PORT: String(BACKEND) }, "/tmp"],
+        ["frontend", process.execPath, ["server.mjs"], { PORT: String(FRONTEND), HOST: "127.0.0.1" }, "/app"],
+      ].map(([name, cmd, args, env, cwd]) => {
+        const p = spawn(cmd, args, { cwd, stdio: "inherit", env: { ...process.env, ...env } });
+        p.on("exit", (code, signal) => {
+          console.error(`[launch] ${name} exited (${signal ?? code}); stopping the others`);
+          stop(code ?? 1);
+        });
+        return p;
+      });
+      // [port, path] for a request, as the Caddyfile's handle_path blocks rewrite it
+      function route(url) {
+        const u = new URL(url, "http://localhost");
+        const p = u.pathname, q = u.search;
+        const rest = (pre) => { const r = p.slice(pre.length); return r.startsWith("/") ? r : "/" + r; };
+        if (p.startsWith("/_i/")) return [BACKEND, "/webhooks/integrations" + rest("/_i") + q];
+        if (p.startsWith("/u/")) return [FRONTEND, "/api/sharing" + rest("/u") + "?isAccountDefault=true"];
+        if (p.startsWith("/_s/")) return [FRONTEND, "/api/sharing" + rest("/_s") + q];
+        if (p === "/health") return [BACKEND, "/config"];
+        if (p.startsWith("/backend")) return [BACKEND, rest("/backend") + q];
+        return [FRONTEND, p + q];
+      }
+      const proxy = http.createServer((req, res) => {
+        const [port, path] = route(req.url);
+        const xff = req.headers["x-forwarded-for"];
+        const headers = {
+          ...req.headers,
+          "x-forwarded-for": (xff ? xff + ", " : "") + req.socket.remoteAddress,
+          "x-forwarded-proto": req.headers["x-forwarded-proto"] ?? "http",
+          "x-forwarded-host": req.headers["x-forwarded-host"] ?? req.headers.host ?? "",
+        };
+        const up = http.request({ host: "127.0.0.1", port, method: req.method, path, headers }, (r) => {
+          res.writeHead(r.statusCode, r.headers);
+          r.pipe(res);
+        });
+        up.on("error", () => { if (!res.headersSent) res.writeHead(502); res.end(); });
+        req.pipe(up);
+      });
+      proxy.listen(Number(process.env.PORT ?? 8000));
+      let stopping = false;
+      function stop(code) {
+        if (stopping) return;
+        stopping = true;
+        proxy.close();
+        for (const p of procs) if (p.exitCode === null) p.kill("SIGTERM");
+        setTimeout(() => process.exit(code), 10000).unref();
+        Promise.all(procs.map((p) => p.exitCode === null ? new Promise((r) => p.on("exit", r)) : null)).then(() => process.exit(code));
+      }
+      for (const s of ["SIGTERM", "SIGINT"]) process.on(s, () => stop(0));
+      EOF
+      node --check "${{targets.destdir}}/usr/lib/ryot/launch.mjs"
+
+test:
+  pipeline:
+    - runs: |
+        test -x /usr/bin/backend
+        test -s /app/build/server/index.js
