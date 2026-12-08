@@ -1,0 +1,61 @@
+# Dockge runtime: node /app/backend/index.js on :5001, cwd /app. It drives the host's Docker through
+# /var/run/docker.sock: mount the socket and add its group (--group-add <gid>). Its database and settings are in
+# /app/data, the compose stacks in /opt/stacks: mount the stacks dir at the same path on the host, because compose
+# resolves relative bind mounts against it and the daemon reads them from the host.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-dockge@local
+
+accounts:
+  groups:
+    - groupname: dockge
+      gid: 1001
+  users:
+    - username: dockge
+      uid: 1001
+      gid: 1001
+      homedir: /app/data
+  run-as: 1001
+
+paths:
+  - path: /app/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /opt/stacks
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  HOME: /app/data
+  DOCKGE_STACKS_DIR: /opt/stacks
+  NODE_ENV: production
+  UV_USE_IO_URING: "0"
+
+work-dir: /app
+
+entrypoint:
+  command: /usr/bin/node /app/backend/index.js
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-dockge"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"

@@ -1,0 +1,136 @@
+# Dockge from the release tag. Upstream's image runs backend/index.ts through tsx; here esbuild bundles the
+# backend at build time (npm packages stay external) and transpiles the knex migrations, so the image runs plain
+# node and carries neither tsx nor the esbuild binary. The frontend is built with vite into frontend-dist.
+package:
+  name: quench-dockge
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Dockge, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - docker-cli
+      - nodejs-24
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - build-base
+      - python3
+      - git
+      - go-1.26       # docker-compose from source
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/louislam/dockge/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - uses: git-checkout
+    with:
+      repository: https://github.com/docker/compose
+      tag: v5.8.1
+      expected-commit: 60046ef6022f64924562cb01806aaee0353ea5a1
+      destination: compose-src
+
+  - name: Build docker-compose from source
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local
+      export GOPATH="$(mktemp -d)" GOCACHE="$(mktemp -d)"
+      plugins="${{targets.destdir}}/usr/libexec/docker/cli-plugins"
+      install -d "$plugins"
+      # floors only: a module the tag already carries at or above the floor is left alone
+      floor() {
+        FLOOR="golang.org/x/net@v0.62.0 golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 golang.org/x/text@v0.43.0 golang.org/x/sys@v0.49.0 google.golang.org/grpc@v1.83.2 github.com/containerd/containerd/v2@v2.4.2 github.com/moby/go-archive@v0.3.0 github.com/klauspost/compress@v1.19.1"
+        # CVE-2026-128085 (otel 1.47.0): every otel module the build uses moves as one family
+        for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
+          FLOOR="$FLOOR $m"
+        done
+        for f in $FLOOR; do
+          have="$(go list -m -f "{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}" "${f%%@*}" 2>/dev/null || true)"
+          case "$have" in v[0-9]*) ;; *) continue ;; esac
+          [ "$have" = "${f#*@}" ] && continue
+          [ "$(printf '%s\n%s\n' "${have#v}" "${f#*@v}" | sort -V | head -1)" = "${have#v}" ] || continue
+          go mod edit -replace "${f%%@*}=${f}"
+        done
+        go mod tidy
+      }
+      (cd compose-src && floor && go build -trimpath -ldflags "-s -w -X github.com/docker/compose/v5/internal.Version=v5.8.1" -o "$plugins/docker-compose" ./cmd)
+      "$plugins/docker-compose" version | grep -F v5.8.1
+  - name: Build
+    runs: |
+      set -eu
+      export npm_config_cache="$(mktemp -d)"
+      # node-pty 0.11 (locked) is a nan addon with prebuilds up to Node 22 and does not compile against Node 24's
+      # headers; 0.15 is N-API (one prebuild per platform, any Node) with the same spawn API
+      node -e '
+        const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json"));
+        p.dependencies["@homebridge/node-pty-prebuilt-multiarch"] = "0.15.0";
+        // runtime floors, each on its locked major: express 4 carries body-parser, path-to-regexp, proxy-addr, qs
+        // (newest release of each major); glob 10 has no fixed 10.x: redbean-node calls only glob.glob.sync(),
+        // which glob 14 still exports from its CommonJS build (asserted below)
+        Object.assign(p.dependencies, { "express": "4.22.3", "mysql2": "3.26.1", "yaml": "2.9.1" });
+        p.overrides = { "ajv@8": "8.20.0", "brace-expansion@1": "1.1.22", "cross-spawn@7": "7.1.2",
+          "engine.io": "6.6.13", "fast-uri@3": "3.1.9", "glob@10": "14.0.9", "jws@3": "3.2.3", "lodash": "4.18.1",
+          "minimatch@3": "3.1.5", "picomatch@2": "2.3.2", "proxy-addr": "2.0.8", "socket.io-parser@4": "4.2.7",
+          "ws@8": "8.23.1" };
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 4) + "\n");'
+      npm install --no-audit --no-fund
+      [ "$(node -p 'require("./node_modules/@homebridge/node-pty-prebuilt-multiarch/package.json").version')" = 0.15.0 ]
+      # the sqlite3 binding comes from its install script, which this npm does not run (no binding, no output
+      # from npm install or npm rebuild): call node-pre-gyp itself (prebuilt download, else a source build)
+      (cd node_modules/@louislam/sqlite3 && ../../.bin/node-pre-gyp install --fallback-to-build)
+      npm run build:frontend
+      test -f frontend-dist/index.html
+      out="${{targets.destdir}}/app"
+      install -d "$out/backend/migrations"
+      npx esbuild backend/index.ts --bundle --platform=node --format=esm --target=node24 --packages=external \
+        --outfile="$out/backend/index.js"
+      npx esbuild backend/migrations/*.ts --platform=node --format=esm --target=node24 --outdir="$out/backend/migrations"
+      # runtime tree only, then drop tsx and esbuild (a Go binary): nothing at runtime loads them now
+      npm prune --omit=dev --omit=optional --no-audit --no-fund
+      rm -rf node_modules/tsx node_modules/esbuild node_modules/@esbuild
+      # sqlite3 asks node-pre-gyp where its binding is at every start; point it at the binding built above, then
+      # drop the install-time chain (node-pre-gyp with tar 6; node-gyp left with --omit=optional)
+      s=node_modules/@louislam/sqlite3
+      b=$(cd "$s/lib" && find binding -name node_sqlite3.node)
+      test -n "$b"
+      printf "module.exports = require('./%s');\n" "$b" > "$s/lib/sqlite3-binding.js"
+      if grep -rlE "require\(['\"](tar|@mapbox/node-pre-gyp)['\"]\)" node_modules --include='*.js' | grep -vE '^node_modules/(tar|@mapbox/node-pre-gyp)/'; then
+        echo "something besides the install chain loads tar or node-pre-gyp"; exit 1
+      fi
+      rm -rf node_modules/tar node_modules/@mapbox/node-pre-gyp node_modules/node-gyp
+      # their own dependencies (rimraf, glob 7, npmlog, ...) stay behind: drop every package nothing requires
+      node prune-orphans.mjs .
+      # Node ESM wants "dayjs/plugin/utc.js" where tsx took "dayjs/plugin/utc"; fails on any import left unresolvable
+      node fix-specifiers.mjs . "$out"/backend/index.js "$out"/backend/migrations/*.js
+      # node-pty ships prebuilds for every platform and libc: keep this arch's glibc build only
+      case "$(uname -m)" in x86_64) keep=linux-x64 ;; aarch64) keep=linux-arm64 ;; esac
+      find node_modules -type d -name prebuilds | while read -r d; do
+        find "$d" -mindepth 1 -maxdepth 1 ! -name "$keep" -exec rm -rf {} +
+      done
+      node -e 'require("@homebridge/node-pty-prebuilt-multiarch"); require("@louislam/sqlite3");
+        const g = require(require.resolve("glob", { paths: [require.resolve("redbean-node")] }));
+        if (typeof g.glob.sync !== "function") { console.error("redbean-node: glob.sync missing"); process.exit(1); }'
+      if grep -rqsE "from ['\"](tsx|esbuild)['\"]" "$out/backend"; then echo "the bundle still imports tsx or esbuild"; exit 1; fi
+      cp -a frontend-dist node_modules package.json "$out/"
+      install -d "${{targets.destdir}}/opt/stacks"
+
+test:
+  pipeline:
+    - runs: |
+        test -f /app/backend/index.js
+        docker compose version

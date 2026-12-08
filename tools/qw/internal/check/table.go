@@ -128,6 +128,7 @@ var table = map[string]check{
 	"enclosed":                          {src: ghRel("CorentinTh/enclosed"), n: 1},
 	"lubelogger":                        {src: ghRel("hargata/lubelog"), n: 1},
 	"smtp4dev":                          {src: ghRel("rnwood/smtp4dev"), n: 1},
+	"dockge":                            {src: ghRel("louislam/dockge"), n: 1},
 	"dragonfly":                         {src: ghRel("dragonflydb/dragonfly")},
 	"dragonfly-operator":                {src: ghRel("dragonflydb/dragonfly-operator"), n: 1},
 	"opensearch-operator":               {src: ghRel("opensearch-project/opensearch-k8s-operator"), n: 1},
