@@ -1,0 +1,68 @@
+# Homarr runtime: HTTP on 7575 (nginx in front of Next on 3000 and the websocket server on 3001). State lives on
+# /appdata: the SQLite DB, the Valkey dump and the generated AUTH_SECRET / SECRET_ENCRYPTION_KEY. Set
+# REDIS_IS_EXTERNAL=true with REDIS_HOST/REDIS_PORT to skip the internal Valkey. Writable: /appdata, /tmp and
+# /app/apps/nextjs/.next/cache (emptyDirs on a read-only root). Native TLS: HOMARR_TLS_CERT + HOMARR_TLS_KEY (PEM paths)
+# make nginx serve HTTPS on 7575 instead.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - quench-homarr@local
+
+accounts:
+  groups:
+    - groupname: homarr
+      gid: 1001
+  users:
+    - username: homarr
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+environment:
+  NODE_ENV: production
+  HOME: /tmp
+  TMPDIR: /tmp
+  DB_URL: /appdata/db/db.sqlite
+  DB_DIALECT: sqlite
+  DB_DRIVER: better-sqlite3
+  AUTH_PROVIDERS: credentials
+  REDIS_IS_EXTERNAL: "false"
+  NEXT_TELEMETRY_DISABLED: "1"
+
+paths:
+  - path: /appdata
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /app/apps/nextjs/.next/cache
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+work-dir: /app
+
+entrypoint:
+  command: /usr/bin/node /app/quench_start.mjs
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-homarr"
+  org.opencontainers.image.licenses: "Apache-2.0"
+  org.opencontainers.image.version: "__VER__"

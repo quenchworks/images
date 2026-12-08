@@ -1,0 +1,79 @@
+# Homarr from the release tag, built like upstream's Dockerfile: bun install, turbo build of the Next app and the CLI.
+# The package holds upstream's runner layout under /app plus quench_start.mjs (the launcher, in place of run.sh).
+package:
+  name: quench-homarr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Homarr dashboard, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+      - nodejs-24
+      - nginx-mainline
+      - valkey-9.2
+      - libstdc++
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - bun
+      - nodejs-24
+      - python3
+      - build-base
+      - git
+      # Wolfi node links these shared, so node-gyp's link line needs their -dev packages
+      - brotli-dev
+      - c-ares-dev
+      - openssl-dev
+      - icu-dev
+      - nghttp2-dev
+      - libuv-dev
+      - zlib-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/homarr-labs/homarr/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: install, turbo build
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" BUN_INSTALL_CACHE_DIR="$(mktemp -d)" HUSKY=0
+      bun install --frozen-lockfile --concurrent-scripts=1
+      # one heap that fits the 5 GB gate cap and a hosted runner
+      export SKIP_ENV_VALIDATION=true CI=true DISABLE_REDIS_LOGS=true NEXT_TELEMETRY_DISABLED=1 TURBO_TELEMETRY_DISABLED=1 \
+        NODE_OPTIONS=--max-old-space-size=3584
+      bun run turbo run build --concurrency=1 --filter=@homarr/nextjs... --filter=@homarr/cli
+
+      d="${{targets.destdir}}/app"
+      install -d "$d/apps/cli" "$d/db" "$d/scripts"
+      cp -a apps/nextjs/.output/standalone/. "$d/"
+      cp packages/cli/cli.cjs "$d/apps/cli/cli.cjs"
+      cp -a packages/db/migrations "$d/db/migrations"
+      cp scripts/trusted-proxies.mjs "$d/scripts/"
+      cp packages/redis/redis.conf "$d/redis.conf"
+      cp nginx.conf "$d/nginx.conf.template"
+      cp quench_start.mjs "$d/quench_start.mjs"
+      # the install also pulls musl variants of the platform packages; on this glibc image they only add so:libc.musl
+      find "$d/node_modules" -maxdepth 2 -type d \( -name '*linuxmusl*' -o -name '*-musl' \) -prune -exec rm -rf {} +
+      if find "$d/node_modules" -maxdepth 2 -type d \( -name '*linuxmusl*' -o -name '*-musl' \) | grep -q .; then exit 1; fi
+      test -f "$d/apps/nextjs/server.js"
+      test -f "$d/db/migrations/sqlite/migrate.cjs"
+
+test:
+  pipeline:
+    - runs: |
+        test -f /app/apps/nextjs/server.js
+        test -f /app/quench_start.mjs
+        cd /app && node -e "require('better-sqlite3')"
+        command -v node nginx valkey-server
