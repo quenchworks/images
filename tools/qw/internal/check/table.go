@@ -447,6 +447,7 @@ var table = map[string]check{
 	"pocket-id":                         {src: ghRel("pocket-id/pocket-id"), n: 1},
 	"plone":                             {src: pypiPkg("Plone"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"pocketbase":                        {src: ghRel("pocketbase/pocketbase"), n: 1},
+	"portainer":                         {src: ghRel("portainer/portainer"), n: 1},
 	"poetry":                            {src: wolfiPkg("py3.13-poetry-bin")},
 	"polaris":                           {src: ghRel("FairwindsOps/polaris"), lines: 2},
 	"policy-reporter":                   {src: ghRel("kyverno/policy-reporter"), f: filter{keep: full(`v?\d+\.\d+\.\d+`)}},
