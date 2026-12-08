@@ -1,0 +1,84 @@
+# LubeLogger from the release tag: dotnet publish of CarCareTracker, self-contained for the build arch, into /App
+# (upstream's layout: the app reads and writes data/ relative to /App). The SDK is Microsoft's official tarball,
+# checked against the sha512 Microsoft publishes.
+package:
+  name: quench-lubelogger
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened LubeLogger, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      # loaded by the self-contained .NET runtime (dlopen, invisible to the SCA)
+      - ca-certificates-bundle
+      - glibc
+      - icu
+      - libgcc
+      - libstdc++
+      - zlib
+      - so:libssl.so.4
+      - so:libcrypto.so.4
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - icu
+      - libstdc++
+      - zlib
+      - openssl
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/hargata/lubelog/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: .NET SDK
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64)  rid=linux-x64;   sha=__SDK_SHA_X64__ ;;
+        aarch64) rid=linux-arm64; sha=__SDK_SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL -o /tmp/sdk.tgz "https://builds.dotnet.microsoft.com/dotnet/Sdk/__SDK__/dotnet-sdk-__SDK__-$rid.tar.gz"
+      echo "$sha  /tmp/sdk.tgz" | sha512sum -c -
+      mkdir -p /opt/dotnet && tar -xzf /tmp/sdk.tgz -C /opt/dotnet && rm /tmp/sdk.tgz
+      echo "$rid" > /tmp/rid
+
+  - name: Publish
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
+      rid=$(cat /tmp/rid)
+      /opt/dotnet/dotnet publish CarCareTracker.csproj -c Release -r "$rid" --self-contained true \
+        -p:InvariantGlobalization=false -p:DebugType=none -o "${{targets.destdir}}/App"
+      test -x "${{targets.destdir}}/App/CarCareTracker"
+      # LTTng tracing provider: optional (the runtime skips it when absent) and the only user of liblttng-ust
+      rm "${{targets.destdir}}/App/libcoreclrtraceptprovider.so"
+      # vendored jquery-validation 1.19.5 (CVE-2025-3573, XSS in error messages; fixed in 1.20.0), invisible to the
+      # scanner in wwwroot: swap in the same files from the 1.22.1 npm release
+      curl -fsSL -o /tmp/jqv.tgz https://registry.npmjs.org/jquery-validation/-/jquery-validation-1.22.1.tgz
+      echo "8a35599ec93cdcfbf8523b067119e0186e78048c7e8a18d9016a3e1cbe0b8114  /tmp/jqv.tgz" | sha256sum -c -
+      d="${{targets.destdir}}/App/wwwroot/lib/jquery-validation/dist"
+      for f in jquery.validate.js jquery.validate.min.js additional-methods.js additional-methods.min.js; do
+        test -f "$d/$f"
+        tar -xzOf /tmp/jqv.tgz "package/dist/$f" > "$d/$f"
+      done
+      if grep -rqs 'jQuery Validation Plugin v1.19' "${{targets.destdir}}/App/wwwroot"; then echo "jquery-validation 1.19 still bundled"; exit 1; fi
+      grep -q 'v1.22.1' "$d/jquery.validate.js"
+      rm -rf "${{targets.destdir}}/App/data" "${{targets.destdir}}/App/config"
+
+test:
+  pipeline:
+    - runs: |
+        test -x /App/CarCareTracker
