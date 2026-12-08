@@ -246,25 +246,42 @@ func wolfiPin(pkg, v string) string {
 	return best
 }
 
-// chartLineDropped: the chart's appVersion when no given version is on its major.minor line
-// (rqlite, ollama and victorialogs were stranded that way on 2026-10-04).
+// chartLineDropped: a version some chart pins for this image when no given version is on its major.minor line,
+// as "<chart> <version>". It reads the app's own chart appVersion and every chart's repository/tag pair for the
+// image (rqlite, ollama and victorialogs were stranded by appVersion on 2026-10-04; on 2026-12-08 the
+// clickhouse-operator and victoriametrics-operator charts by a tag pinning another app's image).
 func chartLineDropped(app string, versions []string) string {
-	b, err := os.ReadFile(filepath.Join(core.ImagesRoot, "..", "charts", "quench", app, "Chart.yaml"))
-	if err != nil {
-		return ""
+	onLine := func(pin string) bool {
+		p := strings.Split(strings.TrimLeft(pin, "v"), ".")
+		line := strings.Join(p[:min(2, len(p))], ".") + "."
+		for _, v := range versions {
+			if strings.HasPrefix(strings.TrimLeft(v, "v")+".", line) {
+				return true
+			}
+		}
+		return false
 	}
-	m := regexp.MustCompile(`(?m)^appVersion:\s*"?v?([0-9][^"\s]*)"?\s*$`).FindStringSubmatch(string(b))
-	if m == nil {
-		return ""
-	}
-	p := strings.Split(m[1], ".")
-	line := strings.Join(p[:min(2, len(p))], ".") + "."
-	for _, v := range versions {
-		if strings.HasPrefix(strings.TrimLeft(v, "v")+".", line) {
-			return ""
+	charts := filepath.Join(core.ImagesRoot, "..", "charts", "quench")
+	if b, err := os.ReadFile(filepath.Join(charts, app, "Chart.yaml")); err == nil {
+		if m := regexp.MustCompile(`(?m)^appVersion:\s*"?v?([0-9][^"\s]*)"?\s*$`).FindStringSubmatch(string(b)); m != nil && !onLine(m[1]) {
+			return app + " " + m[1]
 		}
 	}
-	return m[1]
+	// ponytail: only the repository-then-tag layout; an image:tag string form would slip past
+	tagRe := regexp.MustCompile(`(?m)^\s*repository:\s*"?ghcr\.io/quenchworks/images/` + regexp.QuoteMeta(app) + `"?\s*\n\s*tag:\s*"?v?([0-9][^"\s]*)"?`)
+	files, _ := filepath.Glob(filepath.Join(charts, "*", "values.yaml"))
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		for _, m := range tagRe.FindAllStringSubmatch(string(b), -1) {
+			if !onLine(m[1]) {
+				return filepath.Base(filepath.Dir(f)) + " " + m[1]
+			}
+		}
+	}
+	return ""
 }
 
 func Run(args []string) int {
@@ -274,7 +291,8 @@ func Run(args []string) int {
 	}
 	app, versions := args[0], args[1:]
 	if p := chartLineDropped(app, versions); p != "" {
-		fmt.Printf("!! %s: the chart pins %s and no version given is on its line; pass %s (or a newer patch of it) too, or move the chart first\n", app, p, p)
+		chart, pin, _ := strings.Cut(p, " ")
+		fmt.Printf("!! %s: chart %s pins %s and no version given is on its line; pass %s (or a newer patch of it) too, or move the chart first\n", app, chart, pin, pin)
 		return 4
 	}
 	confPath := filepath.Join(core.ImagesRoot, "apps", app, "build.conf")
