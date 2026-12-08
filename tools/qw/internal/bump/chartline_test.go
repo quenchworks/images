@@ -10,6 +10,7 @@ import (
 
 // The 2026-12-08 case: victoriametrics-operator pins the victoriametrics image on the 1.156 line.
 func TestChartLineDroppedOtherChart(t *testing.T) {
+	core.ImagesRoot = "../../../.." // tools/qw/internal/bump -> the images checkout
 	if _, err := os.Stat(filepath.Join(core.ImagesRoot, "..", "charts", "quench", "victoriametrics-operator", "values.yaml")); err != nil {
 		t.Skip("no charts checkout beside images")
 	}
