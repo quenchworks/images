@@ -28,9 +28,11 @@ func init() {
 			envOr("VALKEY_IMAGE", "ghcr.io/quenchworks/images/valkey:9.1.4"), "--requirepass", pw)
 		t.Cleanup(func() { docker("rm", "-f", kv) })
 		t.waitFor(90, 2*time.Second, db, "mysql never answered", func() bool {
-			// over TCP: the socket answers during first-start init, which runs with networking off
+			// first start runs a temporary server (network on) and stops it before PID 1 execs the real one,
+			// so a ping alone can land in the gap: wait for mysqld as PID 1
+			comm, _ := docker("exec", db, "cat", "/proc/1/comm")
 			_, err := docker("exec", db, "mysqladmin", "--protocol=tcp", "-h127.0.0.1", "-uroot", "-p"+pw, "ping")
-			return err == nil
+			return strings.TrimSpace(comm) == "mysqld" && err == nil
 		})
 		vol := t.Name("storage")
 		t.Docker("volume", "create", vol)
