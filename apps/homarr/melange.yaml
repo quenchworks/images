@@ -49,7 +49,23 @@ pipeline:
     runs: |
       set -eu
       export HOME="$(mktemp -d)" BUN_INSTALL_CACHE_DIR="$(mktemp -d)" HUSKY=0
-      bun install --frozen-lockfile --concurrent-scripts=1
+      # CVE floors the release lock misses (CI 47958910818): dompurify 3.5.0 (CVE-2026-144292, -140391),
+      # ws 8.23.0 (CVE-2026-140009; also the workspace catalog pin), terser 5.51.3 (CVE-2026-140012). One copy of
+      # each in bun.lock, same major. bunfig's 3-day minimumReleaseAge would refuse a fresh fix, so it goes too.
+      node -e '
+        const fs = require("fs"), p = "package.json", j = JSON.parse(fs.readFileSync(p, "utf8"));
+        const floors = { dompurify: "3.5.0", ws: "8.23.0", terser: "5.51.3" };
+        if (j.workspaces.catalog.ws !== "8.21.0") throw new Error("catalog ws moved: " + j.workspaces.catalog.ws);
+        j.workspaces.catalog.ws = floors.ws;
+        // upstream ranged key "dompurify@<3.4.17" takes precedence over a bare one: drop it so the floor applies
+        delete j.overrides["dompurify@<3.4.17"];
+        Object.assign(j.overrides, floors);
+        fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
+      '
+      sed -i '/^minimumReleaseAge/d' bunfig.toml
+      bun install --concurrent-scripts=1
+      for f in dompurify@3.5.0 ws@8.23.0 terser@5.51.3; do grep -q "\"$f\"" bun.lock || { echo "bun.lock lacks $f"; exit 1; }; done
+      if grep -oE '"(dompurify|ws|terser)@[0-9][^"]*"' bun.lock | grep -vE '"(dompurify@3\.5\.0|ws@8\.23\.0|terser@5\.51\.3)"'; then exit 1; fi
       # no NODE_OPTIONS heap: upstream's build-next.mjs picks 6 GB when the runner has 12 GB+ and an explicit flag
       # would override it (3.5 GB died of heap exhaustion on both arches, run 47954387757). Too big for the 5 GB
       # local gate cap: CI gates this one.
