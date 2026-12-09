@@ -85,6 +85,19 @@ pipeline:
       if [ -n "$need" ]; then GOFLAGS=-mod=mod go get $need; fi
       GOFLAGS=-mod=mod go mod tidy
 
+      # blakesmith/ar (GHSA-8r27-mm5g-38ww, no fixed release): a negative member size leaves the
+      # reader's byte count negative and Reader.Read panics on a crafted .deb. readHeader now
+      # rejects it. The module has no go.mod, and a replace directory needs one.
+      AR_VER="$(go list -m -f '{{.Version}}' github.com/blakesmith/ar)"
+      go mod download github.com/blakesmith/ar
+      rm -rf /home/build/ar-patched
+      cp -r "$(go env GOMODCACHE)/github.com/blakesmith/ar@${AR_VER}" /home/build/ar-patched
+      chmod -R u+w /home/build/ar-patched
+      [ -f /home/build/ar-patched/go.mod ] || printf 'module github.com/blakesmith/ar\n' > /home/build/ar-patched/go.mod
+      sed -i 's|^\theader.Size = rd.numeric(s.next(10))$|&\n\tif header.Size < 0 {\n\t\treturn nil, errors.New("ar: negative member size")\n\t}|' /home/build/ar-patched/reader.go
+      sed -i 's|^\t"io"$|\t"errors"\n\t"io"|' /home/build/ar-patched/reader.go
+      grep -q 'negative member size' /home/build/ar-patched/reader.go && grep -q '"errors"$' /home/build/ar-patched/reader.go || { echo "ar patch did not apply"; exit 1; }
+      go mod edit -replace github.com/blakesmith/ar=/home/build/ar-patched
       go build -trimpath \
         -ldflags "-s -w -X main.version=${{package.version}}" \
         -o "${{targets.destdir}}/usr/bin/syft" ./cmd/syft
