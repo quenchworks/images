@@ -45,6 +45,12 @@ pipeline:
       go mod tidy
       go build -trimpath -ldflags "-s -w -X main.version=v${{package.version}}" \
         -o "${{targets.destdir}}/manager" main.go
+      # VEX guard (vex.openvex.json): keystore-go CVE-2026-76101 is in keystore.Decode (a JKS with its
+      # trailing digest stripped decodes without error). The only importer, cass-operator pkg/utils,
+      # calls keystore.Encode. Fail if any linked importer decodes a keystore.
+      dirs="$(go list -deps -f '{{.Dir}} {{join .Imports " "}}' . | awk '/pavel-v-chernykh\/keystore-go( |$)/ {print $1}')"
+      [ -n "$dirs" ] || { echo "keystore-go is no longer linked: drop its VEX statement"; exit 1; }
+      ! find $dirs -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec grep -l 'keystore.Decode' {} + | grep . || { echo "a linked package calls keystore.Decode, the VEX no longer holds"; exit 1; }
 
 test:
   pipeline:
