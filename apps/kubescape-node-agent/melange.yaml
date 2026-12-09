@@ -62,10 +62,27 @@ pipeline:
           echo "$p links Docker daemon code: CVE-2026-33997 applies"; exit 1
         fi
       done
+      # blakesmith/ar (GHSA-8r27-mm5g-38ww, no fixed release): a negative member size leaves the
+      # reader's byte count negative and Reader.Read panics on a crafted .deb. readHeader now
+      # rejects it. The module has no go.mod, and a replace directory needs one.
+      AR_VER="$(go list -m -f '{{.Version}}' github.com/blakesmith/ar)"
+      go mod download github.com/blakesmith/ar
+      rm -rf /home/build/ar-patched
+      cp -r "$(go env GOMODCACHE)/github.com/blakesmith/ar@${AR_VER}" /home/build/ar-patched
+      chmod -R u+w /home/build/ar-patched
+      [ -f /home/build/ar-patched/go.mod ] || printf 'module github.com/blakesmith/ar\n' > /home/build/ar-patched/go.mod
+      sed -i 's|^\theader.Size = rd.numeric(s.next(10))$|&\n\tif header.Size < 0 {\n\t\treturn nil, errors.New("ar: negative member size")\n\t}|' /home/build/ar-patched/reader.go
+      sed -i 's|^\t"io"$|\t"errors"\n\t"io"|' /home/build/ar-patched/reader.go
+      grep -q 'negative member size' /home/build/ar-patched/reader.go && grep -q '"errors"$' /home/build/ar-patched/reader.go || { echo "ar patch did not apply"; exit 1; }
+      go mod edit -replace github.com/blakesmith/ar=/home/build/ar-patched
       go build -buildvcs=false -trimpath -ldflags "-s -w" -o "$B/node-agent" ./cmd
       # sbom-scanner (syft): since 0.3.336 upstream requires containerd/v2 v2.4.1 directly (no replace);
       # FLOOR raises it to v2.4.2 for CVE-2026-95839.
       go build -buildvcs=false -trimpath -ldflags "-s -w" -o "$B/sbom-scanner" ./cmd/sbom-scanner
+      # VEX guard (vex.openvex.json): distribution CVE-2026-33540 lives in registry/proxy, CVE-2026-35172 in
+      # registry/storage's blob-descriptor cache; neither binary may link them (storage drivers excepted).
+      bad="$(go list -deps ./cmd ./cmd/sbom-scanner | grep -E '^github.com/(docker|distribution)/distribution/registry/(proxy|storage)(/|$)' | grep -vE '/registry/storage/driver(/|$)' || true)"
+      [ -z "$bad" ] || { echo "distribution registry/proxy or registry/storage is linked, the VEX no longer holds: $bad"; exit 1; }
       v="$(go version -m "$B/node-agent" | awk '$2 == "golang.org/x/sys" { print $3 }')"
       [ -z "$v" ] || ! vlt "$v" v0.47.0 || { echo "FATAL: links golang.org/x/sys $v"; exit 1; }
 
