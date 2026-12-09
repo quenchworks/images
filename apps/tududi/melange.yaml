@@ -1,0 +1,102 @@
+# tududi from the release tag into /app, built like upstream's Dockerfile.
+package:
+  name: quench-tududi
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened tududi, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - binutils
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - jq
+      - libuv-dev                # Wolfi node links libuv shared: node-gyp addons include uv.h from here
+      - nodejs-24
+      - node-gyp
+      - npm
+      - python3
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/chrisvel/tududi/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      # CVE floors by override, each in its own major: cross-spawn (@modelcontextprotocol/sdk), dompurify (mermaid,
+      # also bundled into the frontend), ws (openai), unzipper (exceljs; 0.12 keeps the Parse API exceljs uses),
+      # minimatch 11 and uuid 8 (exceljs, sequelize: v1/v4 calls only). glob 7 (archiver-utils) has no fix below
+      # 14: vex.openvex.json.
+      jq '.overrides = ((.overrides // {}) + {"cross-spawn": "7.1.1", "dompurify": "3.5.0", "ws": "8.23.0",
+            "unzipper": "0.12.4", "minimatch@11": "11.0.10", "uuid@8": "11.1.1"})' package.json > package.json.new
+      mv package.json.new package.json
+      rm -f package-lock.json
+      npm install --no-fund --no-audit --ignore-scripts
+      NODE_ENV=production NODE_OPTIONS=--max-old-space-size=3584 npm run frontend:build
+      test -f dist/index.html
+      npm prune --omit=dev --no-fund --no-audit
+      # Under qemu (aarch64 gate) make's first step, a bare "touch Release/obj.target/../node-addon-api/*.stamp",
+      # exits 1 with no message; x86 runs the same line fine. The stamp only orders the header-only
+      # node-addon-api target, so create it (and the dirs its path walks) between configure and build.
+      ( cd node_modules/bcrypt && rm -rf prebuilds && node-gyp configure --release --nodedir=/usr && \
+        mkdir -p build/Release/obj.target build/Release/node-addon-api && \
+        touch build/Release/node-addon-api/node_addon_api_except.stamp && \
+        V=1 node-gyp build --release --nodedir=/usr )
+      find node_modules -type d -name prebuilds -prune -exec rm -rf {} +
+      command -v readelf >/dev/null
+      if find node_modules -type f -name '*.node' -exec readelf -d {} \; 2>/dev/null | grep -q 'libc.musl'; then
+        echo "a musl-linked native module is left"; exit 1
+      fi
+      for p in cross-spawn:7.1.1 dompurify:3.5.0 ws:8.23.0 unzipper:0.12.4; do
+        n=${p%%:*} v=${p#*:}
+        got="$(jq -r .version node_modules/$n/package.json)"
+        [ "$got" = "$v" ] || { echo "$n is $got, want $v"; exit 1; }
+      done
+      if find node_modules -path '*/uuid/package.json' -exec jq -r .version {} \; | grep -q '^8\.'; then echo "uuid 8 left"; exit 1; fi
+      if find node_modules -path '*/minimatch/package.json' -exec jq -r .version {} \; | grep -qx '11\.0\.[0-9]'; then echo "minimatch 11.0.x below 11.0.10 left"; exit 1; fi
+      node -e 'const b=require("bcrypt");b.compare("x",b.hashSync("x",4)).then(ok=>{if(!ok)process.exit(1);console.log("bcrypt ok")})'
+      node -e 'const E=require("exceljs");const w=new E.Workbook();w.addWorksheet("s").addRow([1,"a"]);w.xlsx.writeBuffer().then(b=>{const r=new E.Workbook();return r.xlsx.load(b).then(()=>{if(r.getWorksheet("s").getCell("B1").value!=="a")process.exit(1);console.log("exceljs ok")})})'
+      # upstream's package.json carries the tag's v prefix, and /api/version reports it as is
+      [ "$(node -p 'require("./package.json").version')" = "v${{package.version}}" ]
+      app="${{targets.destdir}}/app"
+      install -d "$app"
+      cp -a node_modules package.json backend "$app/"
+      rm -rf "$app/backend/dist" "$app/backend/tests" "$app/backend/node_modules"
+      cp -a dist "$app/backend/dist"
+      cp -a public/favicon* public/manifest.json "$app/backend/dist/"
+      cp -a public/locales "$app/backend/dist/locales"
+      ln -s /app/node_modules "$app/backend/node_modules"
+      install -Dm755 /dev/stdin "${{targets.destdir}}/usr/libexec/tududi-start" <<'START'
+      #!/bin/sh
+      # upstream backend/cmd/start.sh without npx: prepare and migrate under the DB lock, optional first user, run
+      set -eu
+      cd /app/backend
+      mkdir -p "$TUDUDI_UPLOAD_PATH" "$TUDUDI_BACKUP_PATH"
+      node scripts/with-db-lock.js node scripts/db-prepare.js
+      node scripts/with-db-lock.js node /app/node_modules/sequelize-cli/lib/sequelize db:migrate --config config/database.js
+      if [ -n "${TUDUDI_USER_EMAIL:-}" ] && [ -n "${TUDUDI_USER_PASSWORD:-}" ]; then
+        node scripts/user-create.js "$(printf '%s' "$TUDUDI_USER_EMAIL" | tr -d '[:space:]')" "$TUDUDI_USER_PASSWORD" true
+      fi
+      exec node app.js
+      START
+
+test:
+  pipeline:
+    - runs: test -f /app/backend/app.js && test -x /usr/libexec/tududi-start
