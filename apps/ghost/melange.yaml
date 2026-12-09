@@ -368,6 +368,32 @@ pipeline:
                    throw new Error('brace-expansion CJS interop broken at $d');"
       done
 
+      # --- extract-zip 2.0.1: refuse symlink entries ---------------------------------------
+      # CVE-2026-56876 and CVE-2026-19693 (HIGH, no fixed release): extract-zip writes a symlink
+      # entry's target unchecked, and a later same-named file writes through it, outside the
+      # destination. Ghost extracts admin-uploaded theme and import zips with it; neither needs
+      # symlinks, so a symlink entry now fails the extraction (vex.openvex.json).
+      python3 - <<'PYEOF'
+      import os
+      OLD = ("      const link = await getStream(readStream)\n"
+             "      debug('creating symlink', link, dest)\n"
+             "      await fs.symlink(link, dest)\n")
+      NEW = ("      readStream.destroy()\n"
+             "      throw new Error(`Refusing symlink entry in zip: ${entry.fileName}`)\n")
+      copies = sorted(os.path.join(r, 'extract-zip', 'index.js')
+                      for r, dirs, _ in os.walk('node_modules') if 'extract-zip' in dirs)
+      if not copies:
+          print("extract-zip: not in node_modules, nothing to patch")
+          raise SystemExit(0)
+      for f in copies:
+          t = open(f).read()
+          if NEW in t: continue
+          assert t.count(OLD) == 1, "extract-zip symlink branch changed in %s" % f
+          open(f, 'w').write(t.replace(OLD, NEW))
+      assert all('fs.symlink(' not in open(f).read() for f in copies)
+      print("extract-zip: %d copy(ies) refuse symlink entries" % len(copies))
+      PYEOF
+
       # --- image-size 2.x: restore the 1.x call shape on the fixed parser ---------------
       # Ghost (core/server/lib/image/image-size.js, blog-icon.js) and
       # markdown-it-image-lazy-loading call `require('image-size')(input)` with a Buffer
