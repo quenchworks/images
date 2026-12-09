@@ -47,6 +47,10 @@ pipeline:
       if ls -d "$SITE"/*.libs 2>/dev/null | grep -q .; then echo "bundled native libs:"; ls -d "$SITE"/*.libs; exit 1; fi
       test ! -e "$SITE/numpy" || { echo "numpy installed into the venv instead of from Wolfi"; exit 1; }
       "$VENV/bin/python" -c "import numpy as n; assert n.__file__.startswith('/usr/lib/python3.13/site-packages/'), n.__file__; print('numpy', n.__version__, 'from Wolfi')"
+      # VEX guard (vex.openvex.json): ecdsa CVE-2024-23342 (Minerva) leaks a private key while SIGNING.
+      # checkov only verifies external-check signatures with ecdsa.VerifyingKey; fail if it ever signs.
+      ! find "$SITE/checkov" -name '*.py' -exec grep -lE 'SigningKey|\.sign(_deterministic|_digest)?\(' {} + | grep . || { echo "checkov now signs with ecdsa, re-check the VEX"; exit 1; }
+      grep -rq 'VerifyingKey' "$SITE/checkov/common/external_checks/verification" || { echo "checkov's ecdsa use moved, re-check the VEX"; exit 1; }
       "$VENV/bin/pip" uninstall -y pip
       install -d "${dest}/opt/checkov"
       cp -a "$VENV" "${dest}/opt/checkov/venv"
