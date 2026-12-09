@@ -185,7 +185,7 @@ echo resource-ok`)
 		t.RunEntry("/usr/bin/node", "--version")
 		t.RunEntry("/opt/runners/task-runner-python/.venv/bin/python", "-c", "import urllib3, websockets; print('py-runner deps ok:', urllib3.__version__)")
 		t.RunEntry("/usr/bin/node", "-e", "require('fs').accessSync('/opt/runners/task-runner-javascript/dist/start.js')")
-		for _, pm := range []string{"uv", "poetry", "npm", "yarn", "pnpm"} {
+		for _, pm := range []string{"uv", "poetry", "yarn", "pnpm"} {
 			v, err := t.RunFlags([]string{"--entrypoint", "/usr/bin/" + pm}, "--version")
 			if err != nil || v == "" {
 				if v, err = t.RunFlags([]string{"--entrypoint", pm}, "--version"); err != nil || v == "" {

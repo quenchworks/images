@@ -26,7 +26,6 @@ package:
       # extra deps into the venv / JS tree with whichever tool the operator prefers.
       - uv                     # Python (fast; also builds the shipped venv at build time)
       - py3.13-poetry          # Python (poetry)
-      - npm                    # JS (npm)
       - yarn                   # JS (yarn classic)
       - pnpm                   # JS (pnpm)
 
@@ -131,8 +130,6 @@ pipeline:
       #   * brace-expansion -> 5.0.8 (CVE-2026-14257 HIGH). The advisory's affected range is a
       #     single `<= 5.0.7` spanning EVERY line, so the 1.x/2.x maintenance heads (1.1.16 /
       #     2.1.2) are affected too and 5.0.8 is the only fix; see the interop step below.
-      #   * tar -> 7.5.22 (GHSA-r292-9mhp-454m MED needs >= 7.5.21). Overridden rather than left
-      #     to float because n8n packages pin tar EXACTLY; 7.5.22 is the newest 7.5.x.
       #   * qs 6.15.2 -> 6.16.0 (CVE-2026-82417 + CVE-2026-82562 DoS). Transitive via n8n-core
       #     and @n8n/backend-network (both pin 6.15.2 exactly, so it cannot float); same 6.x
       #     major, no API change.
@@ -158,7 +155,6 @@ pipeline:
           "glob@>=10 <14.0.6":"14.0.6", // CVE-2026-137196 (2026-12-01): 14.0.2 to 14.0.5 too
           "minimatch@10":"11.0.9",
           "stream-json":"3.7.0",
-          "tar":"7.5.22",             // step 4 swaps every tar 7 copy for the 3b backport build
           "uuid":"11.1.1"
         });
         fs.writeFileSync("package.json",JSON.stringify(p,null,2));
@@ -386,28 +382,6 @@ pipeline:
       cp -a "$py" /home/build/stage/opt/runners/
 
   # ---------------------------------------------------------------------------
-  # 3b. tar 7.5.24 + upstream fixes (CVE-2026-140234 to 140252, 2026-12-01): isaacs/node-tar 2b84c67b is
-  #     v7.5.24 plus 23b36812, f351e5b4 and 73b352e0, the last 7.x-API commit before the 8.0 rewrite
-  #     (0ad611cf). Built from the sha-pinned archive with only its build tools (its test tools are newer
-  #     than npm's 14-day cooldown); step 4 and the npm-fix subpackage swap it over every tar 7 copy.
-  # ---------------------------------------------------------------------------
-  - runs: |
-      set -eu
-      TAR_SHA=2b84c67bac8cf20a9a90f12729944112c2de062e
-      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-src.tgz",Buffer.from(b)))' "https://github.com/isaacs/node-tar/archive/$TAR_SHA.tar.gz"
-      echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
-      rm -rf /tmp/tar-src /tmp/tar-pack && mkdir -p /tmp/tar-src /tmp/tar-pack
-      tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
-      cd /tmp/tar-src
-      node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
-      npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
-      npx tshy && PATH="$PWD/node_modules/.bin:$PATH" sh scripts/build.sh
-      npm pack --ignore-scripts --pack-destination /tmp/tar-pack
-      rm -rf /tmp/tar-unpacked && mkdir -p /tmp/tar-unpacked && tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
-      grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
-      grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
-
-  # ---------------------------------------------------------------------------
   # 4. Config + assemble into destdir. The launcher reads /etc/n8n-task-runners.json.
   #    We ship a config with the health-check host bound to 0.0.0.0 (so k8s probes
   #    reach 5681/5682) and the code-execution allowlists OPEN (stdlib/external "*",
@@ -420,18 +394,6 @@ pipeline:
       dest="${{targets.destdir}}"
       mkdir -p "$dest"
       cp -a /home/build/stage/. "$dest"/
-      # every tar 7 copy in the app tree gets the 3b build, keeping its nested node_modules
-      n=0
-      for d in $(find "$dest" -type d -path '*/node_modules/tar'); do
-        [ -f "$d/package.json" ] || continue
-        case "$(node -p 'require(process.argv[1]).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
-        rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
-        rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
-        [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
-        n=$((n+1))
-      done
-      # the pnpm tree decides which copies ship; none means none to fix (the gate's scan checks)
-      echo "tar 7 copies swapped in the app tree: $n"
       install -d "$dest/etc"
       install -m 0644 "$(pwd)/n8n-task-runners.json" "$dest/etc/n8n-task-runners.json"
       # The py3.13-poetry apk ships poetry as a MODULE only (no /usr/bin/poetry console
@@ -445,56 +407,6 @@ pipeline:
       # runners run with HOME=/home/runner and workdir there.
       install -d "$dest/home/runner"
 
-subpackages:
-  # Wolfi npm-12 bundles glob 13.0.6 / minimatch 10.2.x (CVE-2026-118773, CVE-2026-118764), fixed
-  # only on the next majors and still required by npm 12.2.2. Same overlay as apps/node
-  # (quench-node-npm-fix, measured there against npm pack/query/install); the runners ship npm.
-  # glob RETIRED 2026-12-03: npm-12 12.2.3-r1 bundles glob 14.0.6 with path-scurry 3.0.0.
-  # minimatch RETIRED 2026-12-07: npm-12 12.2.3-r5 bundles minimatch 11.0.10; only the tar backport is left.
-  - name: quench-n8n-npm-fix
-    description: "a backported tar 7 over the copies bundled in Wolfi npm-12 and node-gyp"
-    dependencies:
-      replaces:
-        - npm-12
-        - node-gyp
-      runtime:
-        - npm
-    pipeline:
-      - runs: |
-          set -eu
-          D="${{targets.subpkgdir}}"
-          NM="$D/usr/lib/node_modules/npm/node_modules"
-          # tar: CVE-2026-140234 to 140252 (2026-12-01) are fixed in tar 8, a new API npm does not use, and,
-          # untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24 plus 23b36812 (symlink containment),
-          # f351e5b4 (parser framing) and 73b352e0 (small-archive limits), the last commit before the 8.0 rewrite
-          # (0ad611cf). Built once in step 3b of the main pipeline; package.json still says 7.5.24, so
-          # apps/n8n-runners/vex.openvex.json records the backport.
-          rm -rf "$NM/tar" && mkdir -p "$NM/tar"
-          cp -a /tmp/tar-unpacked/package/. "$NM/tar/"
-          chmod -R a+rX,go-w "$NM/tar"
-          grep -q 'linkpath excessively deep' "$NM/tar/dist/commonjs/index.min.js"
-          grep -q "contains '..' after a path portion" "$NM/tar/dist/commonjs/index.min.js"
-          test -d /usr/lib/node_modules/npm/node_modules/tar || { echo "npm no longer bundles tar; retire this package"; exit 1; }
-          # Trivy reads /var/lib/db/sbom. Both SPDX files already say tar 7.5.24, the backport's own label, so they
-          # need no rewrite; if Wolfi moves either tar, the record no longer matches these files: stop.
-          sbom_tar() { node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d.packages.filter(p=>p.name==="tar").map(p=>p.versionInfo);if(!v.length||v.some(x=>x!=="7.5.24")){console.error(process.argv[1]+" lists tar "+v);process.exit(1)}' "$1"; }
-          src="$(ls /var/lib/db/sbom/npm-12-*.spdx.json)"
-          test "$(echo "$src" | wc -l)" = 1
-          sbom_tar "$src"
-          # node-gyp: npm-12 12.2.3-r1 depends on Wolfi's node-gyp package, which bundles its own tar 7 (7.5.23)
-          G=usr/lib/node_modules/node-gyp/node_modules/tar
-          test -f "/$G/package.json"
-          rm -rf "$D/$G" && mkdir -p "$D/$G" && cp -a "$NM/tar/." "$D/$G/" && chmod -R a+rX,go-w "$D/$G"
-          gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
-          test "$(echo "$gsrc" | wc -l)" = 1
-          sbom_tar "$gsrc"
-    test:
-      pipeline:
-        - runs: |
-            grep -q '"version": "14.0.6"' /usr/lib/node_modules/npm/node_modules/glob/package.json
-            grep -q 'linkpath excessively deep' /usr/lib/node_modules/npm/node_modules/tar/dist/commonjs/index.min.js
-            npm --version
-
 test:
   pipeline:
     - runs: |
@@ -506,6 +418,4 @@ test:
         # the python runner venv must import its pinned deps + the runner module
         /opt/runners/task-runner-python/.venv/bin/python -c "import urllib3, websockets; print('py-runner deps ok')"
         # package managers present for operator customization
-        grep -q '"version": "10.7.1"' /usr/lib/node_modules/npm/node_modules/ip-address/package.json
-        grep -q '"version": "5.0.12"' /usr/lib/node_modules/npm/node_modules/brace-expansion/package.json
-        for t in uv poetry npm yarn pnpm; do command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }; done
+        for t in uv poetry yarn pnpm; do command -v "$t" >/dev/null || { echo "missing $t"; exit 1; }; done
