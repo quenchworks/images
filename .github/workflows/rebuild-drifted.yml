@@ -6,6 +6,10 @@ name: rebuild-drifted
 # UTC) and dispatches build-<app>.yml for every app with a fixable finding. A rebuild that
 # does not clear it fails the 0-CVE gate and publishes nothing, so this cannot ship a worse
 # image; apps on a BLOCKED=1 hold or EOL=1 are skipped by their own prep job.
+#
+# An app built in the last 3 days is skipped. Without that, the apps at the top of the list
+# (most findings, often unscored ones the build gate does not block, so a rebuild leaves them
+# there) took the whole limit every day and the rest of the catalog never got a rebuild.
 on:
   schedule:
     - cron: "17 3 * * *"   # after the nightly scan has pushed security.json
@@ -13,7 +17,7 @@ on:
     inputs:
       limit:
         description: "Most apps to dispatch in one run"
-        default: "15"
+        default: "40"
 
 permissions:
   actions: write
@@ -27,7 +31,7 @@ jobs:
       - name: Dispatch rebuilds for images with fixable findings
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          LIMIT: ${{ inputs.limit || '15' }}
+          LIMIT: ${{ inputs.limit || '40' }}
         run: |
           set -euo pipefail
           curl -fsS https://quench-works.com/api/v1/security.json -o security.json
@@ -41,6 +45,8 @@ jobs:
             wf=".github/workflows/build-${app}.yml"
             if [ ! -f "$wf" ]; then echo "skip ${app}: no ${wf}"; continue; fi
             if grep -qE '^(BLOCKED|EOL)=1' "apps/${app}/build.conf" 2>/dev/null; then echo "skip ${app}: BLOCKED or EOL"; continue; fi
+            last=$(gh run list --repo "${GITHUB_REPOSITORY}" --workflow "build-${app}.yml" --limit 1 --json createdAt --jq '.[0].createdAt // ""')
+            if [ -n "$last" ] && [ "$(date -d "$last" +%s)" -gt "$(date -d '3 days ago' +%s)" ]; then echo "skip ${app}: built ${last}"; continue; fi
             gh workflow run "build-${app}.yml" --repo "${GITHUB_REPOSITORY}" --ref main
             echo "dispatched ${app} (${fixable} fixable)"
             n=$((n + 1))
