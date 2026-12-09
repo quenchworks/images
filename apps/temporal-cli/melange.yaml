@@ -23,8 +23,8 @@ environment:
       - busybox
       - ca-certificates-bundle
       - git
-      # go.mod requires go >= 1.26.x; use the current go-1.26 toolchain.
-      - go-1.26
+      # go.mod requires go >= 1.27.3 since 1.10.4; use the current go-1.27 toolchain.
+      - go-1.27
 
 pipeline:
   # Build from the git tag source tarball. Pinned to the tag; verified by sha256.
@@ -60,15 +60,26 @@ pipeline:
       if [ -f "$srv/common/wideevents/events.go" ]; then
         rm -rf .qw-temporal-server && cp -r "$srv" .qw-temporal-server && chmod -R u+w .qw-temporal-server
         W=.qw-temporal-server/common/wideevents
-        for f in $W/attrs.go $W/events.go $W/namespace_events.go $W/replication_events.go; do
-          sed -i -E 's/\blog\.KeyValue\b/attribute.KeyValue/g; s/\blog\.(String|Int64|Int|Bool|Float64)\(/attribute.\1(/g' "$f"
-          if ! grep -q -E '\blog\.' "$f"; then
-            sed -i 's#"go.opentelemetry.io/otel/log"#"go.opentelemetry.io/otel/attribute"#' "$f"
-          elif ! grep -q '"go.opentelemetry.io/otel/attribute"' "$f"; then
-            sed -i 's#"go.opentelemetry.io/otel/log"#"go.opentelemetry.io/otel/attribute"\n\t"go.opentelemetry.io/otel/log"#' "$f"
+        # every non-test file (server 1.33 added remote_cluster_events, worker_events and namespace_replication_events,
+        # and uses Value, StringValue, Slice and Map, which otel 1.47 also moved into attribute)
+        files="$(find $W -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec grep -l '"go.opentelemetry.io/otel/log"' {} +)"
+        test -n "$files"
+        for f in $files; do
+          # the package name the file uses for otel/log ("log", or an alias such as otellog)
+          al="$(sed -n -E 's#^[[:space:]]*(import[[:space:]]+)?([A-Za-z0-9_]+)[[:space:]]+"go.opentelemetry.io/otel/log"$#\2#p' "$f")"
+          # a one-line `import "…/otel/log"` has no alias (the pattern above reads "import" as one)
+          case "$al" in ""|import) al=log ;; esac
+          sed -i -E "s/\\b$al\\.(KeyValue|Value)\\b/attribute.\\1/g; s/\\b$al\\.(String|Int64|Int|Bool|Float64|StringValue|Int64Value|IntValue|BoolValue|Float64Value|Slice|SliceValue|Map|MapValue)\\(/attribute.\\1(/g" "$f"
+          if grep -q -E "\\b$al\\.(KeyValue|Value|String|StringValue|Int64|Int|Bool|Slice|Map)\\b" "$f"; then
+            echo "FATAL: $f still on the old otel/log API"; exit 1
+          fi
+          if ! grep -q -E "\\b$al\\." "$f"; then
+            # nothing left on otel/log: the import becomes attribute (an alias is dropped)
+            sed -i -E 's#^([[:space:]]*)(import[[:space:]]+)?([A-Za-z0-9_]+[[:space:]]+)?"go.opentelemetry.io/otel/log"$#\1\2"go.opentelemetry.io/otel/attribute"#' "$f"
+          elif grep -q 'attribute\.' "$f" && ! grep -q '"go.opentelemetry.io/otel/attribute"' "$f"; then
+            sed -i -E 's#^([[:space:]]*)(import[[:space:]]+)?([A-Za-z0-9_]+[[:space:]]+)?"go.opentelemetry.io/otel/log"$#&\n\1"go.opentelemetry.io/otel/attribute"#' "$f"
           fi
         done
-        ! grep -n -E '\blog\.(KeyValue|String|Int64|Int|Bool)\b' $W/attrs.go $W/events.go $W/namespace_events.go $W/replication_events.go || { echo "FATAL: wideevents still on the old otel/log API"; exit 1; }
         go mod edit -replace go.temporal.io/server=./.qw-temporal-server
       fi
       FLOOR="github.com/labstack/echo/v4@v4.16.1 github.com/aws/aws-sdk-go-v2/service/lambda@v1.88.5 golang.org/x/net@v0.62.0 golang.org/x/text@v0.43.0 golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2 google.golang.org/grpc@v1.83.2 github.com/jackc/pgx/v5@v5.9.2 github.com/go-jose/go-jose/v4@v4.1.6 github.com/apache/thrift@v0.24.0 github.com/gomarkdown/markdown@v0.0.0-20260724235538-61af6e1e6971 filippo.io/edwards25519@v1.1.1 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/log@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0 go.opentelemetry.io/otel/exporters/prometheus@v0.69.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/sdk/metric@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.temporal.io/server@v1.29.6 github.com/klauspost/compress@v1.19.1"
