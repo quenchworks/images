@@ -99,6 +99,13 @@ pipeline:
       install -d "${{targets.destdir}}/usr/bin"
       go build -trimpath -ldflags "${LDFLAGS}" \
         -o "${{targets.destdir}}/usr/bin/harbor_exporter" ./cmd/exporter
+      # VEX guard (vex.openvex.json): CVE-2026-33540 is in distribution's pull-through cache
+      # (registry/proxy) and CVE-2026-35172 in the registry's blob-descriptor cache (registry/storage).
+      deps="$(go list -deps ./cmd/exporter)"
+      bad="$(printf '%s\n' "$deps" | grep -E '^github.com/docker/distribution/registry/proxy(/|$)' || true)"
+      [ -z "$bad" ] || { echo "distribution registry/proxy is linked, the CVE-2026-33540 VEX no longer holds: $bad"; exit 1; }
+      bad="$(printf '%s\n' "$deps" | grep -E '^github.com/docker/distribution/registry/storage(/|$)' | grep -vE '^github.com/docker/distribution/registry/storage/driver(/|$)' || true)"
+      [ -z "$bad" ] || { echo "distribution registry/storage is linked, the CVE-2026-35172 VEX no longer holds: $bad"; exit 1; }
       cd ..
 
       install -d "${{targets.destdir}}/usr/share/doc/harbor-exporter"
