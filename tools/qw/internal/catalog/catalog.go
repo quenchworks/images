@@ -119,7 +119,9 @@ func versionsOf(slug string) ([]lockVersion, error) {
 		}
 	}
 	// the exact build.conf VERSIONS; if none are published yet (bumped, not rebuilt),
-	// the published FULL versions, never the bare major aliases and never empty
+	// the newest published FULL versions, as many as VERSIONS lists (the window the
+	// bump replaces), never the bare major aliases and never empty. Listing every
+	// published tag put go 1.24.4 and 17 old gravitee lines on the site.
 	allowed := buildVersions(slug)
 	var keep []string
 	for _, t := range order {
@@ -132,6 +134,10 @@ func versionsOf(slug string) ([]lockVersion, error) {
 			if isFullVersion(t) {
 				keep = append(keep, t)
 			}
+		}
+		sort.SliceStable(keep, func(i, j int) bool { return published[keep[i]].created > published[keep[j]].created })
+		if n := max(len(allowed), 1); len(keep) > n {
+			keep = keep[:n]
 		}
 	}
 	var vs []lockVersion
