@@ -42,12 +42,12 @@ pipeline:
       set -eu
       # aws-sdk-s3's default "rustls" feature pulls the legacy hyper 0.14 client on rustls 0.21 / webpki 0.101;
       # the default HTTPS client stays.
-      # 1.163.0: aws-smithy-json 0.62.5 (CVE-2026-18140) needs a newer smithy runtime, which needs serde 1.0.229.
+      # 1.163.0: aws-smithy-json 0.62.5 (CVE-2026-18140) needs a newer smithy runtime, which needs serde >= 1.0.229 (1.0.229 was yanked; 1.0.230 is its replacement).
       sed -i 's|^aws-sdk-s3 = { version = "=1.123.0", features = \["behavior-version-latest"\] }|aws-sdk-s3 = { version = "=1.163.0", default-features = false, features = ["behavior-version-latest", "sigv4a", "http-1x", "default-https-client", "rt-tokio"] }|' Cargo.toml
       grep -q 'aws-sdk-s3 = { version = "=1.163.0", default-features = false' Cargo.toml
-      sed -i 's|^serde = { version = "=1.0.228"|serde = { version = "=1.0.229"|' Cargo.toml
+      sed -i 's|^serde = { version = "=1.0.228"|serde = { version = "=1.0.230"|' Cargo.toml
       sed -i 's|^rand = "=0.9.2"|rand = "=0.9.3"|' Cargo.toml && grep -q '^rand = "=0.9.3"' Cargo.toml
-      grep -q '^serde = { version = "=1.0.229"' Cargo.toml
+      grep -q '^serde = { version = "=1.0.230"' Cargo.toml
       sed -i 's|^zip = "=7.4.0"|zip = "=9.0.5"|; s|^lettre = { version = "=0.11.19"|lettre = { version = "=0.11.22"|; s|^serde_with = { version = "=3.16.1"|serde_with = { version = "=3.21.0"|' Cargo.toml
       # zip 9 needs digest 0.11 final; argon2 0.6.0-rc.2 needs a digest rc: argon2 0.6.0, whose hash_password
       # makes the salt itself
@@ -59,7 +59,10 @@ pipeline:
       if grep -A1 '^name = "rand"$' Cargo.lock | grep -q 'version = "0.9.2"'; then echo "rand 0.9.2 still locked"; exit 1; fi
       cargo update -q -p bytes -p quinn-proto -p rustls-webpki@0.103.8 -p rsa
       cargo update -q -p rustls@0.23.35 --precise 0.23.46
-      for f in crates/models/database/src/user.rs crates/services/user/src/two_factor_operations.rs; do
+      # every file that salts by hand (10.6.4 added two_factor_codes.rs to the 10.6.3 pair)
+      files="$(find crates -name '*.rs' -exec grep -l SaltString {} +)"
+      test -n "$files"
+      for f in $files; do
         sed -i -e 's|, password_hash::SaltString}|}|' -e '/let salt = SaltString::generate();/d' -e 's|, &salt)|)|' "$f"
         if grep -q 'SaltString\|&salt)' "$f"; then echo "argon2 salt patch missed $f"; exit 1; fi
       done
