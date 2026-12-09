@@ -232,6 +232,11 @@ pipeline:
           "tar@7":"7.5.22",               // n8n-nodes-base pins tar 7.5.17 EXACTLY, so this copy
                                           // cannot float (CVE-2026-59873 CRIT/59874 HIGH/59871 MED,
                                           // GHSA-r292-9mhp-454m MED needs >= 7.5.21)
+          "mongodb":"7.10.0",             // n8n-nodes-base pins 6.11.0 exactly, @langchain/mongodb ^6.20.0:
+                                          // CVE-2026-126837 (CRITICAL, SRV host validation) is fixed only in
+                                          // 7.x (NODE-7830, never on 6.x). 7.0 drops only deprecated APIs
+                                          // (MONGODB-CR, stream transform, noResponse, AWS URI creds); n8n
+                                          // uses MongoClient/ObjectId/Binary/MongoBulkWriteError. Node >= 20.19.
           "snowflake-sdk":"3.3.0",        // transitive via n8n-nodes-base (Snowflake node);
                                           // CVE-2026-86597 (2026-10-06) fixes only at 3.3.0.
                                           // 3.x breaks: Node >= 20 (nodejs-24 here) and two
@@ -715,5 +720,8 @@ test:
         test -d /opt/n8n/dist
         # the CLI entry must be present and the sqlite3 native binding must have installed
         find /opt/n8n/node_modules -path '*sqlite3*/*.node' | grep -q .
+        # every mongodb copy is the 7.x override, and the driver loads
+        test -z "$(find /opt/n8n/node_modules -path '*/node_modules/mongodb/package.json' -exec grep -L '"version": "7.10.0"' {} +)"
+        cd /opt/n8n && node -e 'const m=require("mongodb"); if (typeof m.MongoClient!=="function"||typeof m.ObjectId!=="function") process.exit(1); new m.ObjectId(); console.log("mongodb", require("mongodb/package.json").version)'
         # the Snowflake node's driver, moved 2.x -> 3.3.0 by override
         cd /opt/n8n && node -e 'const s=require("snowflake-sdk"); const v=require("snowflake-sdk/package.json").version; if (v!=="3.3.0"||typeof s.createConnection!=="function") { console.error("snowflake-sdk", v); process.exit(1) } console.log("snowflake-sdk", v)'
