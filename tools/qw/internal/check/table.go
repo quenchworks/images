@@ -154,6 +154,7 @@ var table = map[string]check{
 	"ezbookkeeping":                     {src: ghRel("mayswind/ezbookkeeping"), n: 1},
 	"adguardhome":                       {src: ghRel("AdguardTeam/AdGuardHome"), n: 1},
 	"kanidm":                            {src: ghRel("kanidm/kanidm"), n: 1},
+	"kavita":                            {src: ghRel("Kareadita/Kavita"), n: 1},
 	"sonarqube":                         {src: ghRel("SonarSource/sonarqube"), n: 1},
 	"seerr":                             {src: ghRel("fallenbagel/jellyseerr"), n: 1},
 	"semaphore":                         {src: ghRel("semaphoreui/semaphore"), n: 1},

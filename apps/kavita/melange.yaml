@@ -1,0 +1,112 @@
+# Kavita from the release tag. The UI (UI/Web, Angular) builds with Wolfi node + npm into wwwroot; the
+# server is a self-contained dotnet publish of Kavita.Server into /kavita, upstream's layout (Kavita reads
+# wwwroot and writes config/ relative to its working directory). The SDK is Microsoft's tarball, checked
+# against the sha512 Microsoft publishes.
+package:
+  name: quench-kavita
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Kavita, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-only
+  dependencies:
+    runtime:
+      # loaded by the self-contained .NET runtime and NetVips (dlopen, invisible to the SCA)
+      - ca-certificates-bundle
+      - glibc
+      - icu
+      - libgcc
+      - libstdc++
+      - zlib
+      - so:libssl.so.4
+      - so:libcrypto.so.4
+      - so:libvips.so.42
+      - libjemalloc2
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - icu
+      - libstdc++
+      - zlib
+      - openssl
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Kareadita/Kavita/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: UI
+    runs: |
+      set -eu
+      cd UI/Web
+      export HOME="$(mktemp -d)" NG_CLI_ANALYTICS=false
+      npm ci --legacy-peer-deps --no-audit --no-fund
+      npm run prod
+      test -f dist/browser/index.html
+
+  - name: .NET SDK and pdfium
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64)  rid=linux-x64;   sha=__SDK_SHA_X64__; psha=__PDFIUM_SHA_X64__ ;;
+        aarch64) rid=linux-arm64; sha=__SDK_SHA_ARM__; psha=__PDFIUM_SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL -o /tmp/sdk.tgz "https://builds.dotnet.microsoft.com/dotnet/Sdk/__SDK__/dotnet-sdk-__SDK__-$rid.tar.gz"
+      echo "$sha  /tmp/sdk.tgz" | sha512sum -c -
+      mkdir -p /opt/dotnet && tar -xzf /tmp/sdk.tgz -C /opt/dotnet && rm /tmp/sdk.tgz
+      curl -fsSL -o /tmp/pdfium.tgz "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F__PDFIUM__/pdfium-$rid.tgz"
+      echo "$psha  /tmp/pdfium.tgz" | sha256sum -c -
+      mkdir -p /tmp/pdfium && tar -xzf /tmp/pdfium.tgz -C /tmp/pdfium && rm /tmp/pdfium.tgz
+      echo "$rid" > /tmp/rid
+
+  - name: Publish
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
+      rid=$(cat /tmp/rid)
+      out="${{targets.destdir}}/kavita"
+      # prebuilt libvips from NuGet out: NetVips loads Wolfi's libvips.so.42 instead
+      sed -i '/PackageReference Include="NetVips.Native"/d' Kavita.Common/Kavita.Common.csproj Kavita.Services/Kavita.Services.csproj
+      if grep -rqs 'NetVips.Native' --include='*.csproj' .; then echo "NetVips.Native still referenced"; exit 1; fi
+      # Kavita only seeds config/appsettings.json by moving config/appsettings-init.json, which a mounted
+      # (empty) config volume never holds; upstream's shell entrypoint copies it in. Copy from the app dir.
+      sed -i 's|Path.Join(Directory.GetCurrentDirectory(), "config/appsettings-init.json")|Path.Join(AppContext.BaseDirectory, "appsettings-init.json")|; s|File.Move(firstRunConfigFilePath, actualRunConfigFilePath);|Directory.CreateDirectory(Path.GetDirectoryName(actualRunConfigFilePath)!); File.Copy(firstRunConfigFilePath, actualRunConfigFilePath);|' Kavita.Server/Program.cs
+      grep -q 'AppContext.BaseDirectory, "appsettings-init.json"' Kavita.Server/Program.cs
+      grep -q 'File.Copy(firstRunConfigFilePath, actualRunConfigFilePath)' Kavita.Server/Program.cs
+      cd Kavita.Server
+      /opt/dotnet/dotnet publish -c Release --self-contained true -r "$rid" -p:DebugType=none -o "$out"
+      mv "$out/Kavita.Server" "$out/Kavita"
+      rm -rf "$out/wwwroot" "$out/BuildHost-net472" "$out/BuildHost-netcore" "$out/config"
+      cp -R ../UI/Web/dist/browser "$out/wwwroot"
+      cp config/appsettings.json "$out/appsettings-init.json"
+      # LTTng tracing provider: optional (the runtime skips it when absent) and the only user of liblttng-ust
+      rm -f "$out/libcoreclrtraceptprovider.so"
+      # Docnet.Core ships an old pdfium; replace every copy with the pinned current build
+      n=0
+      for f in $(find "$out" -name 'pdfium.so' -o -name 'libpdfium.so'); do cp /tmp/pdfium/lib/libpdfium.so "$f"; n=$((n+1)); done
+      test "$n" -ge 1
+      if find "$out" -name 'libvips*' | grep -q .; then echo "bundled libvips left"; exit 1; fi
+      test -x "$out/Kavita"
+      mkdir -p "${{targets.destdir}}/usr/share/licenses/kavita"
+      cp ../LICENSE "${{targets.destdir}}/usr/share/licenses/kavita/"
+      cp /tmp/pdfium/LICENSE "${{targets.destdir}}/usr/share/licenses/kavita/pdfium-binaries-LICENSE"
+
+test:
+  pipeline:
+    - runs: |
+        test -x /kavita/Kavita
+        test -f /kavita/wwwroot/index.html
+        test -f /kavita/appsettings-init.json
