@@ -37,7 +37,10 @@ pipeline:
       node -e '
         const fs = require("fs");
         const p = JSON.parse(fs.readFileSync("package.json"));
-        Object.assign(p.dependencies, { "@fastify/busboy": "3.2.2", "body-parser": "2.4.0", "morgan": "1.12.1" });
+        Object.assign(p.dependencies, { "@fastify/busboy": "3.2.2", "body-parser": "2.4.0", "morgan": "1.12.1",
+          // CVE-2026-126837 (CRITICAL, SRV host validation) is fixed only on 7.x (NODE-7830). 7.0 drops
+          // cursor.stream({ transform }), which the JSON export used: patched below to cursor.map().stream().
+          "mongodb": "7.10.0" });
         p.resolutions = {
           "express/body-parser": "1.20.9", "path-to-regexp@~0.1.12": "0.1.13",
           "qs": "6.16.1", "lodash": "4.18.1", "csurf/cookie": "0.7.2", "proxy-addr": "2.0.8",
@@ -45,6 +48,15 @@ pipeline:
         };
         fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
       '
+      node -e '
+        const fs = require("fs"), f = "lib/routes/collection.js";
+        const old = "await req.collection.find(query, queryOptions).stream({\n        transform(item) {\n          return bson.toJsonString(item);\n        },\n      }).pipe(res);";
+        let t = fs.readFileSync(f, "utf8");
+        if (t.split(old).length !== 2) { console.error("export stream call not found once"); process.exit(1); }
+        t = t.replace(old, "await req.collection.find(query, queryOptions).map((item) => bson.toJsonString(item)).stream().pipe(res);");
+        fs.writeFileSync(f, t);
+      '
+      if grep -rn "stream({" lib; then echo "a cursor.stream({ transform }) call is left"; exit 1; fi
       export YARN_ENABLE_GLOBAL_CACHE=false YARN_ENABLE_TELEMETRY=0
       yarn="node .yarn/releases/yarn-4.12.0.cjs"
       $yarn install
@@ -54,7 +66,7 @@ pipeline:
       node -e '
         const want = { "body-parser": "2.4.0", "express/node_modules/body-parser": "1.20.9",
           qs: "6.16.1", lodash: "4.18.1", cookie: "0.7.2", "path-to-regexp": "0.1.13",
-          morgan: "1.12.1", "@fastify/busboy": "3.2.2" };
+          morgan: "1.12.1", "@fastify/busboy": "3.2.2", mongodb: "7.10.0" };
         for (const [k, v] of Object.entries(want)) {
           const got = require("./node_modules/" + k + "/package.json").version;
           if (got !== v) { console.error(k, "is", got, "not", v); process.exit(1); }
