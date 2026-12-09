@@ -100,16 +100,16 @@ func init() {
 		}
 		name := t.Name("")
 		t.Start(name, []string{"--read-only", "--tmpfs", "/var/lib/derper:rw,uid=1001,gid=1001", "--sysctl", "net.ipv4.ip_unprivileged_port_start=0",
-			"-v", certs + ":/certs:ro", "-p", "127.0.0.1:18443:443", "-p", "127.0.0.1:13478:3478/udp"},
+			"-v", certs + ":/certs:ro", "-p", "127.0.0.1:18198:443", "-p", "127.0.0.1:13478:3478/udp"},
 			"-a", ":443", "-http-port", "-1", "-stun-port", "3478", "-certmode", "manual", "-certdir", "/certs", "-hostname", host, "-c", "/var/lib/derper/derper.json")
 		var home string
 		t.waitFor(60, time.Second, name, "derper never served HTTPS", func() bool {
-			code, body := sniGet("https://127.0.0.1:18443/", certs, host)
+			code, body := sniGet("https://127.0.0.1:18198/", certs, host)
 			home = body
 			return code == http.StatusOK
 		})
 		t.Contains(home, "DERP", "the DERP home page")
-		if code, _ := sniGet("https://127.0.0.1:18443/derp/probe", certs, host); code != http.StatusOK {
+		if code, _ := sniGet("https://127.0.0.1:18198/derp/probe", certs, host); code != http.StatusOK {
 			t.Fatalf("/derp/probe answered %d\n%s", code, t.Logs(name))
 		}
 		if !stunBinding("127.0.0.1:13478") {

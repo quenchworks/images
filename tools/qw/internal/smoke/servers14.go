@@ -202,7 +202,7 @@ func init() {
 		}
 		name := t.Name("")
 		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp", "-v", w + "/mappings:/home/wiremock/mappings:ro", "-v", certs + ":/certs:ro",
-			"-p", "127.0.0.1:18080:8080", "-p", "127.0.0.1:18443:8443"},
+			"-p", "127.0.0.1:18080:8080", "-p", "127.0.0.1:18195:8443"},
 			"--https-port", "8443", "--https-keystore", "/certs/keystore.p12", "--keystore-type", "PKCS12",
 			"--keystore-password", "quench-smoke", "--key-manager-password", "quench-smoke")
 		b := "http://127.0.0.1:18080"
@@ -225,7 +225,7 @@ func init() {
 		if _, got := Get(b + "/via/hello?name=proxied"); got != "hi proxied 1,234.50 5" {
 			t.Fatalf("proxy: %s", got)
 		}
-		r, err := tlsc.Get("https://127.0.0.1:18443/__admin/health")
+		r, err := tlsc.Get("https://127.0.0.1:18195/__admin/health")
 		if err != nil || r.StatusCode != 200 || r.ProtoMajor != 2 {
 			t.Fatalf("HTTPS/2 health: %v %v", err, r)
 		}

@@ -60,7 +60,7 @@ func init() {
 		t.Docker("network", "create", net_)
 		t.Cleanup(func() { docker("network", "rm", net_) })
 		t.Cleanup(func() { docker("rm", "-f", srv, cli) })
-		t.Docker("run", "-d", "--name", srv, "--network", net_, "--read-only", "-v", vol+":/certs:ro", "-p", "127.0.0.1:18443:8443", t.Image,
+		t.Docker("run", "-d", "--name", srv, "--network", net_, "--read-only", "-v", vol+":/certs:ro", "-p", "127.0.0.1:18196:8443", t.Image,
 			"server", "--listen", "0.0.0.0:8443", "--target", "127.0.0.1:6060", "--status", "http://127.0.0.1:6060",
 			"--cert", "/certs/server.crt", "--key", "/certs/server.key", "--cacert", "/certs/ca.crt", "--allow-cn", "client")
 		t.Docker("run", "-d", "--name", cli, "--network", net_, "--read-only", "-v", vol+":/certs:ro", "-p", "127.0.0.1:18080:8080", t.Image,
@@ -77,7 +77,7 @@ func init() {
 			TLSClientConfig: &tls.Config{RootCAs: pool, ServerName: srv},
 			DialContext:     (&net.Dialer{}).DialContext,
 		}}
-		if r, err := nocert.Get("https://127.0.0.1:18443/_status"); err == nil {
+		if r, err := nocert.Get("https://127.0.0.1:18196/_status"); err == nil {
 			r.Body.Close()
 			t.Fatalf("server accepted a client without a certificate (HTTP %d)", r.StatusCode)
 		}

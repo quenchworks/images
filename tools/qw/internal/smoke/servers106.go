@@ -30,7 +30,7 @@ db_path = "/data/kanidm.db"
 tls_chain = "/etc/kanidm/chain.pem"
 tls_key = "/etc/kanidm/serverKey.pem"
 domain = "localhost"
-origin = "https://localhost:18443"
+origin = "https://localhost:18197"
 `
 		for name, body := range map[string][]byte{"server.toml": []byte(cfg), "chain.pem": append(srv, ca...)} {
 			if err := os.WriteFile(filepath.Join(dir, name), body, 0o644); err != nil {
@@ -45,7 +45,7 @@ origin = "https://localhost:18443"
 			t.Fatalf("CA: %v", err)
 		}
 		status := func() (int, string) {
-			r, err := cl.Get("https://127.0.0.1:18443/status")
+			r, err := cl.Get("https://127.0.0.1:18197/status")
 			if err != nil {
 				return 0, err.Error()
 			}
@@ -55,7 +55,7 @@ origin = "https://localhost:18443"
 		}
 		start := func(name string) {
 			t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-v", dir + ":/etc/kanidm:ro", "-v", vol + ":/data",
-				"-p", "127.0.0.1:18443:8443"})
+				"-p", "127.0.0.1:18197:8443"})
 			t.waitFor(90, time.Second, name, "kanidmd never answered /status", func() bool {
 				if t.Docker("inspect", "-f", "{{.State.Running}}", name) != "true" {
 					t.Fatalf("kanidmd exited\n%s", t.Logs(name))
