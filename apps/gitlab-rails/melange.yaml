@@ -93,16 +93,28 @@ pipeline:
       # named security floats through (--conservative --patch: nothing else moves). Put it back once 7 clears them.
       sed -i "s/^source 'https:\/\/rubygems.org', cooldown: 7$/source 'https:\/\/rubygems.org', cooldown: 3/" Gemfile
       grep -q "^source 'https://rubygems.org', cooldown: 3$" Gemfile
-      bundle lock --conservative --patch --update addressable graphql mail msgpack net-ssh puma rack resolv rubyntlm sanitize webauthn
+      bundle lock --conservative --patch --update graphql mail msgpack net-ssh puma rack resolv rubyntlm sanitize webauthn
+      # addressable 2.9.2: CVE-2026-141524 to 141539, fixed only in 2.10.0. fog-aliyun 0.4.1 (the newest) caps it at
+      # < 2.10, but its only use, URI.encode_component with a String character class, is unchanged in 2.10.0. So
+      # fog-aliyun is vendored with the cap raised (GitLab keeps its own path gems in vendor/gems too).
+      gem fetch fog-aliyun -v 0.4.1
+      echo "88c8bf8dbf6c01ada34ec6241e44a18cd80696cdb455acf4618a17936313c803  fog-aliyun-0.4.1.gem" | sha256sum -c -
+      gem unpack fog-aliyun-0.4.1.gem --target vendor/gems
+      gem spec fog-aliyun-0.4.1.gem --ruby > vendor/gems/fog-aliyun-0.4.1/fog-aliyun.gemspec
+      rm fog-aliyun-0.4.1.gem
+      sed -i 's/"< 2.10"/"< 2.11"/' vendor/gems/fog-aliyun-0.4.1/fog-aliyun.gemspec
+      grep -q '"< 2.11"' vendor/gems/fog-aliyun-0.4.1/fog-aliyun.gemspec
+      sed -i "s|^gem 'fog-aliyun', '~> 0.4',|gem 'fog-aliyun', '~> 0.4', path: 'vendor/gems/fog-aliyun-0.4.1',|" Gemfile
+      grep -q "^gem 'fog-aliyun', '~> 0.4', path: 'vendor/gems/fog-aliyun-0.4.1'," Gemfile
       # websocket-driver 0.8.2: GHSA-pf93-24xc-xgxc (CRITICAL), fixed in 0.9.0 (2026-11-16); actioncable needs >= 0.6.1
-      # addressable stays on 2.9.x: its CVE-2026-141524 to 141539 fix is 2.10.0 only, and fog-aliyun 0.4.1 (the newest)
-      # requires addressable < 2.10, see the STATUS hold in build.conf
       # oauth2 2.0.25: GHSA-h4fh-g8xf-8255 (CRITICAL), fixed in 2.1.0; the Gemfile allows ~> 2.0
-      bundle lock --conservative --minor --update faraday-http-cache view_component omniauth websocket-driver oauth2
-      for want in 'addressable 2.9.[1-9]' 'faraday-http-cache 2.[89]' 'graphql 2.6.1[6-9]' 'mail 2.9.[1-9]' \
+      # excon 1.8.0: GHSA-h8qf-v835-mx7g (HIGH), fixed in 1.9.0 (fog-core allows ~> 1.0)
+      bundle lock --conservative --minor --update addressable faraday-http-cache view_component omniauth websocket-driver oauth2 excon
+      for want in 'addressable 2.(1[0-9]|[2-9][0-9])\.' 'faraday-http-cache 2.[89]' 'graphql 2.6.1[6-9]' 'mail 2.9.[1-9]' \
                   'msgpack 1.8.[7-9]' 'net-ssh 7.3.([5-9]|[1-9][0-9])' 'rack 2.2.(2[5-9]|[3-9][0-9])' 'resolv 0.7.[2-9]' \
                   'rubyntlm 0.6.[6-9]' 'sanitize 7.0.[2-9]' 'view_component 4.1[4-9]' 'omniauth 2.2' 'websocket-driver 0.9' \
-                  'webauthn 3.4.([5-9]|[1-9][0-9])' 'oauth2 2.([1-9]|[1-9][0-9])\.'; do
+                  'webauthn 3.4.([5-9]|[1-9][0-9])' 'oauth2 2.([1-9]|[1-9][0-9])\.' \
+                  'excon 1.([9]|[1-9][0-9])\.'; do
         set -- $want
         grep -qE "^    $1 \\($2" Gemfile.lock || { echo "float did not land: $1 $2"; exit 1; }
       done
