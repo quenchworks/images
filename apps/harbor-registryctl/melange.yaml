@@ -94,6 +94,15 @@ pipeline:
       install -d "${{targets.destdir}}/usr/bin"
       go build -trimpath -ldflags "${LDFLAGS}" \
         -o "${{targets.destdir}}/usr/bin/harbor_registryctl" ./registryctl
+      # VEX guard (vex.openvex.json): CVE-2026-33540 is in distribution's pull-through cache
+      # (registry/proxy) and CVE-2026-35172 in the registry's blob-descriptor cache (registry/storage).
+      deps="$(go list -deps ./registryctl)"
+      bad="$(printf '%s\n' "$deps" | grep -E '^github.com/docker/distribution/registry/proxy(/|$)' || true)"
+      [ -z "$bad" ] || { echo "distribution registry/proxy is linked, the CVE-2026-33540 VEX no longer holds: $bad"; exit 1; }
+      # registryctl links registry/storage, but only to run storage.NewVacuum on the raw driver
+      ! printf '%s\n' "$deps" | grep -q '/registryctl/api/registry/test$' || { echo "the registry test helper is linked"; exit 1; }
+      used="$(find registryctl -name '*.go' ! -name '*_test.go' ! -path '*/api/registry/test/*' -exec grep -hoE '\bstorage\.[A-Z][A-Za-z]+' {} + | sort -u)"
+      [ "$used" = "storage.NewVacuum" ] || { echo "registryctl uses more of registry/storage than NewVacuum, the CVE-2026-35172 VEX no longer holds: $used"; exit 1; }
       cd ..
 
       install -d "${{targets.destdir}}/usr/share/doc/harbor-registryctl"
