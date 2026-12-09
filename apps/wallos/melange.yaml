@@ -87,6 +87,12 @@ pipeline:
       sed -i 's/ > 0 || throw new InvalidArgumentException(/ >= 1 \&\& $value <= 10 || throw new InvalidArgumentException(/; s/Digits must be at least 1/Digits must be between 1 and 10/' "$t"
       [ "$(grep -c '$value <= 10' "$t")" = 2 ] || { echo "FATAL: OTPHP digits backport did not apply"; exit 1; }
       php -l "$t"
+      # Migrations probe pragma_table_info and leave the result set open; newer SQLite refuses the
+      # ALTER TABLE ... DROP COLUMN that follows in 000036 ("database table is locked"), and the first
+      # start dies. Finalize each probe right after its fetch. Appended on the same line: half the files are CRLF.
+      sed -i -E 's/(\$columnRequired = \$columnQuery->fetchArray\([^;]*;)/\1 $columnQuery->finalize();/; s/(\$tableExists = \$tableQuery->fetchArray\([^;]*;)/\1 $tableQuery->finalize();/' migrations/*.php
+      [ ! -f migrations/000036.php ] || grep -q 'columnQuery->finalize();' migrations/000036.php || { echo "FATAL: migration finalize patch did not apply"; exit 1; }
+      for f in migrations/*.php; do php -l "$f" >/dev/null; done
       d="${{targets.destdir}}/var/www/wallos"
       install -d "$d"
       cp -a api endpoints images includes libs migrations scripts styles webfonts *.php robots.txt service-worker.js "$d/"
