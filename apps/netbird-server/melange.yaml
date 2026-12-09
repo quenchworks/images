@@ -32,6 +32,13 @@ pipeline:
   - runs: |
       set -eu
       export CGO_ENABLED=1 GOFLAGS=-mod=mod GOTOOLCHAIN=local
+      # x/crypto 0.60.0 (the house floor) makes nacl/box panic on a low-order peer key. NetBird 0.85
+      # calls box.Precompute on one at package init, so every binary died before main; 0.83 calls
+      # box.Seal/Open/Precompute per peer, so a low-order key from a peer would crash the process.
+      # The per-version patch recovers the panic and returns an error (or, in SharedKeyCache, a
+      # random key nothing can open). A version without a patch file fails here on purpose.
+      patch -p1 < netbird-box-${{package.version}}.patch
+      grep -q 'recover()' encryption/encryption.go || { echo "netbird box patch did not apply"; exit 1; }
       # Go module floors, raise only (go get is exact; memory go-get-is-exact-not-a-floor). Shared go.mod,
       # so every NetBird image takes the same set. Measured on v0.83.1 (gate 2026-11-17).
       floor() {

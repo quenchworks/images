@@ -1,0 +1,58 @@
+--- a/encryption/encryption.go
++++ b/encryption/encryption.go
+@@ -15,7 +15,13 @@
+ // Wireguard keys are used for encryption
+ 
+ // Encrypt encrypts a message using local Wireguard private key and remote peer's public key.
+-func Encrypt(msg []byte, peerPublicKey wgtypes.Key, privateKey wgtypes.Key) ([]byte, error) {
++func Encrypt(msg []byte, peerPublicKey wgtypes.Key, privateKey wgtypes.Key) (out []byte, err error) {
++	// x/crypto 0.60.0+ makes box.Seal panic on a low-order peer key: return an error instead.
++	defer func() {
++		if recover() != nil {
++			out, err = nil, fmt.Errorf("encrypt for peer %s: low-order public key", peerPublicKey.String())
++		}
++	}()
+ 	nonce, err := genNonce()
+ 	if err != nil {
+ 		return nil, err
+@@ -24,7 +30,13 @@
+ }
+ 
+ // Decrypt decrypts a message that has been encrypted by the remote peer using Wireguard private key and remote peer's public key.
+-func Decrypt(encryptedMsg []byte, peerPublicKey wgtypes.Key, privateKey wgtypes.Key) ([]byte, error) {
++func Decrypt(encryptedMsg []byte, peerPublicKey wgtypes.Key, privateKey wgtypes.Key) (out []byte, err error) {
++	// x/crypto 0.60.0+ makes box.Open panic on a low-order peer key: return an error instead.
++	defer func() {
++		if recover() != nil {
++			out, err = nil, fmt.Errorf("failed to decrypt message from peer %s: low-order public key", peerPublicKey.String())
++		}
++	}()
+ 	nonce, err := genNonce()
+ 	if err != nil {
+ 		return nil, err
+--- a/encryption/sharedkey.go
++++ b/encryption/sharedkey.go
+@@ -1,6 +1,7 @@
+ package encryption
+ 
+ import (
++	"crypto/rand"
+ 	"fmt"
+ 	"sync"
+ 
+@@ -126,6 +127,15 @@
+ // this cache avoids.
+ func (c *SharedKeyCache) derive(peerPublicKey wgtypes.Key) *[32]byte {
+ 	shared := new([32]byte)
++	// x/crypto 0.60.0+ makes box.Precompute panic on a low-order peer key. Use a random key
++	// instead: nothing sealed for that peer opens, and nothing it sends verifies.
++	defer func() {
++		if recover() != nil {
++			if _, err := rand.Read(shared[:]); err != nil {
++				panic(err)
++			}
++		}
++	}()
+ 	box.Precompute(shared, toByte32(peerPublicKey), toByte32(c.privateKey))
+ 	return shared
+ }
