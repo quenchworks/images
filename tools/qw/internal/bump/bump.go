@@ -290,6 +290,14 @@ func Run(args []string) int {
 		return 2
 	}
 	app, versions := args[0], args[1:]
+	// one quoted "1.26.12 1.27.5" argument writes a single [1.26.12 1.27.5] map key that
+	// sources fine and dies later on `PKG[$1]: unbound variable` (go, 2026-12-09)
+	for _, v := range versions {
+		if strings.ContainsAny(v, " \t\n") {
+			fmt.Printf("usage: qw bump <app> <version> [<version> ...]: pass each version as its own argument, not %q\n", v)
+			return 2
+		}
+	}
 	if p := chartLineDropped(app, versions); p != "" {
 		chart, pin, _ := strings.Cut(p, " ")
 		fmt.Printf("!! %s: chart %s pins %s and no version given is on its line; pass %s (or a newer patch of it) too, or move the chart first\n", app, chart, pin, pin)
