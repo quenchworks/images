@@ -35,8 +35,15 @@ func init() {
 			c, _ := Get(ops + "/healthz")
 			return c == 200
 		})
-		_, ch := Get(adm + "/participation/v1/channels")
-		t.Contains(ch, `"channels"`, "channel participation API")
+		// the admin listener comes up after /healthz; until it does, docker's port proxy resets the connection
+		// (2.5.16 on the arm runner, 2026-12-09)
+		t.waitFor(30, time.Second, name, "channel participation API never answered", func() bool {
+			if t.Docker("inspect", "-f", "{{.State.Running}}", name) != "true" {
+				t.Fatalf("orderer exited\n%s", t.Logs(name))
+			}
+			_, ch := Get(adm + "/participation/v1/channels")
+			return strings.Contains(ch, `"channels"`)
+		})
 		_, ver := Get(ops + "/version")
 		if t.Want != "" {
 			t.Contains(ver, `"Version":"`+t.Want+`"`, "operations /version")
