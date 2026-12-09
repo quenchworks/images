@@ -1,0 +1,193 @@
+# Yamtrack from the release tag: the Django app (upstream's src/) under /usr/share/yamtrack with its venv, and
+# nonroot nginx + supervisord configs under /etc/yamtrack. The SQLite database lives in /var/lib/yamtrack.
+package:
+  name: quench-yamtrack
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Yamtrack media tracker, built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - busybox            # the init script is a shell script
+      - ca-certificates-bundle
+      - nginx              # static files and the proxy in front of gunicorn
+      - python-3.13        # the venv references the system interpreter
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - postgresql-17-dev  # libpq for psycopg-c
+      - python-3.13
+      - python-3.13-dev
+      - uv
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/FuzzyGrim/Yamtrack/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Python app
+    runs: |
+      set -eu
+      grep -q '^version = "${{package.version}}"' pyproject.toml
+      export UV_PYTHON=/usr/bin/python3.13 UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR="$(mktemp -d)" UV_LINK_MODE=copy
+      uv sync --frozen --no-dev
+      P=.venv/bin/python
+      # psycopg's C implementation against Wolfi's libpq, in place of the binary wheel (which bundles libpq and OpenSSL)
+      uv pip uninstall --python $P psycopg-binary
+      uv pip install --python $P --no-binary psycopg-c "psycopg-c==$($P -c 'import importlib.metadata as m; print(m.version("psycopg"))')"
+      # fixed releases over upstream's lock. Upstream's dev branch (2026-12-08) already moved Django 5.2.17, oauthlib 4,
+      # sqlparse 0.6, PyJWT 2.15 and urllib3 2.8. Pillow 13 and soupsieve 4 are new majors: Yamtrack imports neither
+      # (Pillow comes in through apprise, soupsieve through beautifulsoup4's select API).
+      set -- django==5.2.17 oauthlib==4.0.1 sqlparse==0.6.0 pyjwt==2.15.0 urllib3==2.8.0 certifi==2026.10.18 \
+        dnspython==2.9.2 aiohttp==3.14.4 multidict==6.9.1 pillow==13.0.0 soupsieve==4.1
+      uv pip install --python $P "$@"
+      for pv in "$@"; do
+        test "$($P -c "import importlib.metadata as m; print(m.version('${pv%%==*}'))")" = "${pv#*==}" || { echo "${pv%%==*} did not reach ${pv#*==}"; exit 1; }
+      done
+      uv pip check --python $P
+      $P -c "import django, psycopg; assert psycopg.pq.__impl__ == 'c', psycopg.pq.__impl__; print('django', django.get_version())"
+      test -x .venv/bin/gunicorn && test -x .venv/bin/celery && test -x .venv/bin/supervisord
+      # collectstatic at build time, as upstream's Dockerfile does (settings create src/db on import)
+      (cd src && ../.venv/bin/python manage.py collectstatic --noinput >/dev/null && rm -rf db)
+      test -d src/staticfiles
+
+  - name: Install
+    runs: |
+      set -eu
+      A="${{targets.destdir}}/usr/share/yamtrack"
+      install -d "$A" "${{targets.destdir}}/etc/yamtrack" "${{targets.destdir}}/usr/libexec"
+      cp -a src/. "$A/"
+      cp -a .venv "$A/.venv"
+      # uv's world-writable lock file: only uv uses it, never at runtime
+      rm -f "$A/.venv/.lock"
+      # the venv was built here; its scripts must point at its final home
+      sed -i "s|$(pwd)/.venv|/usr/share/yamtrack/.venv|g" "$A"/.venv/bin/* 2>/dev/null || true
+      head -1 "$A/.venv/bin/celery" | grep -qxE '#!/usr/share/yamtrack/\.venv/bin/python3?'
+      # settings keep SQLite in BASE_DIR/db: point it at the data volume
+      ln -s /var/lib/yamtrack "$A/db"
+
+      # nonroot: no user directive, pid and temp paths under /tmp
+      cat > "${{targets.destdir}}/etc/yamtrack/nginx.conf" <<'NGINX'
+      worker_processes auto;
+      pid /tmp/nginx.pid;
+      error_log /dev/stderr warn;
+      events { worker_connections 1024; }
+      http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          access_log /dev/stdout combined;
+          client_body_temp_path /tmp/nginx-client-body;
+          proxy_temp_path       /tmp/nginx-proxy;
+          fastcgi_temp_path     /tmp/nginx-fastcgi;
+          uwsgi_temp_path       /tmp/nginx-uwsgi;
+          scgi_temp_path        /tmp/nginx-scgi;
+          sendfile on;
+          tcp_nodelay on;
+          keepalive_timeout 65;
+          client_max_body_size 20M;
+          client_body_buffer_size 256k;
+          gzip on;
+          gzip_types text/plain text/css application/json application/javascript text/xml application/xml text/javascript;
+          server {
+              listen 8000;
+              server_name _;
+              add_header X-Frame-Options "SAMEORIGIN" always;
+              add_header X-Content-Type-Options "nosniff" always;
+              add_header Referrer-Policy "no-referrer-when-downgrade" always;
+              location / {
+                  proxy_pass http://127.0.0.1:8001;
+                  proxy_set_header Host $http_host;
+                  proxy_set_header X-Real-IP $remote_addr;
+                  proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+                  proxy_set_header X-Forwarded-Proto $http_x_forwarded_proto;
+              }
+              location /static/ {
+                  alias /usr/share/yamtrack/staticfiles/;
+                  expires 30d;
+                  add_header Cache-Control "public";
+              }
+          }
+      }
+      NGINX
+
+      # every program runs as the image user (1001); logs go to the container's stdout/stderr
+      cat > "${{targets.destdir}}/etc/yamtrack/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/null
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [program:nginx]
+      command=/usr/sbin/nginx -e /dev/stderr -c /etc/yamtrack/nginx.conf -g "daemon off;"
+      priority=1
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+
+      [program:gunicorn]
+      command=/usr/share/yamtrack/.venv/bin/gunicorn --control-socket /tmp/gunicorn.ctl --config python:config.gunicorn config.wsgi:application
+      directory=/usr/share/yamtrack
+      priority=5
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+
+      [program:celery]
+      command=/usr/share/yamtrack/.venv/bin/celery --app config worker --loglevel INFO --without-mingle --without-gossip
+      directory=/usr/share/yamtrack
+      stopasgroup=true
+      stopwaitsecs=60
+      priority=10
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+
+      [program:celery-beat]
+      command=/usr/share/yamtrack/.venv/bin/celery --app config beat --loglevel INFO
+      directory=/usr/share/yamtrack
+      stopasgroup=true
+      priority=15
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+      SUP
+
+      cat > "${{targets.destdir}}/usr/libexec/yamtrack-init" <<'INIT'
+      #!/bin/sh
+      set -eu
+      # upstream falls back to a fixed, published SECRET when none is set: refuse to start instead
+      if [ -z "${SECRET:-}" ] && [ -z "${SECRET_FILE:-}" ]; then
+        echo "yamtrack: set SECRET (or SECRET_FILE) to a long random string" >&2
+        exit 1
+      fi
+      mkdir -p /var/lib/yamtrack
+      cd /usr/share/yamtrack
+      python manage.py migrate --noinput
+      exec supervisord -c /etc/yamtrack/supervisord.conf
+      INIT
+      chmod 0755 "${{targets.destdir}}/usr/libexec/yamtrack-init"
+      head -1 "${{targets.destdir}}/usr/libexec/yamtrack-init" | grep -qx '#!/bin/sh'
+      grep -q '^\[program:celery-beat\]$' "${{targets.destdir}}/etc/yamtrack/supervisord.conf"
+
+test:
+  pipeline:
+    - runs: |
+        /usr/share/yamtrack/.venv/bin/python -c "import django, psycopg; print(django.get_version(), psycopg.pq.__impl__)"
+        test -L /usr/share/yamtrack/db
+        test -f /usr/share/yamtrack/staticfiles/admin/css/base.css

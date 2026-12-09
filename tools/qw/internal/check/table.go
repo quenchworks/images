@@ -156,6 +156,7 @@ var table = map[string]check{
 	"kanidm":                            {src: ghRel("kanidm/kanidm"), n: 1},
 	"hortusfox":                         {src: ghRel("danielbrendel/hortusfox-web"), n: 1},
 	"jotty":                             {src: ghRel("fccview/jotty"), n: 1},
+	"yamtrack":                          {src: ghRel("FuzzyGrim/Yamtrack"), n: 1},
 	"kavita":                            {src: ghRel("Kareadita/Kavita"), n: 1},
 	"sonarqube":                         {src: ghRel("SonarSource/sonarqube"), n: 1},
 	"seerr":                             {src: ghRel("fallenbagel/jellyseerr"), n: 1},
