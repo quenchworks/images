@@ -49,6 +49,7 @@ environment:
       - busybox
       - ca-certificates-bundle
       - composer
+      - git   # composer update clones the two vcs forks (no-api), build time only
       - jq
       - php-8.5
       - php-8.5-config
@@ -89,6 +90,13 @@ pipeline:
       set -eu
       export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)" YARN_CACHE_FOLDER="$(mktemp -d)"
       composer install --no-dev --no-interaction --no-progress --optimize-autoloader
+      # composer.json lists two GitHub vcs forks (berrnd/lessql, berrnd/php-gettext); an update would query the
+      # GitHub API for them, which needs auth here. no-api makes composer clone them over git instead.
+      jq '.repositories |= map(. + {"no-api": true})' composer.json > composer.json.new && mv composer.json.new composer.json
+      # nesbot/carbon 3.15.2 fixes CVE-2026-140253 and CVE-2026-141398 (same 3.x API; adds symfony/polyfill-time)
+      composer update --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --with-dependencies nesbot/carbon
+      v=$(composer show --locked nesbot/carbon --format=json | jq -r .versions[0])
+      php -r 'exit(version_compare(ltrim($argv[1], "v"), "3.15.2", ">=") ? 0 : 1);' "$v" || { echo "carbon $v is below 3.15.2"; exit 1; }
       # moment 2.30.1 (CVE fixed in 2.31.0) comes in through ^2 ranges; resolve them all to 2.31.0
       jq '.dependencies.moment = "2.31.0" | .resolutions = {"moment": "2.31.0"}' package.json > package.json.new && mv package.json.new package.json
       yarn install --non-interactive
