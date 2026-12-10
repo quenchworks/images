@@ -197,15 +197,20 @@ pipeline:
       set -eu
       export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
       cd api
-      composer install --no-dev --no-interaction --no-progress --no-scripts
+      # Packagist mangles several laravel/framework ranges ("<12.76.0|<13.46.0" reads as everything
+      # below 13.46; GHSA-5wcm-3v2w-8362 reads ">=12.45.0|<13.27.0"), so composer's install-time
+      # blocking rejects every 12.x, fixed ones included. The floors checked below and the image
+      # CVE scan are the gate here, so only composer's own blocking is turned off.
+      composer install --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts
       # named packages only: a wider update pulls symfony 8 majors the code was never run on
-      composer update --no-dev --no-interaction --no-progress --no-scripts laravel/framework symfony/http-client \
+      composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts laravel/framework symfony/http-client \
         symfony/http-kernel symfony/http-foundation symfony/mailer symfony/mime symfony/routing symfony/serializer \
         symfony/console symfony/finder symfony/process symfony/property-access nesbot/carbon
-      for want in laravel/framework=12.74.0 symfony/http-client=7.4.24 symfony/http-kernel=7.4.24 \
+      for want in laravel/framework=12.76.0 symfony/http-client=7.4.24 symfony/http-kernel=7.4.24 \
                   symfony/mailer=7.4.24 symfony/routing=7.4.24 symfony/serializer=7.4.24 nesbot/carbon=3.15.2; do
         p=${want%=*} min=${want#*=}
         have=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' composer.lock | sed 's/^v//')
+        [ -n "$have" ] || { echo "$p is not in the lock (no longer a dependency), skipped"; continue; }
         [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] || { echo "FATAL: $p $have below $min"; exit 1; }
       done
       # the Ember engine sources composer brings along: the console image serves the UI, and only their
