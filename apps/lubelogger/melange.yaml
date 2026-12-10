@@ -60,6 +60,11 @@ pipeline:
       set -eu
       export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
       rid=$(cat /tmp/rid)
+      # Microsoft.Bcl.Cryptography resolves to 10.0.2 transitively (CVE-2026-128145, fixed in 10.0.16): a direct
+      # reference lifts it
+      grep -q '<PackageReference Include="Npgsql"' CarCareTracker.csproj
+      sed -i 's|<PackageReference Include="Npgsql"|<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />\n    &|' CarCareTracker.csproj
+      grep -q 'Microsoft.Bcl.Cryptography" Version="10.0.16"' CarCareTracker.csproj
       /opt/dotnet/dotnet publish CarCareTracker.csproj -c Release -r "$rid" --self-contained true \
         -p:InvariantGlobalization=false -p:DebugType=none -o "${{targets.destdir}}/App"
       test -x "${{targets.destdir}}/App/CarCareTracker"
@@ -74,6 +79,7 @@ pipeline:
         test -f "$d/$f"
         tar -xzOf /tmp/jqv.tgz "package/dist/$f" > "$d/$f"
       done
+      grep -q '"Microsoft.Bcl.Cryptography/10.0.16"' "${{targets.destdir}}/App/CarCareTracker.deps.json"
       if grep -rqs 'jQuery Validation Plugin v1.19' "${{targets.destdir}}/App/wwwroot"; then echo "jquery-validation 1.19 still bundled"; exit 1; fi
       grep -q 'v1.22.1' "$d/jquery.validate.js"
       rm -rf "${{targets.destdir}}/App/data" "${{targets.destdir}}/App/config"
