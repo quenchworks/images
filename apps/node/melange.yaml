@@ -74,12 +74,18 @@ pipeline:
       test "$(echo "$src" | wc -l)" = 1
       sbom_tar "$src"
       # node-gyp: npm-12 12.2.3-r1 depends on Wolfi's node-gyp package, which bundles its own tar 7 (7.5.23)
+      # node-gyp 13.2.0 moved to tar ^8.0.2, which carries the fix: keep it, swap only a bundled tar 7.
       G=usr/lib/node_modules/node-gyp/node_modules/tar
       test -f "/$G/package.json"
-      rm -rf "$D/$G" && mkdir -p "$D/$G" && cp -a "$NM/tar/." "$D/$G/" && chmod -R a+rX,go-w "$D/$G"
-      gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
-      test "$(echo "$gsrc" | wc -l)" = 1
-      sbom_tar "$gsrc"
+      gv="$(node -p "require('/$G/package.json').version")"
+      case "$gv" in
+        7.*)
+          rm -rf "$D/$G" && mkdir -p "$D/$G" && cp -a "$NM/tar/." "$D/$G/" && chmod -R a+rX,go-w "$D/$G"
+          gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
+          test "$(echo "$gsrc" | wc -l)" = 1
+          sbom_tar "$gsrc" ;;
+        *) echo "node-gyp bundles tar $gv: kept" ;;
+      esac
 
 test:
   pipeline:
