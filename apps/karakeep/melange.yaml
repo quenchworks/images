@@ -1,0 +1,112 @@
+package:
+  name: quench-karakeep
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Karakeep (web, workers, migrations, monolith), built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - nodejs-24
+      - ffmpeg
+      - ghostscript
+      - graphicsmagick
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-24
+      - npm
+      - python3
+      - rust
+      - openssl-dev
+      - pkgconf
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/karakeep-app/karakeep/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  # upstream monolith_builder: the version its Dockerfile pins, from crates.io with its own lockfile
+  - name: Build monolith
+    runs: |
+      set -eu
+      v=$(sed -n 's/^ARG MONOLITH_VERSION=//p' docker/Dockerfile)
+      test -n "$v"
+      export CARGO_HOME="$(mktemp -d)"
+      cargo install monolith --version "$v" --locked --jobs 4 --root "$CARGO_HOME/out"
+      install -Dm755 "$CARGO_HOME/out/bin/monolith" "${{targets.destdir}}/usr/bin/monolith"
+      "${{targets.destdir}}/usr/bin/monolith" --version
+
+  # upstream base + workers_deps + db_migrations_builder + web_builder + workers_builder, with the pnpm its
+  # package.json pins (11.x; Wolfi ships 10 and 12)
+  - name: Build the web server, workers and migrations
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" NEXT_TELEMETRY_DISABLED=1 PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1
+      pm=$(node -p 'require("./package.json").packageManager')
+      case "$pm" in pnpm@*) ;; *) echo "packageManager is $pm"; exit 1 ;; esac
+      npm install -g --prefix "$HOME/pnpm" "$pm"
+      export PATH="$HOME/pnpm/bin:$PATH"
+      pnpm --version
+      # Fixed releases for what the gate flags in the workers tree (2026-12-10). The workspace's own overrides block
+      # is its last key, so entries go on its end; the lockfile is updated for them, nothing else moves.
+      #   css-what 8.1.0: CVE-2026-141399/141400/141401 (ESM-only, same API; require() works on Node 24)
+      #   protobufjs 7.6.6: CVE-2026-137193/137194 (same deps and entry as 7.6.5)
+      #   uuid 11.1.1: CVE-2026-41907 (the 8.x copies under node-cron, sockjs and postman-collection; v4 unchanged)
+      #   glob 14.0.6 + minimatch 11.0.10: CVE-2026-118773/137196 and CVE-2026-118764/141514 (glob 10 under
+      #     archiver-utils and sucrase; 10 to 14 keeps glob.sync, as in apps/ghost)
+      #   node-gyp 13.2.0: moves its tar to ^8.0.2, which clears tar 7.5.22's findings (node-gyp is tar's only user)
+      test "$(grep -E '^[a-zA-Z]' pnpm-workspace.yaml | tail -1)" = "overrides:"
+      printf '%s\n' '  "css-what@<8.1.0": 8.1.0' '  "protobufjs@>=7 <7.6.6": 7.6.6' '  "uuid@<11": 11.1.1' \
+        '  "glob@>=10.0.0 <14.0.6": 14.0.6' '  "minimatch@>=9.0.0 <11.0.10": 11.0.10' '  "node-gyp@>=13 <13.2.0": 13.2.0' >> pnpm-workspace.yaml
+      pnpm install --no-frozen-lockfile
+      # one Next build worker: the default is one per core minus one, past the 5 GB gate cap (as apps/homepage)
+      test "$(grep -c '^const nextConfig = {$' apps/web/next.config.mjs)" = 1
+      sed -i 's/^const nextConfig = {$/const nextConfig = {\n  experimental: { cpus: 1 },/' apps/web/next.config.mjs
+      (cd apps/web && pnpm exec next build --experimental-build-mode compile)
+      (cd apps/workers && pnpm build)
+      (cd packages/db && pnpm exec rolldown migrate.ts --platform node --format cjs --external better-sqlite3 --file "$OLDPWD/mig/index.js")
+      CI=true pnpm deploy --node-linker=isolated --legacy --filter @karakeep/workers --prod "$PWD/workers-prod"
+
+      d="${{targets.destdir}}"
+      # migrations: the bundle, its drizzle folder and better-sqlite3 (built for this Node)
+      install -d "$d/db_migrations/node_modules/better-sqlite3"
+      cp mig/index.js "$d/db_migrations/"
+      cp -R packages/db/drizzle "$d/db_migrations/"
+      sq=$(cd packages/db && node -p "require('path').dirname(require.resolve('better-sqlite3/package.json'))")
+      cp -R "$sq/package.json" "$sq/lib" "$d/db_migrations/node_modules/better-sqlite3/"
+      for n in build prebuilds; do [ ! -d "$sq/$n" ] || cp -R "$sq/$n" "$d/db_migrations/node_modules/better-sqlite3/"; done
+      # web: the standalone server, its static files and public/
+      install -d "$d/app/apps/web/.next"
+      cp -R apps/web/.next/standalone/. "$d/app/"
+      cp -R apps/web/.next/static "$d/app/apps/web/.next/static"
+      cp -R apps/web/public "$d/app/apps/web/public"
+      # workers: production dependencies from pnpm deploy plus the built dist
+      cp -R workers-prod "$d/app/apps/workers"
+      install -d "$d/app/apps/workers/dist"
+      cp -R apps/workers/dist/. "$d/app/apps/workers/dist/"
+      # prebuildify packages (better-sqlite3 13) carry every platform's binary: keep linux-<this arch> (glibc) only,
+      # or apko resolves the other arch's loader as a dependency
+      na=$(node -p process.arch)
+      find "$d" -path '*/prebuilds/*' -maxdepth 12 -mindepth 1 \( -type f -o -type d \) -prune ! -name "linux-$na*" -print0 | xargs -0r rm -rf
+      # archiver-utils calls glob.sync: still there after the glob 14 override
+      ( cd "$d/app/apps/workers" && node -e 'if (typeof require("glob").sync !== "function") process.exit(1)' )
+      test -f "$d/app/apps/web/server.js"
+      test -f "$d/app/apps/workers/dist/index.js"
+      test -f "$d/db_migrations/index.js"
+
+test:
+  pipeline:
+    - runs: |
+        node -e 'require("/db_migrations/node_modules/better-sqlite3")'
+        monolith --version

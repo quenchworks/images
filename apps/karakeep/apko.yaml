@@ -1,0 +1,67 @@
+# karakeep runtime. Default: the web server, `node server.js` in /app/apps/web on 3000. The same image runs the
+# migrations (`node index.js` in /db_migrations, before the web server) and the workers
+# (`node dist/index.js` in /app/apps/workers). Web and workers share DATA_DIR (/data: the SQLite database and
+# assets), so run them side by side on one volume. Set NEXTAUTH_SECRET and NEXTAUTH_URL; MEILI_ADDR turns on
+# search, BROWSER_WEB_URL points crawling at a Chrome debugging endpoint. Next writes its cache to
+# /app/apps/web/.next/cache.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-karakeep@local
+
+accounts:
+  groups:
+    - groupname: karakeep
+      gid: 1001
+  users:
+    - username: karakeep
+      uid: 1001
+      gid: 1001
+      homedir: /data
+  run-as: 1001
+
+work-dir: /app/apps/web
+
+environment:
+  NODE_ENV: production
+  PORT: "3000"
+  HOSTNAME: 0.0.0.0
+  DATA_DIR: /data
+  NEXTAUTH_URL_INTERNAL: http://localhost:3000
+  NEXT_TELEMETRY_DISABLED: "1"
+  MALLOC_ARENA_MAX: "2"
+  SERVER_VERSION: __VER__
+
+paths:
+  - path: /data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /app/apps/web/.next/cache
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+entrypoint:
+  command: /usr/bin/node
+cmd: server.js
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-karakeep"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"
