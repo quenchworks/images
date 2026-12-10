@@ -128,6 +128,8 @@ webServer.password = "smoke-pass"
 		os.WriteFile(filepath.Join(dir, "frpc.toml"), []byte(`serverAddr = "`+id+`-s"
 serverPort = 7000
 auth.token = "smoke-token"
+# frpc starts right behind frps; retry the login instead of exiting on the first refusal.
+loginFailExit = false
 [[proxies]]
 name = "dash"
 type = "tcp"
