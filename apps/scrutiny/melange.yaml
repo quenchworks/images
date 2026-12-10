@@ -1,0 +1,71 @@
+package:
+  name: quench-scrutiny
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Scrutiny (web, API and collector), built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - smartmontools
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - go-1.27
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/AnalogJ/scrutiny/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  # upstream Makefile binary-frontend, with the project's own Angular CLI from the lockfile instead of a
+  # global @angular/cli@v13-lts. Only the built static files ship.
+  - name: Build the frontend
+    runs: |
+      set -eu
+      export npm_config_cache="$(mktemp -d)" HOME="$(mktemp -d)" NG_CLI_ANALYTICS=false
+      cd webapp/frontend
+      npm ci --no-audit --no-fund
+      npx ng build --configuration production --output-path="$OLDPWD/dist"
+      cd "$OLDPWD"
+      test -f dist/index.html
+      mkdir -p "${{targets.destdir}}/opt/scrutiny/web"
+      cp -r dist/. "${{targets.destdir}}/opt/scrutiny/web/"
+
+  # upstream Makefile binary-web and binary-collector: CGO off, -tags "static netgo"
+  - name: Build the web and collector binaries
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local
+      # golang.org/x/net/html fixes (CVE-2026-78661, CVE-2026-97045 and later): floor, never a downgrade
+      have=$(go list -m -f '{{.Version}}' golang.org/x/net)
+      [ "$(printf '%s\n%s\n' v0.64.0 "$have" | sort -V | head -1)" = v0.64.0 ] || go get golang.org/x/net@v0.64.0
+      mkdir -p "${{targets.destdir}}/opt/scrutiny/bin"
+      for p in scrutiny:./webapp/backend/cmd/scrutiny scrutiny-collector-metrics:./collector/cmd/collector-metrics; do
+        go build -trimpath -tags "static netgo" -ldflags "-s -w -X main.goos=linux -X main.goarch=$(go env GOARCH)" \
+          -o "${{targets.destdir}}/opt/scrutiny/bin/${p%%:*}" "${p#*:}"
+      done
+      "${{targets.destdir}}/opt/scrutiny/bin/scrutiny" --version | grep -F "${{package.version}}"
+      "${{targets.destdir}}/opt/scrutiny/bin/scrutiny-collector-metrics" --version | grep -F "${{package.version}}"
+      for b in scrutiny scrutiny-collector-metrics; do
+        v=$(go version -m "${{targets.destdir}}/opt/scrutiny/bin/$b" | awk '$2 == "golang.org/x/net" { print $3 }')
+        [ -z "$v" ] || [ "$(printf '%s\n%s\n' v0.64.0 "$v" | sort -V | head -1)" = v0.64.0 ] || { echo "$b still has x/net $v"; exit 1; }
+      done
+
+test:
+  pipeline:
+    - runs: |
+        /opt/scrutiny/bin/scrutiny --version
+        smartctl --version | head -1

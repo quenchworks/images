@@ -1,0 +1,55 @@
+# scrutiny runtime: `scrutiny start` serves the web UI and API on 8080. SQLite lives in /opt/scrutiny/config
+# (a volume) and metrics go to InfluxDB 2: set SCRUTINY_WEB_INFLUXDB_HOST (and _PORT, _TOKEN, _ORG, _BUCKET).
+# Without a token Scrutiny runs InfluxDB's first-time setup itself with SCRUTINY_WEB_INFLUXDB_INIT_USERNAME and
+# _INIT_PASSWORD. The collector is /opt/scrutiny/bin/scrutiny-collector-metrics run --api-endpoint <web URL>;
+# it needs smartctl access to the host's disks (privileged), which the chart's DaemonSet grants.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-scrutiny@local
+
+accounts:
+  groups:
+    - groupname: scrutiny
+      gid: 1001
+  users:
+    - username: scrutiny
+      uid: 1001
+      gid: 1001
+      homedir: /opt/scrutiny
+  run-as: 1001
+
+work-dir: /opt/scrutiny
+
+environment:
+  PATH: /opt/scrutiny/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  TZ: UTC
+
+paths:
+  - path: /opt/scrutiny/config
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+entrypoint:
+  command: /opt/scrutiny/bin/scrutiny
+cmd: start
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-scrutiny"
+  org.opencontainers.image.licenses: "MIT"

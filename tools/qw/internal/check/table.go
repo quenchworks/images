@@ -158,6 +158,7 @@ var table = map[string]check{
 	"jotty":                             {src: ghRel("fccview/jotty"), n: 1},
 	"yamtrack":                          {src: ghRel("FuzzyGrim/Yamtrack"), n: 1},
 	"tududi":                            {src: ghRel("chrisvel/tududi"), n: 1},
+	"scrutiny":                          {src: ghRel("AnalogJ/scrutiny"), n: 1},
 	"kavita":                            {src: ghRel("Kareadita/Kavita"), n: 1},
 	"sonarqube":                         {src: ghRel("SonarSource/sonarqube"), n: 1},
 	"seerr":                             {src: ghRel("fallenbagel/jellyseerr"), n: 1},
