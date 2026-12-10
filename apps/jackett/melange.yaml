@@ -1,0 +1,75 @@
+# Jackett from the release tag: the self-contained .NET server with its web UI and indexer definitions at /app/bin.
+package:
+  name: quench-jackett
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Jackett, built from source on Wolfi"
+  copyright:
+    - license: GPL-2.0-only
+  dependencies:
+    runtime:
+      # loaded by the self-contained .NET runtime (dlopen, invisible to the SCA), as apps/lubelogger
+      - ca-certificates-bundle
+      - glibc
+      - icu
+      - libgcc
+      - libstdc++
+      - zlib
+      - so:libssl.so.4
+      - so:libcrypto.so.4
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - icu
+      - libstdc++
+      - zlib
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Jackett/Jackett/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: .NET SDK
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64)  rid=linux-x64;   sha=__SDK_SHA_X64__ ;;
+        aarch64) rid=linux-arm64; sha=__SDK_SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL -o /tmp/sdk.tgz "https://builds.dotnet.microsoft.com/dotnet/Sdk/__SDK__/dotnet-sdk-__SDK__-$rid.tar.gz"
+      echo "$sha  /tmp/sdk.tgz" | sha512sum -c -
+      mkdir -p /opt/dotnet && tar -xzf /tmp/sdk.tgz -C /opt/dotnet && rm /tmp/sdk.tgz
+      echo "$rid" > /tmp/rid
+
+  # upstream's azure-pipelines "Build Jackett Server" step, for the one RID
+  - name: Server
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
+      rid=$(cat /tmp/rid)
+      v=${{package.version}}
+      d="${{targets.destdir}}/app/bin"
+      /opt/dotnet/dotnet publish src/Jackett.Server/Jackett.Server.csproj --configuration Release --runtime "$rid" \
+        --framework net10.0 --self-contained --output "$d" \
+        -p:AssemblyVersion=$v -p:FileVersion=$v -p:InformationalVersion=$v -p:Version=$v
+      test -x "$d/jackett"
+      test -d "$d/Content" && test -d "$d/Definitions"
+      rm -f "$d/libcoreclrtraceptprovider.so"
+      find "$d" -name '*.pdb' -type f -delete
+
+test:
+  pipeline:
+    - runs: |
+        test -x /app/bin/jackett
+        test -d /app/bin/Definitions
