@@ -41,7 +41,7 @@ environment:
       - coreutils
       - gcc-13                   # libstdc++ 13 for clang 18 (see the pipeline)
       - git
-      - go-1.26
+      - go-1.27
       - libxml2-2.13-2
       - libzstd1
       - lld-18
@@ -68,6 +68,15 @@ pipeline:
       test "$(git -C proxy rev-parse HEAD)" = "__COMMIT__"
       envoy_sha="$(sed -n 's/^ENVOY_SHA = "\([0-9a-f]*\)"$/\1/p' proxy/WORKSPACE)"
       test "$envoy_sha" = "__ENVOY_COMMIT__"
+      # rules_go downloads the Go SDK proxy/WORKSPACE names (GO_VERSION, 1.27.4 at dee711ff), which builds
+      # cilium-envoy-healthcheck; Wolfi's go is not used. Raise it to the release with the stdlib fixes
+      # (go1.27.5: CVE-2026-97044, CVE-2026-97047, CVE-2026-97050), raise only.
+      gv="$(sed -n 's/^GO_VERSION = "\([0-9.]*\)"$/\1/p' proxy/WORKSPACE)"
+      test -n "$gv"
+      if [ "$(printf '%s\n%s\n' "$gv" 1.27.5 | sort -V | head -1)" != 1.27.5 ]; then
+        sed -i "s/^GO_VERSION = \"$gv\"$/GO_VERSION = \"1.27.5\"/" proxy/WORKSPACE
+        grep -q '^GO_VERSION = "1.27.5"$' proxy/WORKSPACE
+      fi
       git init -q envoy
       git -C envoy fetch -q --depth 1 https://github.com/envoyproxy/envoy "$envoy_sha"
       git -C envoy checkout -q FETCH_HEAD
