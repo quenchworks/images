@@ -1,0 +1,63 @@
+# Cleanuparr runtime: the API and UI on 11011 (health on /health, /health/ready), the SQLite databases, data
+# protection keys and logs in /config (mount a volume there). DOTNET_RUNNING_IN_CONTAINER=true is what makes it use
+# /config, as upstream's image does.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-cleanuparr@local
+
+accounts:
+  groups:
+    - groupname: cleanuparr
+      gid: 1001
+  users:
+    - username: cleanuparr
+      uid: 1001
+      gid: 1001
+      homedir: /config
+  run-as: 1001
+
+environment:
+  TZ: UTC
+  HOME: /config
+  DOTNET_RUNNING_IN_CONTAINER: "true"
+  # the net10.0 build runs on the ASP.NET Core 11 runtime (see melange.yaml)
+  DOTNET_ROLL_FORWARD: Major
+  HTTP_PORTS: "11011"
+  # as upstream's image sets them
+  DOTNET_USE_POLLING_FILE_WATCHER: "true"
+  DOTNET_GCDynamicAdaptationMode: "1"
+  DOTNET_GCConserveMemory: "5"
+  DOTNET_GCRetainVM: "0"
+  DOTNET_EnableDiagnostics: "0"
+
+work-dir: /app
+
+paths:
+  - path: /config
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+entrypoint:
+  command: /app/Cleanuparr
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-cleanuparr"
+  org.opencontainers.image.licenses: "GPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"

@@ -65,6 +65,7 @@ var table = map[string]check{
 	"transmission":                      {src: ghRel("transmission/transmission"), n: 1},
 	"recyclarr":                         {src: ghRel("recyclarr/recyclarr"), n: 1},
 	"cross-seed":                        {src: ghRel("cross-seed/cross-seed"), n: 1},
+	"cleanuparr":                        {src: ghRel("Cleanuparr/Cleanuparr"), n: 1},
 	"chartmuseum":                       {src: ghRel("helm/chartmuseum")},
 	"checkov":                           {src: pypiPkg("checkov"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"chisel":                            {src: ghRel("jpillora/chisel"), n: 1},

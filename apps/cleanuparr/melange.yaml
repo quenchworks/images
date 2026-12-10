@@ -1,0 +1,58 @@
+# Cleanuparr in /app (the API, framework-dependent, with the Angular UI in /app/wwwroot) on ASP.NET Core 11.
+package:
+  name: quench-cleanuparr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Cleanuparr, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      # built for net10.0, run on 11 (DOTNET_ROLL_FORWARD=Major in apko.yaml): Wolfi's aspnet-10-runtime 10.0.114 carries
+      # CVE-2026-114149 and CVE-2026-118747, fixed in 10.0.115, which public Wolfi does not have yet
+      - aspnet-11-runtime
+      - icu
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - dotnet-10-sdk
+      - icu
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Cleanuparr/Cleanuparr/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: UI
+    working-directory: code/frontend
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" NPM_CONFIG_UPDATE_NOTIFIER=false NG_CLI_ANALYTICS=false
+      npm ci --no-fund --no-audit
+      npm run build
+      test -s dist/ui/browser/index.html
+
+  - name: API
+    working-directory: code
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+      case "$(uname -m)" in x86_64) rid=linux-x64 ;; aarch64) rid=linux-arm64 ;; esac
+      app="${{targets.destdir}}/app"
+      dotnet publish backend/Cleanuparr.Api/Cleanuparr.Api.csproj -c Release -r "$rid" --self-contained=false \
+        -o "$app" -p:Version=${{package.version}} -p:DebugSymbols=false -p:DebugType=none
+      cp -r frontend/dist/ui/browser "$app/wwwroot"
+      test -x "$app/Cleanuparr"
+      find "$app" -name '*.pdb' -delete
