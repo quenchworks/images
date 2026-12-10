@@ -1,0 +1,57 @@
+# cross-seed runtime: `cross-seed daemon` with config.js, the SQLite database, the torrent cache and logs in /config
+# (mount a volume there; a template config.js is written on first start, as upstream's image does with DOCKER_ENV).
+# API on 2468: /api/ping is open, everything else needs the API key (X-Api-Key header or ?apikey=).
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-cross-seed@local
+
+accounts:
+  groups:
+    - groupname: cross-seed
+      gid: 1001
+  users:
+    - username: cross-seed
+      uid: 1001
+      gid: 1001
+      homedir: /config
+  run-as: 1001
+
+environment:
+  TZ: UTC
+  HOME: /config
+  CONFIG_DIR: /config
+  DOCKER_ENV: "true"
+
+work-dir: /config
+
+paths:
+  - path: /config
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+# cmd.js starts with #!/usr/bin/env node and the image has no env, so node runs it directly
+entrypoint:
+  command: /usr/bin/node /app/dist/cmd.js
+cmd: daemon
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-cross-seed"
+  org.opencontainers.image.licenses: "Apache-2.0"
+  org.opencontainers.image.version: "__VER__"
