@@ -115,4 +115,26 @@ pipeline:
         echo "FATAL: a flagged NuGet.Packaging/Protocol -rc reference survived the rewrite"
         exit 1
       fi
+
+      # 5) dotnet-user-jwts (an SDK tool) bundles Microsoft.Bcl.Cryptography 10.0.2 (CVE-2026-128145, fixed in
+      #    10.0.16). Swap in the net10.0 assembly of the 10.0.16 release (same strong-name key; assembly version
+      #    10.0.0.16 for 10.0.0.2, and CoreCLR binds a lower requested version to the higher one) and move its
+      #    deps.json keys and assemblyVersion to match.
+      curl -fsSL -o "$work/bcl.nupkg" "$NF/microsoft.bcl.cryptography/10.0.16/microsoft.bcl.cryptography.10.0.16.nupkg"
+      echo "9402875f0eb9fb8c4a314b33f69e4046dd471fb163a6869a5948e5f9ac11d97b  $work/bcl.nupkg" | sha256sum -c -
+      (cd "$work" && unzip -o -q bcl.nupkg lib/net10.0/Microsoft.Bcl.Cryptography.dll)
+      echo "09ecb24ecbdb6c9a4cb27961661d2618e653b5f8324200c1b5b1067ec0af8ad8  $work/lib/net10.0/Microsoft.Bcl.Cryptography.dll" | sha256sum -c -
+      n=0
+      for f in $(find "$DOTNET/sdk" -path '*/DotnetTools/*' -type f -name Microsoft.Bcl.Cryptography.dll); do
+        cp -f "$work/lib/net10.0/Microsoft.Bcl.Cryptography.dll" "$f"; n=$((n+1))
+      done
+      [ "$n" -ge 1 ] || { echo "FATAL: no bundled Microsoft.Bcl.Cryptography.dll found to swap"; exit 1; }
+      for f in $(find "$DOTNET/sdk" -path '*/DotnetTools/*' -type f -name '*.deps.json' -exec grep -l 'Microsoft.Bcl.Cryptography' {} +); do
+        sed -i -E -e 's#"Microsoft.Bcl.Cryptography/10\.0\.[0-9]+"#"Microsoft.Bcl.Cryptography/10.0.16"#g' \
+          -e 's#"Microsoft.Bcl.Cryptography": "10\.0\.[0-9]+"#"Microsoft.Bcl.Cryptography": "10.0.16"#g' \
+          -e '/Microsoft\.Bcl\.Cryptography\.dll"/,/}/ s#"assemblyVersion": "10\.0\.0\.[0-9]+"#"assemblyVersion": "10.0.0.16"#' "$f"
+      done
+      if find "$DOTNET" -type f -name '*.deps.json' -exec grep -hoE 'Microsoft\.Bcl\.Cryptography/10\.0\.[0-9]+' {} + | grep -v -x 'Microsoft.Bcl.Cryptography/10.0.16' | grep -q .; then
+        echo "FATAL: a Microsoft.Bcl.Cryptography below 10.0.16 survived in a deps.json"; exit 1
+      fi
       rm -rf "$work"
