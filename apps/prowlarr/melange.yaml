@@ -1,0 +1,93 @@
+# Prowlarr from the release tag: the self-contained .NET server and the web UI at /app/bin.
+package:
+  name: quench-prowlarr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Prowlarr, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-only
+  dependencies:
+    runtime:
+      # loaded by the self-contained .NET runtime (dlopen, invisible to the SCA), as apps/lubelogger
+      - ca-certificates-bundle
+      - glibc
+      - icu
+      - libgcc
+      - libstdc++
+      - zlib
+      - so:libssl.so.4
+      - so:libcrypto.so.4
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - icu
+      - libstdc++
+      - zlib
+      - nodejs-24
+      - yarn
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Prowlarr/Prowlarr/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: .NET SDK
+    runs: |
+      set -eu
+      case "$(uname -m)" in
+        x86_64)  rid=linux-x64;   sha=__SDK_SHA_X64__ ;;
+        aarch64) rid=linux-arm64; sha=__SDK_SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL -o /tmp/sdk.tgz "https://builds.dotnet.microsoft.com/dotnet/Sdk/__SDK__/dotnet-sdk-__SDK__-$rid.tar.gz"
+      echo "$sha  /tmp/sdk.tgz" | sha512sum -c -
+      mkdir -p /opt/dotnet && tar -xzf /tmp/sdk.tgz -C /opt/dotnet && rm /tmp/sdk.tgz
+      echo "$rid" > /tmp/rid
+
+  # build.sh UpdateVersionNumber + Build, for the one RID
+  - name: Server
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
+      rid=$(cat /tmp/rid)
+      sed -i -e "s/<AssemblyVersion>[0-9.*]\+<\/AssemblyVersion>/<AssemblyVersion>${{package.version}}<\/AssemblyVersion>/" \
+        -e "s/<AssemblyConfiguration>[\$()A-Za-z-]\+<\/AssemblyConfiguration>/<AssemblyConfiguration>master<\/AssemblyConfiguration>/" src/Directory.Build.props
+      grep -q "<AssemblyVersion>${{package.version}}</AssemblyVersion>" src/Directory.Build.props
+      /opt/dotnet/dotnet msbuild -restore src/Prowlarr.sln -p:SelfContained=True -p:Configuration=Release -p:Platform=Posix \
+        -p:RuntimeIdentifiers="$rid" -t:PublishAllRids
+      out="_output/net10.0/$rid/publish"
+      test -x "$out/Prowlarr"
+      d="${{targets.destdir}}/app/bin"
+      install -d "$d"
+      cp -a "$out"/. "$d/"
+      rm -f "$d"/ServiceInstall.* "$d"/ServiceUninstall.* "$d/libcoreclrtraceptprovider.so"
+
+  # build.sh RunWebpack
+  - name: UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" NODE_OPTIONS=--max-old-space-size=3584
+      yarn install --frozen-lockfile --network-timeout 120000
+      yarn run build --env production
+      test -f _output/UI/index.html
+      cp -a _output/UI "${{targets.destdir}}/app/bin/UI"
+      find "${{targets.destdir}}/app/bin/UI" -name '*.map' -type f -delete
+      # read by Prowlarr at start: a docker install, so the in-app updater is off
+      printf 'PackageVersion=%s\nPackageAuthor=[QuenchWorks](https://quench-works.com)\nUpdateMethod=docker\nBranch=master\n' \
+        "${{package.version}}" > "${{targets.destdir}}/app/package_info"
+
+test:
+  pipeline:
+    - runs: |
+        test -x /app/bin/Prowlarr
+        test -f /app/bin/UI/index.html
