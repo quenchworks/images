@@ -56,6 +56,7 @@ var table = map[string]check{
 	"cert-manager-controller":           {src: ghRel("cert-manager/cert-manager")},
 	"cert-manager-webhook":              {src: ghRel("cert-manager/cert-manager")},
 	"changedetection":                   {src: ghRel("dgtlmoon/changedetection.io"), n: 1},
+	"tautulli":                          {src: ghRel("Tautulli/Tautulli"), n: 1},
 	"chartmuseum":                       {src: ghRel("helm/chartmuseum")},
 	"checkov":                           {src: pypiPkg("checkov"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"chisel":                            {src: ghRel("jpillora/chisel"), n: 1},

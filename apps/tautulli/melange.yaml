@@ -1,0 +1,71 @@
+# Tautulli from the release tag: requirements.txt into /opt/tautulli with uv, the app at /app with lib/ cut down
+# to what no installed package provides (see build.conf).
+package:
+  name: quench-tautulli
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Tautulli, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - python-3.14
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - libffi-dev
+      - python-3.14
+      - python-3.14-dev
+      - uv
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Tautulli/Tautulli/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - runs: |
+      set -eu
+      export UV_PYTHON=/usr/bin/python3.14 UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR="$(mktemp -d)" UV_LINK_MODE=copy
+      grep -qx 'PLEXPY_RELEASE_VERSION = "v${{package.version}}"' plexpy/version.py
+      uv venv /opt/tautulli
+      # rumps is macOS-only (its marker skips it here)
+      uv pip install --python /opt/tautulli/bin/python -r requirements.txt
+      sp=$(/opt/tautulli/bin/python -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')
+      # drop every lib/ entry that an installed package provides, then the macOS/Windows-only ones
+      for e in lib/*; do
+        n=$(basename "$e")
+        [ -e "$sp/$n" ] && rm -rf "$e"
+      done
+      rm -rf lib/osxnotify lib/infi lib/rumps lib/__pycache__
+      # left over from the vendored typer (the installed typer needs neither) and backports.tarfile (Python < 3.12);
+      # nothing in plexpy imports them
+      rm -rf lib/click lib/colorama lib/backports
+      left=$(cd lib && ls | sort | tr '\n' ' ')
+      echo "lib/ keeps: $left"
+      [ "$left" = "facebook gntp hashing_passwords.py " ] || { echo "unexpected lib/ remainder: review the requirements split"; exit 1; }
+      d="${{targets.destdir}}"
+      install -d "$d/app" "$d/opt"
+      cp -a Tautulli.py CHANGELOG.md plexpy lib data "$d/app/"
+      printf '%s\n' __COMMIT__ > "$d/app/version.txt"
+      printf 'master\n' > "$d/app/branch.txt"
+      cp -a /opt/tautulli "$d/opt/tautulli"
+      rm -f "$d/opt/tautulli/.lock"
+      # byte-compile now: the root filesystem is read-only at run time
+      /opt/tautulli/bin/python -m compileall -q "$d/app"
+      cd "$d/app" && /opt/tautulli/bin/python -c "import sys; sys.path.insert(0, 'lib'); import plexpy, plexpy.webstart; from plexpy import version; print(version.PLEXPY_RELEASE_VERSION)"
+
+test:
+  pipeline:
+    - runs: |
+        test -f /app/Tautulli.py
