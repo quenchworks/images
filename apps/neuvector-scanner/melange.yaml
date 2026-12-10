@@ -42,6 +42,18 @@ pipeline:
       wget -q --header "Authorization: Bearer $tok" -O vdb.tgz "https://ghcr.io/v2/neuvector/vul/cvedb/blobs/sha256:__DB_SHA256__"
       echo "__DB_SHA256__  vdb.tgz" | sha256sum -c
       mkdir vdb && tar -xzf vdb.tgz -C vdb && rm vdb.tgz
+      # Floors, not pins: raise golang.org/x only where go.mod is below the fix (x/net 0.64.0:
+      # CVE-2026-97044, CVE-2026-97047), then re-vendor, because the build reads vendor/.
+      floor() {
+        have=$(GOFLAGS=-mod=mod go list -m -f '{{.Version}}' "$1" 2>/dev/null || true)
+        [ -n "$have" ] || return 0
+        [ "$(printf '%s\n%s\n' "${have#v}" "${2#v}" | sort -V | head -1)" = "${2#v}" ] && return 0
+        GOFLAGS=-mod=mod go get "$1@$2"
+      }
+      floor golang.org/x/net v0.64.0
+      floor golang.org/x/crypto v0.60.0
+      GOFLAGS=-mod=mod go mod tidy
+      GOFLAGS=-mod=mod go mod vendor
       go build -trimpath -ldflags "-s -w" -o scanner ./cmd/scanner
       go build -trimpath -ldflags "-s -w" -o sigstore-interface ./cmd/sigstore-interface
       (cd task && go build -trimpath -ldflags "-s -w" -o scannerTask)
