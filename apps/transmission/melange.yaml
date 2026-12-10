@@ -1,0 +1,60 @@
+# transmission-daemon, transmission-remote and the utils at /usr/bin, the web UI at /usr/share/transmission.
+package:
+  name: quench-transmission
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Transmission (transmission-daemon), built from source on Wolfi"
+  copyright:
+    - license: GPL-2.0-only OR GPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cmake
+      - samurai
+      - curl-dev
+      - libevent-dev
+      - openssl-dev
+      - libdeflate-dev
+      - libpsl-dev
+      - zlib-dev
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/transmission/transmission/releases/download/${{package.version}}/transmission-${{package.version}}.tar.xz
+      expected-sha256: __SHA256__
+
+  - name: Build
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      cmake -S . -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr \
+        -DENABLE_DAEMON=ON -DENABLE_UTILS=ON -DENABLE_CLI=OFF \
+        -DENABLE_GTK=OFF -DENABLE_QT=OFF -DENABLE_MAC=OFF -DENABLE_TESTS=OFF \
+        -DENABLE_NLS=OFF -DINSTALL_DOC=OFF -DWITH_SYSTEMD=OFF -DRUN_CLANG_TIDY=OFF \
+        -DREBUILD_WEB=ON -DINSTALL_WEB=ON \
+        -DUSE_SYSTEM_EVENT2=ON -DUSE_SYSTEM_DEFLATE=ON -DUSE_SYSTEM_PSL=ON
+      cmake --build build
+      DESTDIR="${{targets.destdir}}" cmake --install build
+      test -x "${{targets.destdir}}/usr/bin/transmission-daemon"
+      test -f "${{targets.destdir}}/usr/share/transmission/public_html/index.html"
+
+test:
+  pipeline:
+    - runs: |
+        transmission-daemon --version 2>&1 | grep -F "${{package.version}}"
