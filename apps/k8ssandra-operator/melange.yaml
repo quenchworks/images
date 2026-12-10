@@ -49,8 +49,12 @@ pipeline:
       # trailing digest stripped decodes without error). The only importer, cass-operator pkg/utils,
       # calls keystore.Encode. Fail if any linked importer decodes a keystore.
       dirs="$(go list -deps -f '{{.Dir}} {{join .Imports " "}}' . | awk '/pavel-v-chernykh\/keystore-go( |$)/ {print $1}')"
-      [ -n "$dirs" ] || { echo "keystore-go is no longer linked: drop its VEX statement"; exit 1; }
-      ! find $dirs -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec grep -l 'keystore.Decode' {} + | grep . || { echo "a linked package calls keystore.Decode, the VEX no longer holds"; exit 1; }
+      # 1.35.0 no longer links it; drop the statement once no version in VERSIONS does
+      if [ -z "$dirs" ]; then
+        echo "keystore-go is not linked in ${{package.version}}"
+      else
+        ! find $dirs -maxdepth 1 -name '*.go' ! -name '*_test.go' -exec grep -l 'keystore.Decode' {} + | grep . || { echo "a linked package calls keystore.Decode, the VEX no longer holds"; exit 1; }
+      fi
 
 test:
   pipeline:
