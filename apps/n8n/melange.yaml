@@ -127,6 +127,7 @@ pipeline:
         // transitive copies (+ direct deps already AT the fix: langsmith/uuid/@azure/identity/tar)
         p.overrides=Object.assign(p.overrides||{},{
           "xlsx":"npm:@e965/xlsx@0.20.3",
+          "css-what":"8.1.0",             // CVE-2026-141399/141400/141401 (2026-12-02); ESM-only, same API
           "@opentelemetry/instrumentation-http":"0.222.0", // CVE-2026-128080 on 0.221.0 (2026-11-14 scan)
           "@azure/identity":"4.14.1",     // 2026-11-01: msal-node 6.0.1 carries CVE-2026-109461 (fix 7.1.0 only); identity 4.14.1 requires ^7.1.0. The 5.1.5 copy under @microsoft/agents-hosting (no release past msal 5.6) is VEXed: it never calls acquireTokenByCode
           "@modelcontextprotocol/node":"2.1.0", // GHSA-f897-62hf-6gxq (2.0.0)
@@ -276,7 +277,9 @@ pipeline:
       # (CVE-2026-113650 on 2.18.0, published 2026-10-14, drops only deepmerge) are the exemptions.
       npm install --omit=dev --no-audit --no-fund --legacy-peer-deps --dangerously-allow-all-scripts \
         --min-release-age-exclude=markdown-it --min-release-age-exclude=sanitize-html \
-        --min-release-age-exclude=cross-spawn
+        --min-release-age-exclude=cross-spawn --min-release-age-exclude=css-what
+      # css-what 8.1.0 (ESM-only, no top-level await) fixes CVE-2026-141399/141400/141401: every copy must be it
+      find node_modules -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep . && { echo "css-what override did not reach every copy"; exit 1; } || true
 
       # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
       # Fixed in tar 8 (a new API that npm, cacache and node-gyp in this tree do not use) and, untagged,
