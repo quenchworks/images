@@ -1,0 +1,104 @@
+# Bazarr from the release tag at /app (bazarr.py, bazarr/, libs/, custom_libs/, migrations/, the built UI), with
+# the compiled dependencies in a venv at /opt/bazarr.
+package:
+  name: quench-bazarr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Bazarr, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - python-3.13
+      - ffmpeg
+      - 7zip
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - python-3.13
+      - python-3.13-dev
+      - uv
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/morpheus65535/bazarr/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  # requirements.txt: the compiled dependencies, pinned (the file has ranges; numpy stays below 2.4 as upstream asks;
+  # Pillow 13.0.0 for CVE-2026-112393)
+  - name: venv
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" UV_NO_CACHE=1
+      uv venv --python /usr/bin/python3.13 "${{targets.destdir}}/opt/bazarr"
+      VIRTUAL_ENV="${{targets.destdir}}/opt/bazarr" uv pip install \
+        lxml==6.2.1 numpy==2.3.5 pillow==13.0.0 webrtcvad-wheels==2.0.14
+      # the venv's interpreter link must point at the runtime python, not the build root
+      ln -sf /usr/bin/python3.13 "${{targets.destdir}}/opt/bazarr/bin/python3.13"
+      # uv's venv lock (mode 666) has no use at runtime
+      rm -f "${{targets.destdir}}/opt/bazarr/.lock"
+
+  # upstream's ci.yml frontend job: npm ci + vite build into frontend/build
+  - name: UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      cd frontend
+      npm ci --no-fund --no-audit
+      npm run build
+      test -f build/index.html
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/app"
+      install -d "$d/frontend"
+      cp -a bazarr.py bazarr libs custom_libs migrations "$d/"
+      cp -a frontend/build "$d/frontend/build"
+      # Fixed releases for what the gate flags in libs/ (2026-12-10). Each vendored copy is removed by its own
+      # dist-info RECORD, and the release goes in with uv (--no-deps; the dependents' ranges accept them:
+      # beautifulsoup4 4.15 wants soupsieve>=1.6.1, requests_oauthlib 2.0 wants oauthlib>=3.0).
+      export HOME="$(mktemp -d)" UV_NO_CACHE=1
+      # mktemp makes the dir 0700, and cp -a "$over"/. carries that mode onto libs/ (uid 1001 then cannot read it)
+      over="$(mktemp -d)"; chmod 0755 "$over"
+      for spec in certifi==2026.10.18 dnspython==2.9.2 Mako==1.4.2 msgpack==1.2.3 oauthlib==4.0.1 semver==3.1.3 \
+                  soupsieve==4.0 urllib3==2.8.0 Werkzeug==3.1.9; do
+        name=${spec%%==*}; norm=$(echo "$name" | tr 'A-Z-' 'a-z_')
+        di=$(find "$d/libs" -maxdepth 1 -type d -iname "${norm}-*.dist-info" | head -1)
+        test -n "$di" || { echo "no vendored $name in libs/"; exit 1; }
+        ( cd "$d/libs" && cut -d, -f1 "$di/RECORD" | grep -v -E '^\.\./|^/' | while read -r f; do rm -f "$f"; done )
+        rm -rf "$di"
+        uv pip install --no-deps --python /usr/bin/python3.13 --target "$over" "$spec"
+      done
+      rm -f "$over/.lock"
+      cp -a "$over"/. "$d/libs/"
+      find "$d/libs" -type d -empty -delete
+      for spec in certifi==2026.10.18 dnspython==2.9.2 Mako==1.4.2 msgpack==1.2.3 oauthlib==4.0.1 semver==3.1.3 \
+                  soupsieve==4.0 urllib3==2.8.0 Werkzeug==3.1.9; do
+        norm=$(echo "${spec%%==*}" | tr 'A-Z-' 'a-z_')
+        test "$(find "$d/libs" -maxdepth 1 -type d -iname "${norm}-*.dist-info")" = \
+          "$(find "$d/libs" -maxdepth 1 -type d -iname "${norm}-${spec#*==}.dist-info")"
+      done
+      find "$d" -name '__pycache__' -type d -prune -exec rm -rf {} +
+      find "$d/frontend/build" -name '*.map' -type f -delete
+      # release metadata Bazarr reads for its version (as upstream's release zip carries it)
+      printf '%s\n' "v${{package.version}}" > "$d/VERSION"
+
+test:
+  pipeline:
+    - runs: |
+        test -f /app/bazarr.py
+        test -f /app/frontend/build/index.html

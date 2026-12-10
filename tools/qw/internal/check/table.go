@@ -59,6 +59,7 @@ var table = map[string]check{
 	"tautulli":                          {src: ghRel("Tautulli/Tautulli"), n: 1},
 	"prowlarr":                          {src: ghRel("Prowlarr/Prowlarr"), n: 1},
 	"jackett":                           {src: ghRel("Jackett/Jackett"), n: 1},
+	"bazarr":                            {src: ghRel("morpheus65535/bazarr"), n: 1},
 	"chartmuseum":                       {src: ghRel("helm/chartmuseum")},
 	"checkov":                           {src: pypiPkg("checkov"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"chisel":                            {src: ghRel("jpillora/chisel"), n: 1},
