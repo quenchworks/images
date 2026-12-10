@@ -54,9 +54,11 @@ pipeline:
       printf '%s\n' 'onlyBuiltDependencies: []' 'overrides:' \
         '  "@types/express-session": 1.18.2' '  "@types/react": 19.2.14' '  "@types/react-dom": 19.2.3' \
         '  next: 16.4.5' '  nodemailer: 10.6.0' '  "glob@10": 14.0.6' '  "glob@13": 14.0.6' '  "glob@14": 14.0.6' '  "minimatch@10": 11.0.10' '  "minimatch@11": 11.0.10' '  "cross-spawn@7": 7.1.2' '  "cross-spawn@6": 6.0.9' '  "ws@7": 7.5.14' \
-        '  "postcss-selector-parser@6": 6.1.5' > pnpm-workspace.yaml
+        '  "postcss-selector-parser@6": 6.1.5' '  "css-what": 8.1.0' > pnpm-workspace.yaml
       jq '.dependencies.next = "16.4.5" | .dependencies.nodemailer = "10.6.0"' package.json > p.json && mv p.json package.json
       pnpm install --no-frozen-lockfile --ignore-scripts
+      # css-what 8.1.0 (ESM-only, no top-level await) fixes CVE-2026-141399/141400/141401: every copy must be it
+      find node_modules -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep . && { echo "css-what override did not reach every copy"; exit 1; } || true
       # one Next worker: the default is one per host core minus one (15 here), which broke the 5 GB gate cap on
       # umami 3.5.0 (2026-12-02); same setting as apps/sim and apps/umami
       test "$(grep -c '^  experimental: {$' next.config.mjs)" = 1 && sed -i 's/^  experimental: {$/  experimental: {\n    cpus: 1,/' next.config.mjs
