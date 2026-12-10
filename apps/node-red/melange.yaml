@@ -34,12 +34,15 @@ pipeline:
         "name": "quench-node-red",
         "private": true,
         "dependencies": { "node-red": "${{package.version}}" },
-        "overrides": { "ws@7.5.13": "7.5.14" }
+        "overrides": { "ws@7.5.13": "7.5.14", "css-what": "8.1.0" }
       }
       EOF
       # --ignore-scripts: bcrypt (optional) falls back to bcryptjs, which Node-RED uses when the native module is absent
       ( cd "$app" && npm install --omit=dev --ignore-scripts --no-audit --no-fund )
       nm="$app/node_modules"
+      # css-what 8.1.0 fixes CVE-2026-141399/141400/141401 (stack overflow on deeply nested selectors). It is ESM-only
+      # (no top-level await), which css-select's require() loads on Node 22.12+. Every copy must be the fixed one.
+      find "$nm" -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep . && { echo "css-what override did not reach every copy"; exit 1; } || true
       # Runtime module installs are off in this image. @node-red/registry pins tar 7.5.22 to unpack uploaded
       # node tarballs and bundles npm 11 (glob 13, minimatch 10, tar 7) for palette installs; tar's
       # CVE-2026-140231 is fixed only in tar 8, a new API, and both paths unpack untrusted archives. So:
