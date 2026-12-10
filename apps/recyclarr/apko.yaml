@@ -1,0 +1,62 @@
+# Recyclarr runtime: the server API on 7982 (every /api request needs RECYCLARR_API_KEY as a Bearer token; the
+# server refuses to start without a key of 32 characters or more) and /livez and /readyz on 7983. recyclarr.yml,
+# the cloned guide repositories and state in /config (mount a volume there). The recyclarr CLI is on PATH for
+# kubectl exec / docker exec.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-recyclarr@local
+
+accounts:
+  groups:
+    - groupname: recyclarr
+      gid: 1001
+  users:
+    - username: recyclarr
+      uid: 1001
+      gid: 1001
+      homedir: /config
+  run-as: 1001
+
+environment:
+  TZ: UTC
+  HOME: /config
+  PATH: /app/recyclarr:/usr/sbin:/usr/bin:/sbin:/bin
+  # as upstream's image sets them
+  RECYCLARR_CONFIG_DIR: /config
+  ASPNETCORE_URLS: http://0.0.0.0:7982
+  ASPNETCORE_MANAGEMENTPORT: "7983"
+  ASPNETCORE_HTTP_PORTS: ""
+  RECYCLARR_SERVER_URL: http://127.0.0.1:7982
+  DOTNET_EnableDiagnostics: "0"
+
+work-dir: /config
+
+paths:
+  - path: /config
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+entrypoint:
+  command: /app/recyclarr/recyclarr-server
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-recyclarr"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"
