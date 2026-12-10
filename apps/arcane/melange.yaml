@@ -53,6 +53,16 @@ pipeline:
       NODE_VERSION="$(node --version)"
       SVELTEKIT_VERSION="v$(node -p 'require("./frontend/node_modules/@sveltejs/kit/package.json").version')"
       cd backend
+      # Go module floors, raise only (go get is exact). golang.org/x/net below 0.64.0 carries
+      # CVE-2026-97044 and CVE-2026-97047 (2026-12-08 scan).
+      floor() {
+        have=$(go list -m -f '{{.Version}}' "$1" 2>/dev/null || true)
+        [ -n "$have" ] || return 0
+        [ "$(printf '%s\n%s\n' "${have#v}" "${2#v}" | sort -V | head -1)" = "${2#v}" ] && return 0
+        go get "$1@$2"
+      }
+      floor golang.org/x/net v0.64.0
+      floor golang.org/x/crypto v0.60.0
       P=getarcane.dev/arcane/v3/internal/config
       go build -trimpath -ldflags "-s -w -X $P.Version=${{package.version}} -X $P.Revision=__COMMIT__ -X $P.NodeVersion=$NODE_VERSION -X $P.SvelteKitVersion=$SVELTEKIT_VERSION" \
         -o "${{targets.destdir}}/usr/bin/arcane" ./cmd/main.go

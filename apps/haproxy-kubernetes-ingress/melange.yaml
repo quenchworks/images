@@ -45,6 +45,18 @@ pipeline:
       set -eu
       export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
       D="${{targets.destdir}}"
+      ( cd kubernetes-ingress-${{package.version}}
+        # Go module floors, raise only (go get is exact). golang.org/x/net below 0.64.0 carries
+        # CVE-2026-97044 and CVE-2026-97047 (2026-12-08 scan).
+        floor() {
+          have=$(go list -m -f '{{.Version}}' "$1" 2>/dev/null || true)
+          [ -n "$have" ] || return 0
+          [ "$(printf '%s\n%s\n' "${have#v}" "${2#v}" | sort -V | head -1)" = "${2#v}" ] && return 0
+          go get "$1@$2"
+        }
+        floor golang.org/x/net v0.64.0
+        floor golang.org/x/crypto v0.60.0
+      )
       (cd kubernetes-ingress-${{package.version}} && go build -trimpath -ldflags "-s -w \
         -X github.com/haproxytech/kubernetes-ingress/pkg/version.GitTag=v${{package.version}} \
         -X github.com/haproxytech/kubernetes-ingress/pkg/version.GitCommit=$(echo __COMMIT__ | cut -c1-8)" \
