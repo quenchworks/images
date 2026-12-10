@@ -209,6 +209,32 @@ pipeline:
       '
       rm -rf .qs-stage
 
+      # --- css-what CVE-2026-141399/141400/141401: 6.2.2 -> 8.1.0. parse() and stringify()
+      # overflow the stack on deeply nested selectors. Staged like qs above (a global install
+      # ignores npm overrides). 8.x is ESM-only with the same API and no top-level await, so
+      # css-select's require() loads it on Node 22.12+; the check below require()s every copy.
+      # 8.1.0 is inside npm 12's 14-day cooldown (published 2026-12-02): exempt it by name.
+      mkdir -p .cw-stage
+      echo '{"name":"quench-cw-stage","private":true}' > .cw-stage/package.json
+      ( cd .cw-stage && npm install --no-audit --no-fund --no-package-lock --min-release-age-exclude=css-what css-what@8.1.0 )
+      find "${destdir}/usr/lib/node_modules" -type d -name css-what -print0 > "${PWD}/.cw-copies"
+      CW_STAGE="${PWD}/.cw-stage/node_modules/css-what" NM_ROOT="${destdir}/usr/lib/node_modules" \
+      CW_COPIES="${PWD}/.cw-copies" node -e '
+        const fs=require("fs"), path=require("path");
+        const stage=process.env.CW_STAGE, root=process.env.NM_ROOT;
+        const ver=d=>JSON.parse(fs.readFileSync(path.join(d,"package.json"),"utf8")).version;
+        const copies=fs.readFileSync(process.env.CW_COPIES,"utf8").split("\0").filter(Boolean);
+        if(!copies.length) throw new Error("no css-what copy under "+root);
+        let rep=0;
+        for(const d of copies){
+          if(ver(d)!=="8.1.0"){ fs.rmSync(d,{recursive:true}); fs.cpSync(stage,d,{recursive:true}); rep++; }
+          if(ver(d)!=="8.1.0") throw new Error("css-what still "+ver(d)+" at "+d);
+          if(typeof require(d).parse!=="function") throw new Error("css-what parse() not loadable at "+d);
+        }
+        console.log("css-what: "+copies.length+" copies, "+rep+" replaced");
+      '
+      rm -rf .cw-stage
+
       # --- glob CVE-2026-118773 (fixed 14.0.2) + minimatch CVE-2026-118764 (fixed 11.0.1), both
       # MEDIUM, fixed only in the next majors. Renovate pins glob 13.0.6 and minimatch 10.2.6
       # itself (44.227.3 still does); gaxios -> rimraf 5 brings glob 10.5.0 + minimatch 9.0.9.
