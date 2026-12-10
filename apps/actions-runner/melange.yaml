@@ -104,6 +104,24 @@ pipeline:
       if grep -lE '/8\.0\.33"|"8\.0\.33"|/8\.0\.25"|"8\.0\.25"' "$B"/*.deps.json "$B"/*.runtimeconfig.json; then
         echo "old .NET versions still declared" >&2; exit 1
       fi
+      # The runner's System.Text.Json 10.0.9 and Microsoft.Bcl.Cryptography 10.0.13 carry CVE-2026-128145
+      # (fixed in 10.0.16). The five 10.x packages that depend on each other move together to their 10.0.16
+      # releases: same file names, assembly version 10.0.0.0 throughout, so binding does not change. Package
+      # sha256s are of downloads that matched NuGet's catalog SHA512 (2026-12-10).
+      nuget stj system.text.json 017dfc648fb2acd4d3d0e9e650a43725fdbedf2cd3cef9ce07da4246a9eee5ed 10.0.16
+      nuget bcl microsoft.bcl.cryptography 9402875f0eb9fb8c4a314b33f69e4046dd471fb163a6869a5948e5f9ac11d97b 10.0.16
+      nuget asn system.formats.asn1 6c9c12ae014f2b539a505ebb98d9c4c8d026e3d9c70df5d62a5591cdbbbbd7f2 10.0.16
+      nuget pip system.io.pipelines 8dde2b09afda3d8f30f1dd5057109e9137f2cf575639d9c968ee3391a78237b3 10.0.16
+      nuget enc system.text.encodings.web fe42ab593dd56a97ccca21b9d9cf7d372387ffcab1eb790222d83ca95f62a553 10.0.16
+      for d in stj:System.Text.Json bcl:Microsoft.Bcl.Cryptography asn:System.Formats.Asn1 pip:System.IO.Pipelines enc:System.Text.Encodings.Web; do
+        k=${d%%:*} a=${d#*:}
+        [ -f "$B/$a.dll" ] || { echo "the runner no longer ships $a.dll: revisit the 10.0.16 swap" >&2; exit 1; }
+        cp -f "$N/$k/lib/net8.0/$a.dll" "$B/$a.dll"
+        sed -i -E "s#(\"$a)(/|\": \")10\.0\.[0-9]+\"#\1\210.0.16\"#g; s#(\"$a)/10\.0\.[0-9]+([\"/])#\1/10.0.16\2#g; s#($(echo "$a" | tr 'A-Z' 'a-z'))/10\.0\.[0-9]+#\1/10.0.16#g" "$B"/*.deps.json
+      done
+      if grep -hoE '"(System\.Text\.Json|Microsoft\.Bcl\.Cryptography|System\.Formats\.Asn1|System\.IO\.Pipelines|System\.Text\.Encodings\.Web)(/|": ")10\.0\.[0-9]+' "$B"/*.deps.json | grep -v '10\.0\.16$' | sort -u | grep .; then
+        echo "an old 10.0.x package is still declared" >&2; exit 1
+      fi
       rm -rf "$N"
 
       # .NET's LTTng tracing provider links liblttng-ust.so.0, which Wolfi does not
