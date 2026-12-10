@@ -61,9 +61,11 @@ pipeline:
       cp -a .config prisma "$api/"
       # the prisma CLI and @prisma/config (root devDependencies) for migrate deploy, with the dev-server set Rallly
       # needed: @hono/node-server, hono, mysql2, deepmerge-ts
-      jq '.overrides += {"@hono/node-server":"2.1.6", "hono":"4.13.16", "mysql2":"^3.23.1", "deepmerge-ts":"8.0.0"}' "$api/package.json" > p.tmp && mv p.tmp "$api/package.json"
-      (cd "$api" && rm -f package-lock.json && npm install --omit=dev --min-release-age-exclude=node-forge && npm install --omit=dev --no-save prisma@7.10.0 @prisma/config@7.10.0 dotenv@18.0.9 dotenv-expand@13.0.0 && npx prisma generate --config .config/prisma.ts)
+      jq '.overrides += {"@hono/node-server":"2.1.6", "hono":"4.13.16", "mysql2":"^3.23.1", "deepmerge-ts":"8.0.0", "css-what":"8.1.0"}' "$api/package.json" > p.tmp && mv p.tmp "$api/package.json"
+      (cd "$api" && rm -f package-lock.json && npm install --omit=dev --min-release-age-exclude=node-forge --min-release-age-exclude=css-what && npm install --omit=dev --no-save prisma@7.10.0 @prisma/config@7.10.0 dotenv@18.0.9 dotenv-expand@13.0.0 && npx prisma generate --config .config/prisma.ts)
       test -f "$api/node_modules/.prisma/client/index.js" || test -d "$api/node_modules/@prisma/client"
+      # css-what 8.1.0 (ESM-only, no top-level await) fixes CVE-2026-141399/141400/141401: every copy must be it
+      find "$api/node_modules" -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep . && { echo "css-what override did not reach every copy"; exit 1; } || true
       cat > "$api/start.mjs" <<'JS'
       import { execFileSync } from 'node:child_process';
       const run = (args) => execFileSync(process.execPath, args, { stdio: 'inherit' });
