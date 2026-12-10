@@ -1,0 +1,54 @@
+# unpackerr at /usr/bin, static (CGO off, as upstream), with the web UI embedded.
+package:
+  name: quench-unpackerr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Unpackerr, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - go-1.27
+      - nodejs-24
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Unpackerr/unpackerr/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  # upstream Dockerfile: npm ci in frontend/, then go generate (frontend/generate.sh runs npm run build into dist/)
+  - name: UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" GOTOOLCHAIN=local
+      npm ci --prefix frontend --no-fund --no-audit
+      go generate ./frontend
+      test -f frontend/dist/index.html
+
+  - name: Build
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      go build -trimpath -tags osusergo,netgo \
+        -ldflags "-s -w -X golift.io/version.Version=${{package.version}} -X golift.io/version.Revision=1 -X 'golift.io/version.Branch=v${{package.version}}' -X golift.io/version.BuildUser=quenchworks" \
+        -o "${{targets.destdir}}/usr/bin/unpackerr" .
+
+test:
+  pipeline:
+    - runs: |
+        unpackerr --version 2>&1 | grep -F "${{package.version}}"
