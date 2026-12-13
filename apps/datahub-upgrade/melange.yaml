@@ -251,6 +251,8 @@ pipeline:
                "org/ow2/asm/asm-tree/9.9.1/asm-tree-9.9.1.jar 0f3555096b720b820bbacab0b515589bee0200bee099bda14c561738ae837ba1"; do
         set -- $a; fetch "$1" "$2"; ASM="$ASM${ASM:+:}$J/$(basename "$1")"
       done
+      # 1.10 renamed the uber jar auth-api.jar to auth-api-<version>.jar
+      AA=auth-api.jar; test -f "$L/$AA" || AA="auth-api-${{package.version}}.jar"
       shade() {
         t="$L/$1"; test -f "$t" || { echo "FATAL: $1 not shipped; re-audit the shading"; exit 1; }
         pre="$2"; extra="$3"; shift 3
@@ -293,12 +295,12 @@ pipeline:
       swap bcprov-jdk18on-         org/bouncycastle/bcprov-jdk18on/1.85/bcprov-jdk18on-1.85.jar 20af26bf6060bb8005cc2389916812c1e0e998dc48d2ced7131b89461b54cff7
       swap jline-                  org/jline/jline/4.3.1/jline-4.3.1.jar c75761d4625467083c208563718fc37551af2a3468271a0758726b1f7f728d75
       shade hazelcast-5.7.0.jar com/hazelcast/shaded/ - jackson-core-2.21.8.jar jackson-databind-2.21.8.jar jackson-core-3.1.8.jar jackson-databind-3.1.8.jar
-      shade auth-api.jar - - jackson-core-2.21.8.jar jackson-databind-2.21.8.jar
+      shade "$AA" - - jackson-core-2.21.8.jar jackson-databind-2.21.8.jar
       # org.json CVE-2026-59171 (MEDIUM, JSONTokener numeric DoS, fixed 20260719): the standalone
       # json-20231013.jar, hazelcast's relocated 20250107 copy and auth-api's unrelocated one.
       swap json-                   org/json/json/20260814/json-20260814.jar 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe
       shade hazelcast-5.7.0.jar com/hazelcast/shaded/ - json-20260814.jar
-      shade auth-api.jar - - json-20260814.jar
+      shade "$AA" - - json-20260814.jar
       shade "$(cd "$L" && ls parquet-jackson-*.jar)" shaded/parquet/ com/fasterxml/jackson/annotation/ jackson-core-2.22.4.jar jackson-databind-2.22.4.jar
       # 2026-11-02 scan: guava 33.7.2 (CVE-2026-102554) for the standalone jar and three bundled
       # copies (graphql-java relocates 32.1.2 under graphql/, hadoop-shaded-guava 33.4.8 under
@@ -310,7 +312,7 @@ pipeline:
       G="guava-33.7.2-jre.jar=com/google/common/,com/google/thirdparty/"
       shade graphql-java-22.3.jar graphql/ - "$G"
       shade hadoop-shaded-guava-1.5.0.jar org/apache/hadoop/thirdparty/ - "$G" failureaccess-1.0.3.jar
-      shade auth-api.jar - - "$G" failureaccess-1.0.3.jar
+      shade "$AA" - - "$G" failureaccess-1.0.3.jar
       swap guava-                  com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c
       # Kerby moves as one release: kerby-asn1 2.0.3 has CVE-2026-57914 (MEDIUM, fixed 2.1.2), and
       # the other six jars are the same 2.0.3 release it was built and tested with.
@@ -344,12 +346,12 @@ pipeline:
       # ResourceBuilder.addEntity on auth-api's older class and gms died at boot. Remove every OTel
       # class the standalone jars also provide, so one coherent set loads; the rest (proto) stays.
       for j in "$L"/opentelemetry-*.jar; do unzip -Z1 "$j"; done | grep '\.class$' | sort -u > otel.std
-      unzip -Z1 "$L/auth-api.jar" | grep '^io/opentelemetry/.*\.class$' | sort > otel.auth
+      unzip -Z1 "$L/$AA" | grep '^io/opentelemetry/.*\.class$' | sort > otel.auth
       comm -12 otel.std otel.auth > otel.drop
-      [ -s otel.drop ] || { echo "FATAL: auth-api.jar no longer bundles OTel; re-audit"; exit 1; }
-      zip -q -d "$L/auth-api.jar" -@ < otel.drop
-      echo "  auth-api.jar: dropped $(wc -l < otel.drop) bundled OTel classes"
-      if unzip -Z1 "$L/auth-api.jar" | grep -q '^io/opentelemetry/sdk/resources/ResourceBuilder.class$'; then echo "FATAL: auth-api still bundles ResourceBuilder"; exit 1; fi
+      [ -s otel.drop ] || { echo "FATAL: $AA no longer bundles OTel; re-audit"; exit 1; }
+      zip -q -d "$L/$AA" -@ < otel.drop
+      echo "  $AA: dropped $(wc -l < otel.drop) bundled OTel classes"
+      if unzip -Z1 "$L/$AA" | grep -q '^io/opentelemetry/sdk/resources/ResourceBuilder.class$'; then echo "FATAL: auth-api still bundles ResourceBuilder"; exit 1; fi
       finish com.linkedin.datahub.upgrade.UpgradeCliApplication -XX:MaxRAMPercentage=75.0
 
 test:

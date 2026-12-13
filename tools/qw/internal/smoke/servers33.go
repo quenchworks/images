@@ -54,7 +54,7 @@ func init() {
 		topics := t.Docker("exec", kf, "/opt/kafka/bin/kafka-topics.sh", "--bootstrap-server", "localhost:9092", "--list")
 		t.Match(topics, `(?m)^MetadataChangeLog_Versioned_v1$`, "MCL topic")
 		_, idx := Get("http://127.0.0.1:19201/_cat/indices?h=index")
-		t.Match(idx, `(?m)^datasetindex_v2$`, "dataset index")
+		t.Match(idx, `(?m)^datasetindex_v[0-9]+$`, "dataset index") // _v2 up to 1.9, _v3 from 1.10
 		t.Logf("smoke test passed (uid %s, SystemUpdate SUCCEEDED: table, topics, indices)", u)
 	})
 	register("gradle", func(t *T) {
