@@ -37,7 +37,7 @@ environment:
       - git                # components/yarn.lock pulls a dependency from git
       - libxml2-dev
       - libxslt-dev
-      - nodejs-24
+      - nodejs-26
       - npm
       - openssl-dev
       - pcre2-dev
@@ -59,6 +59,10 @@ pipeline:
       grep -q "__version__ = \"${{package.version}}\"" dojo/__init__.py
       python3.14 -m venv /app/venv
       export PYCURL_SSL_LIBRARY=openssl PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+      # Django patch release over the release pin, same line (5.2.20: CVE-2026-132092 CRITICAL,
+      # CVE-2026-124827 HIGH and seven MEDIUM); raise only a pin below it
+      sed -i -E 's/^Django==5\.2\.(1[0-9]|[0-9])$/Django==5.2.20/' requirements.txt
+      grep -Eq '^Django==5\.2\.(2[0-9]|[3-9][0-9])$' requirements.txt
       /app/venv/bin/pip install --no-compile -r requirements.txt
       /app/venv/bin/python -c "import django, psycopg, pycurl, lxml, PIL; print('django', django.get_version(), 'psycopg', psycopg.pq.__impl__)"
       test -x /app/venv/bin/uwsgi && test -x /app/venv/bin/celery
