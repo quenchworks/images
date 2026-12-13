@@ -252,6 +252,8 @@ pipeline:
                "org/ow2/asm/asm-tree/9.9.1/asm-tree-9.9.1.jar 0f3555096b720b820bbacab0b515589bee0200bee099bda14c561738ae837ba1"; do
         set -- $a; fetch "$1" "$2"; ASM="$ASM${ASM:+:}$J/$(basename "$1")"
       done
+      # 1.10 renamed the uber jar auth-api.jar to auth-api-<version>.jar
+      AA=auth-api.jar; test -f "$L/$AA" || AA="auth-api-${{package.version}}.jar"
       shade() {
         t="$L/$1"; test -f "$t" || { echo "FATAL: $1 not shipped; re-audit the shading"; exit 1; }
         pre="$2"; extra="$3"; shift 3
@@ -288,12 +290,12 @@ pipeline:
       swap bcpkix-jdk18on-         org/bouncycastle/bcpkix-jdk18on/1.85/bcpkix-jdk18on-1.85.jar c9f82b2d4e99c4bbdfccf684e52cc06ea06a0b567bfd0d08f9c5a3f417055996
       swap bcutil-jdk18on-         org/bouncycastle/bcutil-jdk18on/1.85/bcutil-jdk18on-1.85.jar 590f55ed5d68529239898a4a5c4f730b6e37f45d1cfa3fbe51f8485abe32c42d
       shade hazelcast-5.7.0.jar com/hazelcast/shaded/ - jackson-core-2.21.8.jar jackson-databind-2.21.8.jar jackson-core-3.1.8.jar jackson-databind-3.1.8.jar
-      shade auth-api.jar - - jackson-core-2.21.8.jar jackson-databind-2.21.8.jar
+      shade "$AA" - - jackson-core-2.21.8.jar jackson-databind-2.21.8.jar
       # org.json CVE-2026-59171 (MEDIUM, JSONTokener numeric DoS, fixed 20260719): the standalone
       # json-20231013.jar, hazelcast's relocated 20250107 copy and auth-api's unrelocated one.
       swap json-                   org/json/json/20260814/json-20260814.jar 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe
       shade hazelcast-5.7.0.jar com/hazelcast/shaded/ - json-20260814.jar
-      shade auth-api.jar - - json-20260814.jar
+      shade "$AA" - - json-20260814.jar
       # 2026-11-02 scan: guava 33.7.2 (CVE-2026-102554) for the standalone jar and two bundled
       # copies (graphql-java relocates 32.1.2 under graphql/, auth-api carries 33.6.0 unrelocated
       # next to failureaccess);
@@ -303,7 +305,7 @@ pipeline:
       fetch com/google/guava/failureaccess/1.0.3/failureaccess-1.0.3.jar cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb
       G="guava-33.7.2-jre.jar=com/google/common/,com/google/thirdparty/"
       shade graphql-java-22.3.jar graphql/ - "$G"
-      shade auth-api.jar - - "$G" failureaccess-1.0.3.jar
+      shade "$AA" - - "$G" failureaccess-1.0.3.jar
       swap guava-                  com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c
       swap snappy-java-            org/xerial/snappy/snappy-java/1.1.10.9/snappy-java-1.1.10.9.jar 35228628442e4b9797681c7cbd3b26594f6da3379159dbd0cb07094ed3aece0d
       swap opentelemetry-api-incubator- io/opentelemetry/opentelemetry-api-incubator/1.67.0-alpha/opentelemetry-api-incubator-1.67.0-alpha.jar fea3d78726e49620168c3f6194ff491edfd1ec89b2df06fd5d5b73e55d74a342
@@ -327,12 +329,12 @@ pipeline:
       # ResourceBuilder.addEntity on auth-api's older class and gms died at boot. Remove every OTel
       # class the standalone jars also provide, so one coherent set loads; the rest (proto) stays.
       for j in "$L"/opentelemetry-*.jar; do unzip -Z1 "$j"; done | grep '\.class$' | sort -u > otel.std
-      unzip -Z1 "$L/auth-api.jar" | grep '^io/opentelemetry/.*\.class$' | sort > otel.auth
+      unzip -Z1 "$L/$AA" | grep '^io/opentelemetry/.*\.class$' | sort > otel.auth
       comm -12 otel.std otel.auth > otel.drop
-      [ -s otel.drop ] || { echo "FATAL: auth-api.jar no longer bundles OTel; re-audit"; exit 1; }
-      zip -q -d "$L/auth-api.jar" -@ < otel.drop
-      echo "  auth-api.jar: dropped $(wc -l < otel.drop) bundled OTel classes"
-      if unzip -Z1 "$L/auth-api.jar" | grep -q '^io/opentelemetry/sdk/resources/ResourceBuilder.class$'; then echo "FATAL: auth-api still bundles ResourceBuilder"; exit 1; fi
+      [ -s otel.drop ] || { echo "FATAL: $AA no longer bundles OTel; re-audit"; exit 1; }
+      zip -q -d "$L/$AA" -@ < otel.drop
+      echo "  $AA: dropped $(wc -l < otel.drop) bundled OTel classes"
+      if unzip -Z1 "$L/$AA" | grep -q '^io/opentelemetry/sdk/resources/ResourceBuilder.class$'; then echo "FATAL: auth-api still bundles ResourceBuilder"; exit 1; fi
       # The JVM flags upstream start.sh passes; -Dhttp.port is the Play listener.
       finish play.core.server.ProdServerStart -XX:MaxRAMPercentage=75.0 -Dhttp.port=9002 \
         -Dconfig.file=/datahub-frontend/conf/application.conf \
