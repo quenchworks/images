@@ -10,7 +10,7 @@ package:
     runtime:
       - ca-certificates-bundle
       - ffmpeg
-      - nodejs-24
+      - nodejs-26
       - sqlite-libs
       - tzdata
 
@@ -26,7 +26,7 @@ environment:
       - ca-certificates-bundle
       - jq
       - libuv-dev                # Wolfi node links libuv shared: node-gyp addons include uv.h from here
-      - nodejs-24
+      - nodejs-26
       - node-gyp
       - npm
       - python3
@@ -55,6 +55,14 @@ pipeline:
             "socket.io-parser": "4.2.7", "engine.io": "6.6.13", "qs": "6.17.1", "on-headers": "1.1.0",
             "proxy-addr": "2.0.8"}' package.json > package.json.new && mv package.json.new package.json
       npm install --no-fund --no-audit --ignore-scripts
+      # Node 25 removed buffer.SlowBuffer; buffer-equal-constant-time (vendored in server/libs/jwa,
+      # maybe also under node_modules) reads SlowBuffer.prototype at load and crashes on Node 26.
+      # Fall back to Buffer: install()/restore() then touch Buffer.prototype twice, bufferEq is unchanged.
+      grep -q "require('buffer').SlowBuffer;" server/libs/jwa/buffer-equal-constant-time/index.js
+      # (busybox grep: no --include, so find picks the files)
+      sb() { find server node_modules -name '*.js' -exec grep -lF "require('buffer').SlowBuffer;" {} +; }
+      sed -i "s/require('buffer').SlowBuffer;/(require('buffer').SlowBuffer || Buffer);/" $(sb)
+      [ -z "$(sb)" ]
       npm run build:server
       # optional deps are sqlite3's node-gyp tree (tar, cacache, ip, @tootallnate/once); Wolfi's node-gyp builds it
       npm prune --omit=dev --omit=optional --no-fund --no-audit
