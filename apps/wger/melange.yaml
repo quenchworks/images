@@ -34,7 +34,7 @@ environment:
       - ca-certificates-bundle
       - cargo-auditable
       - gettext
-      - nodejs-24
+      - nodejs-26
       - npm
       - python-3.13
       - python-3.13-dev
@@ -97,7 +97,7 @@ pipeline:
       # oauthlib 4.0.1, pyjwt 2.15.1 (CVE-2026-103001 fix commit 0c87c8c is in 2.14.0), certifi, soupsieve 4,
       # tornado 6.6.1, urllib3 2.8.0; pydantic and rpds-py past pyo3 < 0.29 (GHSA-36hh);
       # nh3 0.3.8 (bundles ammonia 4.2.5: CVE-2026-63430, CVE-2026-102342)
-      sed -i '/^\[tool.uv\]$/a override-dependencies = ["pillow>=13.0.0", "cryptography>=51.0.1", "psycopg>=3.3.9", "gevent>=26.9.0", "greenlet>=3.5.6", "zope-interface>=8.7", "argon2-cffi-bindings>=26.2.0", "djangorestframework>=3.18.2", "oauthlib>=4.0.1", "pyjwt>=2.15.1", "certifi>=2026.10.18", "soupsieve>=4.0.0", "tornado>=6.6.1", "urllib3>=2.8.0", "pydantic>=2.14.3", "rpds-py>=2026.9.1", "whitenoise>=6.12.0", "nh3>=0.3.8"]' pyproject.toml
+      sed -i '/^\[tool.uv\]$/a override-dependencies = ["pillow>=13.0.0", "django[argon2]>=6.0.11,<6.1", "cryptography>=51.0.1", "psycopg>=3.3.9", "gevent>=26.9.0", "greenlet>=3.5.6", "zope-interface>=8.7", "argon2-cffi-bindings>=26.2.0", "djangorestframework>=3.18.2", "oauthlib>=4.0.1", "pyjwt>=2.15.1", "certifi>=2026.10.18", "soupsieve>=4.0.0", "tornado>=6.6.1", "urllib3>=2.8.0", "pydantic>=2.14.3", "rpds-py>=2026.9.1", "whitenoise>=6.12.0", "nh3>=0.3.8"]' pyproject.toml
       grep -q '^override-dependencies = \["pillow>=13.0.0"' pyproject.toml
       # whitenoise serves /static/ under gunicorn (quench_wsgi.py)
       sed -i 's/^docker = \[$/docker = [\n    "whitenoise>=6.12.0",/' pyproject.toml
@@ -105,6 +105,9 @@ pipeline:
       uv lock -q
       uv export --quiet --no-dev --group docker --no-emit-project --format requirements-txt --no-hashes -o req.full.txt
       grep -qE '^whitenoise==' req.full.txt && grep -qE '^gunicorn==' req.full.txt
+      # a uv override replaces the whole requirement, extras included: keep django[argon2] (settings load
+      # Argon2PasswordHasher at startup)
+      grep -qE '^argon2-cffi==' req.full.txt || { echo 'argon2-cffi not resolved (django override lost its [argon2] extra)'; exit 1; }
       if grep -qE '^psycopg-binary==' req.full.txt; then echo "FATAL: psycopg-binary still resolved"; exit 1; fi
       # natives come from Wolfi (system site packages)
       grep -viE '^(lingua-language-detector|pillow|cryptography|cffi|pycparser|psycopg|psycopg-c|gevent|greenlet|zope-event|zope-interface|argon2-cffi-bindings)==' req.full.txt > req.txt
