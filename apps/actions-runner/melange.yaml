@@ -2,7 +2,7 @@
 # tarball onto Wolfi, under /home/runner like GitHub's own image. Output is a signed
 # APK in QuenchWorks' own repo.
 #
-# JavaScript actions run on Wolfi's nodejs-24, not the bundled Node:
+# JavaScript actions run on Wolfi's nodejs-26 (the LTS line; Wolfi moved nodejs-24 to its enterprise repo on 2026-12, frozen at 24.22.3), not the bundled Node:
 #   * externals/node24/bin/node is a symlink to Wolfi's /usr/bin/node, so the
 #     scanner sees the Node that actually runs and it floats with Wolfi fixes.
 #   * The bundled npm copies (the scanner's findings: tar, undici, sigstore,
@@ -15,12 +15,12 @@ package:
   name: quench-actions-runner
   version: __VER__
   epoch: 0
-  description: "Quenchworks GitHub Actions runner, on Wolfi's nodejs-24"
+  description: "Quenchworks GitHub Actions runner, on Wolfi's nodejs-26"
   copyright:
     - license: MIT
   dependencies:
     runtime:
-      - nodejs-24
+      - nodejs-26
       - bash            # run.sh, config.sh and the runner's own scripts are bash
       - busybox
       - ca-certificates-bundle
@@ -59,77 +59,12 @@ pipeline:
       install -d "$R"
       tar xzf runner.tar.gz -C "$R"
 
-      # .NET 8.0.34 swap (2026-11-12). 2.338.2 is self-contained on runtime 8.0.33
-      # (CVE-2026-109475) and ships Microsoft.AspNetCore.WebUtilities and
-      # Microsoft.Net.Http.Headers 8.0.25 (CVE-2026-114149); upstream main still pins SDK
-      # 8.0.427. Every bundled file identical to the 8.0.33 runtime pack is replaced by its 8.0.34 copy, the two
-      # assemblies come from their 8.0.34 packages, and deps.json/runtimeconfig.json are
-      # rewritten so the version they declare is the one on disk. Package sha256s are of
-      # downloads that matched NuGet's catalog SHA512. Remove this block when a runner
-      # release bundles 8.0.34 or later: the guard below fails the build that day.
-      B="$R/bin"
-      grep -q '"version": "8.0.33"' "$B/Runner.Listener.runtimeconfig.json" \
-        || { echo "runner no longer bundles .NET 8.0.33: drop the 8.0.34 swap" >&2; exit 1; }
-      case "$rarch" in
-        x64)   oldsha=db16bf4ff6a1d90dd1394b39dbf97238de8b1016301f6cb574911324f3851740
-               rtsha=81824147c1108dadc4f848a297c495119c5142ab7143f436ae8ed8e0092227d5 ;;
-        arm64) oldsha=e6038805070785516c6509ec43a2e24294f9750d0f5f5db1022da1645992c867
-               rtsha=d8de897d83f340375fd28c8ad2420562e3d0a0086727f48fdafc06ce7a44756d ;;
-      esac
-      rid="linux-$rarch"
-      N="$(mktemp -d)"
-      nuget() { curl -fsSL -o "$N/$1.nupkg" "https://api.nuget.org/v3-flatcontainer/$2/$4/$2.$4.nupkg"; echo "$3  $N/$1.nupkg" | sha256sum -c -; mkdir "$N/$1"; unzip -q "$N/$1.nupkg" -d "$N/$1"; }
-      nuget old "microsoft.netcore.app.runtime.$rid" "$oldsha" 8.0.33
-      nuget rt "microsoft.netcore.app.runtime.$rid" "$rtsha" 8.0.34
-      nuget wu microsoft.aspnetcore.webutilities 22c33cd4bef2815c086323eaa499068494fe5323859c64f43196fa22df0e1453 8.0.34
-      nuget hh microsoft.net.http.headers 8640306430990c01b6647c09cd117f60e3d0a50c54eae08a334eb1682a20def1 8.0.34
-      # Only files byte-identical to the 8.0.33 pack are runtime files: the runner also ships
-      # newer package copies of a few runtime assemblies (System.Text.Json and
-      # System.Diagnostics.DiagnosticSource 10.x), and replacing those with 8.0 breaks startup.
-      n=0
-      for f in "$N/old/runtimes/$rid/lib/net8.0/"* "$N/old/runtimes/$rid/native/"*; do
-        b="${f##*/}"; d="${f#"$N/old/"}"
-        [ -e "$B/$b" ] && cmp -s "$f" "$B/$b" || continue
-        [ -e "$N/rt/$d" ] || { echo "8.0.34 pack lacks $d" >&2; exit 1; }
-        cp -f "$N/rt/$d" "$B/$b"; n=$((n+1))
-      done
-      echo "runtime files replaced: $n"
-      [ "$n" -ge 150 ] || { echo "too few runtime files replaced ($n)" >&2; exit 1; }
-      cp -f "$N/wu/lib/net8.0/Microsoft.AspNetCore.WebUtilities.dll" "$N/hh/lib/net8.0/Microsoft.Net.Http.Headers.dll" "$B/"
-      sed -i -e "s|Microsoft.NETCore.App.Runtime.$rid/8.0.33|Microsoft.NETCore.App.Runtime.$rid/8.0.34|g" \
-        -e "s|\"runtimepack.Microsoft.NETCore.App.Runtime.$rid\": \"8.0.33\"|\"runtimepack.Microsoft.NETCore.App.Runtime.$rid\": \"8.0.34\"|g" \
-        -e 's#\(AspNetCore\.WebUtilities\|Net\.Http\.Headers\)\(/\|": "\)8\.0\.25#\1\28.0.34#gI' \
-        "$B"/*.deps.json
-      sed -i 's|"version": "8.0.33"|"version": "8.0.34"|' "$B"/*.runtimeconfig.json
-      if grep -lE '/8\.0\.33"|"8\.0\.33"|/8\.0\.25"|"8\.0\.25"' "$B"/*.deps.json "$B"/*.runtimeconfig.json; then
-        echo "old .NET versions still declared" >&2; exit 1
-      fi
-      # The runner's System.Text.Json 10.0.9 and Microsoft.Bcl.Cryptography 10.0.13 carry CVE-2026-128145
-      # (fixed in 10.0.16). The five 10.x packages that depend on each other move together to their 10.0.16
-      # releases: same file names, assembly version 10.0.0.0 throughout, so binding does not change. Package
-      # sha256s are of downloads that matched NuGet's catalog SHA512 (2026-12-10).
-      nuget stj system.text.json 017dfc648fb2acd4d3d0e9e650a43725fdbedf2cd3cef9ce07da4246a9eee5ed 10.0.16
-      nuget bcl microsoft.bcl.cryptography 9402875f0eb9fb8c4a314b33f69e4046dd471fb163a6869a5948e5f9ac11d97b 10.0.16
-      nuget asn system.formats.asn1 6c9c12ae014f2b539a505ebb98d9c4c8d026e3d9c70df5d62a5591cdbbbbd7f2 10.0.16
-      nuget pip system.io.pipelines 8dde2b09afda3d8f30f1dd5057109e9137f2cf575639d9c968ee3391a78237b3 10.0.16
-      nuget enc system.text.encodings.web fe42ab593dd56a97ccca21b9d9cf7d372387ffcab1eb790222d83ca95f62a553 10.0.16
-      for d in stj:System.Text.Json bcl:Microsoft.Bcl.Cryptography asn:System.Formats.Asn1 pip:System.IO.Pipelines enc:System.Text.Encodings.Web; do
-        k=${d%%:*} a=${d#*:}
-        [ -f "$B/$a.dll" ] || { echo "the runner no longer ships $a.dll: revisit the 10.0.16 swap" >&2; exit 1; }
-        cp -f "$N/$k/lib/net8.0/$a.dll" "$B/$a.dll"
-        sed -i -E "s#(\"$a)(/|\": \")10\.0\.[0-9]+\"#\1\210.0.16\"#g; s#(\"$a)/10\.0\.[0-9]+([\"/])#\1/10.0.16\2#g; s#($(echo "$a" | tr 'A-Z' 'a-z'))/10\.0\.[0-9]+#\1/10.0.16#g" "$B"/*.deps.json
-      done
-      if grep -hoE '"(System\.Text\.Json|Microsoft\.Bcl\.Cryptography|System\.Formats\.Asn1|System\.IO\.Pipelines|System\.Text\.Encodings\.Web)(/|": ")10\.0\.[0-9]+' "$B"/*.deps.json | grep -v '10\.0\.16$' | sort -u | grep .; then
-        echo "an old 10.0.x package is still declared" >&2; exit 1
-      fi
-      rm -rf "$N"
-
       # .NET's LTTng tracing provider links liblttng-ust.so.0, which Wolfi does not
       # ship. The runtime loads it only when LTTng tracing is switched on, and
       # removing it is the documented way to run without LTTng.
       rm -f "$R/bin/libcoreclrtraceptprovider.so"
 
-      # Node: Wolfi's node24 for everything (see the header).
+      # Node: Wolfi's nodejs-26 behind the node24 slot for everything (see the header).
       E="$R/externals"
       test -x "$E/node24/bin/node"
       rm -rf "$E/node20" "$E/node20_alpine" "$E/node24_alpine" "$E/node24"
