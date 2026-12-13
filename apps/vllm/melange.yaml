@@ -155,7 +155,9 @@ pipeline:
       # openai-harmony 0.0.8 (0.30) are each the release vllm takes. All compile on pyo3
       # 0.29.3 with the pin raised; the harmony crates also need PyObject spelled Py<PyAny>
       # (the alias left in 0.29). Measured 2026-10-13. Packages a version lacks are skipped.
-      for pk in llguidance:python_ext/ safetensors:bindings/python/ outlines-core: oss-harmony: openai-harmony: fastar:; do
+      # kernels (HF kernels, new in 0.35.0) is already on pyo3 0.30; its lock held quinn-proto
+      # 0.11.14 and rustls 0.23.40 (GHSA-4w2j, GHSA-c8m5 and three more); cup moves them (2026-12-13).
+      for pk in llguidance:python_ext/ safetensors:bindings/python/ outlines-core: oss-harmony: openai-harmony: fastar: kernels:; do
         "$VENV/bin/pip" show "${pk%%:*}" >/dev/null 2>&1 || continue
         D=$(sdist "${pk%%:*}")
         sed -i -E 's/^(pyo3 = \{ ?version = )"0[.]2[0-8][.0-9]*"/\1"0.29"/' "$D${pk#*:}Cargo.toml"
@@ -165,6 +167,7 @@ pipeline:
           outlines-core) cup bytes quinn-proto rustls rustls-webpki && cfloor rand 0.8.6 && cfloor rand 0.9.3 ;;
           *harmony) cup bytes quinn-proto rustls rustls-webpki time serde_with && cfloor rand 0.8.6 ;;
           fastar) cup tar ;;
+          kernels) cup bytes quinn-proto rustls rustls-webpki ;;
         esac)
         PATH="$CW:$PATH" "$VENV/bin/pip" install --no-cache-dir --no-deps --force-reinstall "$D"
       done
