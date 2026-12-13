@@ -349,7 +349,7 @@ echo tools present`))
 	register("headscale", stamped(`headscale version\s+v?[0-9]+\.[0-9]+\.[0-9]+`, "version"))
 	register("kratos", stamped(`Version:\s*v?[0-9]+\.[0-9]+\.[0-9]+`, "version"))
 	register("livekit", stamped(`[0-9]+\.[0-9]+\.[0-9]+`, "--version"))
-	register("mailpit", stamped(`mailpit\s+v[0-9]+\.[0-9]+\.[0-9]+`, "version"))
+	register("mailpit", stamped(`mailpit\s+v[0-9]+\.[0-9]+\.[0-9]+`, "version", "--no-release-check")) // the release check calls the GitHub API and exits 1 when rate limited
 	register("postgrest", stamped(`PostgREST\s+[0-9]+\.[0-9]+`, "--version"))
 	register("kubectl", func(t *T) {
 		out, err := t.RunFlags(nil, "version", "--client", "-o", "json")
