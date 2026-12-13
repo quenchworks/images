@@ -12,7 +12,7 @@ package:
     runtime:
       - ca-certificates-bundle
       - git
-      - nodejs-24
+      - nodejs-26
       - openjdk-25-default-jvm
       - tzdata
 
@@ -28,7 +28,7 @@ environment:
       - curl
       - go-1.27
       - maven-3.9
-      - nodejs-24
+      - nodejs-26
       - npm
       - openjdk-25-default-jdk
       - python3
@@ -115,6 +115,11 @@ pipeline:
       # RTS imports @shared/dsl and its deps through the root workspace (hoisting), so a focused
       # install cannot resolve them. Full install, no lifecycle scripts: esbuild bundles
       # everything into dist/bundle and node_modules never ships.
+      # engines.node is ^24.14.1 and Yarn refuses Node 26; public Wolfi froze nodejs-24 at
+      # 24.22.3 with open CVEs (fixes went to enterprise), so widen the range. Engines are not in
+      # yarn.lock, so --immutable still holds.
+      grep -q '"node": "\^24\.' package.json
+      sed -i 's/"node": "\^24\.\([0-9.]*\)"/"node": ">=24.\1"/' package.json
       node .yarn/releases/yarn-3.5.1.cjs install --immutable --mode=skip-build
       cd packages/rts
       node build.js
