@@ -1,6 +1,9 @@
 package smoke
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 func init() {
 	// On a read-only rootfs with tmpfs data: /healthz, OIDC discovery naming APP_URL as the
@@ -28,17 +31,22 @@ func init() {
 		_, spa := Get(base + "/")
 		t.Contains(spa, "/_app/immutable/", "embedded SvelteKit SPA")
 		api := map[string]string{"X-API-KEY": key, "Content-Type": "application/json"}
-		if c, b := DoH("POST", base+"/api/users", `{"username":"smoke","email":"smoke@example.com","firstName":"Smoke","lastName":"Test","isAdmin":false}`, api); c >= 300 {
+		// 3.0 moved the admin API under /api/admin (/api/admin/users, /api/admin/clients)
+		users, clientsURL := base+"/api/users", base+"/api/oidc/clients"
+		if !strings.HasPrefix(t.Want, "2.") {
+			users, clientsURL = base+"/api/admin/users", base+"/api/admin/clients"
+		}
+		if c, b := DoH("POST", users, `{"username":"smoke","email":"smoke@example.com","firstName":"Smoke","lastName":"Test","isAdmin":false}`, api); c >= 300 {
 			t.Fatalf("create user through the static API key: %d %s", c, b)
 		}
-		if c, b := DoH("POST", base+"/api/oidc/clients", `{"name":"smoke-app","callbackURLs":["https://app.example.com/callback"],"isPublic":false,"pkceEnabled":true}`, api); c >= 300 {
+		if c, b := DoH("POST", clientsURL, `{"name":"smoke-app","callbackURLs":["https://app.example.com/callback"],"isPublic":false,"pkceEnabled":true}`, api); c >= 300 {
 			t.Fatalf("create OIDC client: %d %s", c, b)
 		}
-		_, users := DoH("GET", base+"/api/users", "", api)
-		t.Contains(users, `"smoke@example.com"`, "user listed")
-		_, clients := DoH("GET", base+"/api/oidc/clients", "", api)
+		_, ul := DoH("GET", users, "", api)
+		t.Contains(ul, `"smoke@example.com"`, "user listed")
+		_, clients := DoH("GET", clientsURL, "", api)
 		t.Contains(clients, `"smoke-app"`, "OIDC client listed")
-		if c, _ := DoH("GET", base+"/api/users", "", map[string]string{"X-API-KEY": "wrong-key"}); c < 400 {
+		if c, _ := DoH("GET", users, "", map[string]string{"X-API-KEY": "wrong-key"}); c < 400 {
 			t.Fatalf("a wrong API key answered %d", c)
 		}
 		t.Logf("smoke test passed (pocket-id %s: read-only boot, /healthz, OIDC discovery, SPA, user + OIDC client through the API key, wrong key refused; user %s)", t.Want, u)

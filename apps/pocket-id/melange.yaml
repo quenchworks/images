@@ -25,7 +25,7 @@ environment:
       - go-1.27          # backend/go.mod: go 1.27.3
       # build-only web toolchain: .node-version 24; pnpm 11.8 switches itself to the
       # packageManager pin (pnpm@11.28.3, sha512-verified)
-      - nodejs-24
+      - nodejs-26
       - pnpm-11.8
 
 pipeline:
@@ -62,8 +62,12 @@ pipeline:
       echo "raising:${need:- nothing}"
       [ -z "$need" ] || go get $need
       go mod tidy
+      # 3.0 moved the version to internal/version.Current (upstream goreleaser stamps the bare version); an
+      # unstamped 3.x build counts as the newest version during rolling upgrades, so the stamp must land
+      vpkg=github.com/pocket-id/pocket-id/backend/internal/common.Version
+      [ ! -d internal/version ] || vpkg=github.com/pocket-id/pocket-id/backend/internal/version.Current
       go build -trimpath \
-        -ldflags "-s -w -X github.com/pocket-id/pocket-id/backend/internal/common.Version=${{package.version}}" \
+        -ldflags "-s -w -X $vpkg=${{package.version}}" \
         -o "${{targets.destdir}}/usr/bin/pocket-id" ./cmd
       "${{targets.destdir}}/usr/bin/pocket-id" version 2>&1 | grep -F "${{package.version}}"
 
