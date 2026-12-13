@@ -12,7 +12,7 @@ package:
     - license: Apache-2.0
   dependencies:
     runtime:
-      - nodejs-24
+      - nodejs-26
       - ca-certificates-bundle
 
 environment:
@@ -25,7 +25,7 @@ environment:
       - build-base
       - busybox
       - ca-certificates-bundle
-      - nodejs-24
+      - nodejs-26
       - npm
 
 pipeline:
@@ -48,7 +48,10 @@ pipeline:
         const p = JSON.parse(fs.readFileSync("package.json"));
         // 2.18 moved to js-yaml ^5.5.0 (mergeTag import); the 4.3.2 CVE pin is for the 4.x line only.
         if (/^[\^~]?4\./.test(p.dependencies["js-yaml"])) p.dependencies["js-yaml"] = "4.3.2";
-        p.dependencies["protobufjs"] = "8.6.6";
+        // protobufjs floor 8.8.1 (CVE-2026-137192/137193/137194 fixed in 8.8.0): raise a spec below it,
+        // never lower one (2.18.3 already declares ~8.8.1, and a fixed 8.6.6 pin downgraded it)
+        const pv = (p.dependencies["protobufjs"] || "0").replace(/^[^0-9]*/, "").split(".").map(Number);
+        if (pv[0] < 8 || (pv[0] === 8 && (pv[1] < 8 || (pv[1] === 8 && (pv[2] || 0) < 1)))) p.dependencies["protobufjs"] = "8.8.1";
         Object.assign(p.overrides, {
           "qs": "6.16.1",
           "follow-redirects": "1.16.2",
