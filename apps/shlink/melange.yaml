@@ -144,15 +144,24 @@ pipeline:
       composer install --no-dev --no-interaction --no-progress --prefer-dist --optimize-autoloader
       # 8.1.9 carries CVE-2026-121971 (http-client) and the http-foundation / yaml advisories;
       # the newest 8.1 patch inside the tag's own constraints fixes them
+      # composer refuses to resolve packages with advisories even in require-dev, which --no-dev never
+      # installs: 5.2.0 requires the mago linter ~1.45.0 there (2026-12-13), so drop it before updating
+      dev=""
+      if composer show --locked carthage-software/mago >/dev/null 2>&1; then
+        composer remove --dev --no-update carthage-software/mago; dev=carthage-software/mago
+      fi
       composer update --no-dev --no-interaction --no-progress --optimize-autoloader \
-        symfony/http-client symfony/http-foundation symfony/yaml
+        symfony/http-client symfony/http-foundation symfony/yaml $dev
       for p in symfony/http-client symfony/http-foundation symfony/yaml; do
         v="$(composer show --locked "$p" | sed -n 's/^versions : \* v//p')"
         echo "$p $v"
         [ "$(printf '%s\n%s\n' 8.1.11 "$v" | sort -V | head -1)" = 8.1.11 ] || { echo "$p $v is below 8.1.11"; exit 1; }
       done
-      # the RoadRunner binary must match what the PHP worker library speaks
-      grep -q '"name": "spiral/roadrunner",' vendor/composer/installed.json
+      # the RoadRunner binary must match what the PHP worker library speaks: the version composer
+      # installed (spiral/roadrunner up to 5.1, roadrunner/roadrunner from 5.2) is the one built below
+      rr="$(php -r '$j=json_decode(file_get_contents("vendor/composer/installed.json"),true); foreach(($j["packages"]??$j) as $p){ if(in_array($p["name"],["spiral/roadrunner","roadrunner/roadrunner"])) echo ltrim($p["version"],"v"); }')"
+      echo "composer roadrunner: $rr"
+      [ "$rr" = "__RR_VER__" ] || { echo "composer installed roadrunner $rr, build.conf pairs __RR_VER__"; exit 1; }
       sed -i "s/%SHLINK_VERSION%/${{package.version}}/g" module/Core/src/Config/Options/AppOptions.php
       if grep -q '%SHLINK_VERSION%' module/Core/src/Config/Options/AppOptions.php; then echo "version not stamped"; exit 1; fi
       app="${{targets.destdir}}/etc/shlink"
@@ -174,7 +183,7 @@ pipeline:
       # -84445, -84303, GHSA-hrxh-6v49-42gf), klauspost/compress CVE-2026-63209, fiber
       # CVE-2026-45045, otel exporters CVE-2026-81870
       FLOOR="$FLOOR github.com/rabbitmq/amqp091-go@v1.14.0 google.golang.org/grpc@v1.83.2"
-      FLOOR="$FLOOR github.com/klauspost/compress@v1.19.1 github.com/gofiber/fiber/v2@v2.52.14"
+      FLOOR="$FLOOR github.com/klauspost/compress@v1.20.2 github.com/gofiber/fiber/v2@v2.52.14"
       # the otel modules move as one family: a partial bump breaks the build (otel-is-many-modules)
       for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
         FLOOR="$FLOOR $m"
@@ -188,7 +197,8 @@ pipeline:
       echo "raising:${need:- nothing}"
       [ -z "$need" ] || go get $need
       go mod tidy
-      go build -trimpath -ldflags "-s -w -X github.com/roadrunner-server/roadrunner/v2025/internal/meta.version=__RR_VER__" \
+      # the module path carries the major (v2025, v3)
+      go build -trimpath -ldflags "-s -w -X $(go list -m)/internal/meta.version=__RR_VER__" \
         -o "${{targets.destdir}}/etc/shlink/bin/rr" ./cmd/rr
       "${{targets.destdir}}/etc/shlink/bin/rr" -v | grep -F "__RR_VER__"
 
