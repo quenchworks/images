@@ -83,9 +83,13 @@ pipeline:
       # the vendored manifest can stay byte-for-byte identical to upstream's.
       OBI_VERSION=__OBI_VER__
       OBI_SHA256=__OBI_SHA__
-      # the pin in build.conf must be the obi version this release's manifest names
-      grep -Eq "gomod: go\.opentelemetry\.io/obi(/collector)? ${OBI_VERSION}\$" manifest-${{package.version}}.yaml || {
-        echo "manifest-${{package.version}}.yaml does not name obi ${OBI_VERSION}"; exit 1; }
+      # the pin in build.conf must be the obi version this release resolves to: the manifest's
+      # obi/collector version, then the obi that module's go.mod requires (upstream
+      # scripts/prepare-obi.sh; from 0.167.0 collector v0.15.3 requires obi v1.0.1)
+      rcv=$(awk '/- gomod: go\.opentelemetry\.io\/obi\/collector / {print $NF; exit}' manifest-${{package.version}}.yaml)
+      want=$(curl -fsSL --retry 3 "https://proxy.golang.org/go.opentelemetry.io/obi/collector/@v/${rcv}.mod" \
+        | awk '$1 == "go.opentelemetry.io/obi" {print $2; exit}')
+      [ "$want" = "$OBI_VERSION" ] || { echo "manifest obi/collector ${rcv} needs obi ${want}, build.conf pins ${OBI_VERSION}"; exit 1; }
       OBI_TARBALL="obi-${OBI_VERSION}-source-generated.tar.gz"
       curl -fSL --retry 3 --retry-delay 1 -o "/tmp/${OBI_TARBALL}" \
         "https://github.com/open-telemetry/opentelemetry-ebpf-instrumentation/releases/download/${OBI_VERSION}/${OBI_TARBALL}"
