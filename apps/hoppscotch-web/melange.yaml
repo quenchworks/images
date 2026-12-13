@@ -1,4 +1,4 @@
-# hoppscotch-web: pnpm workspace build of the self-hosted web app, webapp-server from source, on Wolfi Node 24.
+# hoppscotch-web: pnpm workspace build of the self-hosted web app, webapp-server from source, on Wolfi Node 26.
 package:
   name: quench-hoppscotch-web
   version: __VER__
@@ -9,7 +9,7 @@ package:
   dependencies:
     runtime:
       - ca-certificates-bundle
-      - nodejs-24
+      - nodejs-26
 
 environment:
   contents:
@@ -23,7 +23,7 @@ environment:
       - ca-certificates-bundle
       - git
       - go
-      - nodejs-24
+      - nodejs-26
       - npm
       - python-3
 
@@ -41,6 +41,9 @@ pipeline:
       npm install -g --prefix "$HOME/.g" pnpm@10.34.9
       export PATH="$HOME/.g/bin:$PATH"
       cp .env.example .env
+      # isolated-vm 6.x (hoppscotch-cli and js-sandbox only; this SPA never loads it) does not compile against
+      # Node 26 V8: take it off the allowed build scripts so pnpm installs it unbuilt. 2026-12-13
+      node -e 'const f="package.json",fs=require("fs"),p=JSON.parse(fs.readFileSync(f));p.pnpm.onlyBuiltDependencies=p.pnpm.onlyBuiltDependencies.filter(d=>d!=="isolated-vm");fs.writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
       pnpm install --frozen-lockfile
       cd packages/hoppscotch-selfhost-web
       HOPP_ALLOW_RUNTIME_ENV=true pnpm run generate
@@ -54,7 +57,7 @@ pipeline:
       export GOTOOLCHAIN=local CGO_ENABLED=0
       cd packages/hoppscotch-selfhost-web/webapp-server
       # 0-CVE floor (raise only): klauspost/compress v1.18.0 -> v1.18.7 (CVE-2026-63209)
-      go get github.com/klauspost/compress@v1.18.7
+      go get github.com/klauspost/compress@v1.20.2
       go mod tidy
       go build -trimpath -ldflags "-s -w" -o /usr/bin/webapp-server .
 
