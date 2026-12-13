@@ -26,7 +26,7 @@ environment:
       - ca-certificates-bundle
       - cargo-auditable
       - curl
-      - nodejs-24
+      - nodejs-26
       - npm
       - openssl-dev
       - pkgconf
@@ -50,24 +50,39 @@ pipeline:
       grep -q '^aws-config = { .*default-features = false' Cargo.toml
       grep -q '^aws-sdk-ec2 = { .*default-features = false' Cargo.toml
       # lockfile floors (same major/minor lines)
-      cargo update -p rustls@0.23.43 --precise 0.23.46
-      cargo update -p quinn-proto --precise 0.11.15
-      cargo update -p cookie --precise 0.18.3
+      # floors, not pins: raise only a locked copy below the fix on its semver line (0.x: same
+      # minor, 1.x+: same major); a newer lock or a crate the release no longer has is left alone
+      # (2.4.0 locks rustls 0.23.48 and quinn-proto 0.11.19; --precise would downgrade them)
+      cfloor() {
+        for have in $(awk -v n="$1" '$0 == "name = \"" n "\"" { getline; gsub(/"/, "", $3); print $3 }' Cargo.lock); do
+          case "$2" in 0.*) line="${2%.*}." ;; *) line="${2%%.*}." ;; esac
+          case "$have" in "$line"*) ;; *) continue ;; esac
+          [ "$(printf '%s\n%s\n' "$have" "$2" | sort -V | head -1)" = "$2" ] || cargo update -p "$1@$have" --precise "$2"
+        done
+      }
+      cfloor rustls 0.23.46
+      cfloor quinn-proto 0.11.15
+      cfloor cookie 0.18.3
       # hickory-resolver must move with hickory-net and hickory-proto (same release train)
       cargo update -p hickory-net -p hickory-proto -p hickory-resolver
       grep -A1 '^name = "hickory-resolver"$' Cargo.lock | grep -qE 'version = "0\.26\.([2-9]|[1-9][0-9])"'
-      cargo update -p openssl --precise 0.10.80
-      cargo update -p serde_with --precise 3.21.0
-      cargo update -p cmov --precise 0.5.4
+      cfloor openssl 0.10.80
+      cfloor serde_with 3.21.0
+      cfloor cmov 0.5.4
       # mogh_logger 1.5 moves the OpenTelemetry family 0.31 -> 0.33 (opentelemetry_sdk unbounded allocation fixed in 0.32.1)
-      cargo update -p mogh_logger --precise 1.5.0
+      cfloor mogh_logger 1.5.0
       grep -A1 '^name = "opentelemetry_sdk"$' Cargo.lock | grep -qE 'version = "0\.(3[3-9]|[4-9][0-9])\.'
       cargo auditable build --release --locked -p komodo_core -p komodo_cli
       for b in core km; do
         install -Dm755 "target/release/$b" "${{targets.destdir}}/usr/bin/$b"
         readelf -S "${{targets.destdir}}/usr/bin/$b" | grep -q '\.dep-v0'
       done
-      readelf -d "${{targets.destdir}}/usr/bin/core" | grep -q 'libssl'
+      # 2.3 links OpenSSL through openssl-sys; 2.4 dropped it for rustls, so check whichever the lock says
+      if grep -qx 'name = "openssl-sys"' Cargo.lock; then
+        readelf -d "${{targets.destdir}}/usr/bin/core" | grep -q 'libssl'
+      else
+        if readelf -d "${{targets.destdir}}/usr/bin/core" | grep -q 'libssl'; then echo "libssl linked without openssl-sys"; exit 1; fi
+      fi
       # the legacy client is really gone (rustls 0.21 no longer in the build graph)
       if cargo tree -q -p komodo_core -i rustls@0.21.12 --target all >/dev/null 2>&1; then echo "rustls 0.21 still compiled in"; exit 1; fi
 
