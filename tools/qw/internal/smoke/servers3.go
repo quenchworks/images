@@ -138,8 +138,8 @@ func init() {
 		for _, n := range []string{"node24", "node20"} {
 			nv := t.RunEntry("/home/runner/externals/"+n+"/bin/node", "-e", "process.stdout.write(process.version)")
 			t.Logf("externals/%s: node %s", n, nv)
-			if !strings.HasPrefix(nv, "v24.") {
-				t.Fatalf("externals/%s does not run Node 24", n)
+			if !strings.HasPrefix(nv, "v26.") {
+				t.Fatalf("externals/%s does not run Node 26 (nodejs-26 behind the node24 slot)", n)
 			}
 		}
 		t.RunEntry("/usr/bin/git", "--version")
