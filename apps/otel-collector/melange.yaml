@@ -87,8 +87,9 @@ pipeline:
       # obi/collector version, then the obi that module's go.mod requires (upstream
       # scripts/prepare-obi.sh; from 0.167.0 collector v0.15.3 requires obi v1.0.1)
       rcv=$(awk '/- gomod: go\.opentelemetry\.io\/obi\/collector / {print $NF; exit}' manifest-${{package.version}}.yaml)
-      want=$(curl -fsSL --retry 3 "https://proxy.golang.org/go.opentelemetry.io/obi/collector/@v/${rcv}.mod" \
-        | awk '$1 == "go.opentelemetry.io/obi" {print $2; exit}')
+      # (into a variable first: awk exiting early would make curl fail with 23 under pipefail)
+      mod=$(curl -fsSL --retry 3 "https://proxy.golang.org/go.opentelemetry.io/obi/collector/@v/${rcv}.mod")
+      want=$(awk '$1 == "go.opentelemetry.io/obi" {print $2; exit}' <<<"$mod")
       [ "$want" = "$OBI_VERSION" ] || { echo "manifest obi/collector ${rcv} needs obi ${want}, build.conf pins ${OBI_VERSION}"; exit 1; }
       OBI_TARBALL="obi-${OBI_VERSION}-source-generated.tar.gz"
       curl -fSL --retry 3 --retry-delay 1 -o "/tmp/${OBI_TARBALL}" \
