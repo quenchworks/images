@@ -176,7 +176,9 @@ pipeline:
       sed -i -E 's/^(aws-sdk-[a-z0-9]+) = "([0-9.]+)"$/\1 = { version = "\2", default-features = false, features = ["default-https-client", "rt-tokio"] }/' "$R"/crates/*/Cargo.toml
       sed -i 's/^serde_with = { version = "=3[.]16[.]1"/serde_with = { version = "=3.21.0"/' "$R/Cargo.toml"
       # metadata first: it drops rustls 0.21 from the lock, so -p rustls is unambiguous
-      (cd "$R" && cargo metadata --format-version 1 >/dev/null && cargo update -p rustls -p serde_with)
+      # rustls 0.23.44+ needs a newer aws-lc-rs/aws-lc-sys, so a plain -p rustls stopped at 0.23.43
+      # (GHSA-2mjx, GHSA-c8m5 fixed in 0.23.46); --recursive moves those dependencies with it
+      (cd "$R" && cargo metadata --format-version 1 >/dev/null && cargo update -p rustls -p serde_with --recursive)
       if grep -A1 '^name = "rustls"$' "$R/Cargo.lock" | grep -q 'version = "0[.]21'; then echo "rustls 0.21 still in litellm-rust"; exit 1; fi
       PATH="$CW:$PATH" "$VENV/bin/pip" install --no-cache-dir --no-deps --force-reinstall "$L"
       for spec in $("$VENV/bin/python" -c "$RUSTSO" "$SITE" blind); do
