@@ -25,7 +25,7 @@ environment:
       - ca-certificates-bundle
       - erlang-28
       - erlang-28-dev
-      - elixir-1.19   # rabbitmq_cli accepts >= 1.17 < 1.21; elixir-1.18 left the public Wolfi index (2026-11-11)
+      - curl
       - make
       - zip
       - rsync
@@ -42,6 +42,12 @@ pipeline:
   - runs: |
       # erlang.mk calls `7z`, but Wolfi's 7zip ships it as `7zz`; bridge the name.
       ln -sf "$(command -v 7zz)" /usr/bin/7z
+      curl -fsSL -o /tmp/elixir.tar.gz https://github.com/elixir-lang/elixir/archive/refs/tags/v__ELIXIR__.tar.gz
+      echo "__ELIXIR_SHA256__  /tmp/elixir.tar.gz" | sha256sum -c -
+      mkdir /tmp/elixir && tar -xzf /tmp/elixir.tar.gz -C /tmp/elixir --strip-components=1
+      make -C /tmp/elixir compile
+      export PATH="/tmp/elixir/bin:$PATH"
+      elixir --version | grep -F "Elixir __ELIXIR__"
       # the release archive is not a git checkout and lacks packaging/, so the
       # generic-unix packaging target does not apply; `make install` is the right
       # path. It compiles the broker and the Elixir CLI, then installs them.
