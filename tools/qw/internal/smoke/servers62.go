@@ -25,6 +25,8 @@ func init() {
 			kv = "4.2.0 4.2.1 4.3.0 4.3.1"
 		case t.Want == "1.3.0":
 			kv = "4.2.0 4.2.1 4.2.2 4.3.0 4.3.1"
+		case strings.HasPrefix(t.Want, "1.4."):
+			kv = "4.3.0 4.3.1 4.3.2 4.4.0"
 		}
 		var m []string
 		for _, v := range strings.Fields(kv) {

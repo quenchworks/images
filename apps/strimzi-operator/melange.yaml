@@ -50,7 +50,9 @@ pipeline:
       # --- QuenchWorks CVE floors (CLI properties beat the pom's own) ---------
       #   jackson 2.x 2.22.1 -> 2.22.3: CVE-2026-89407 (HIGH), CVE-2026-19032, CVE-2026-68497.
       #     jackson-annotations stays on the pom's 2.22 (annotations has no patch line).
-      J=2.22.3
+      # floors, not pins: a newer pom keeps its own (1.4.0 ships 2.22.4)
+      floor() { printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1; }
+      J=$(floor 2.22.3 "$(sed -n 's|.*<fasterxml.jackson-core.version>\(.*\)</fasterxml.jackson-core.version>.*|\1|p' pom.xml)")
       export MVN_ARGS="-B -ntp -DskipTests -Dmaven.javadoc.skip=true -Dcheckstyle.skip -Dspotbugs.skip -Dfasterxml.jackson-core.version=$J -Dfasterxml.jackson-databind.version=$J -Dfasterxml.jackson-dataformat.version=$J -Dfasterxml.jackson-datatype.version=$J -Dfasterxml.jackson-jaxrs.version=$J"
       # Two pins have no pom property, so they go into the root dependencyManagement
       # (first in the block; neither GAV is declared there already, checked on 1.2.0):
@@ -58,15 +60,23 @@ pipeline:
       #     CVE-2026-19032 (core 3.1.7), CVE-2026-68497 (databind 3.1.6).
       #   at.yawk.lz4:lz4-java 1.10.2 -> 1.11.4 (via kafka-clients): CVE-2026-106449/50/51.
       #   org.xerial.snappy:snappy-java 1.1.10.7 -> 1.1.10.9 (via kafka-clients), 2026-11-01.
-      if grep -q -e '<groupId>tools.jackson.core</groupId>' -e '<artifactId>lz4-java</artifactId>' -e '<artifactId>snappy-java</artifactId>' pom.xml; then
+      if grep -q -e '<artifactId>lz4-java</artifactId>' -e '<artifactId>snappy-java</artifactId>' pom.xml; then
         echo "root pom now declares a pinned GAV itself; revisit the pin"; exit 1
       fi
-      PIN='<dependency><groupId>tools.jackson.core</groupId><artifactId>jackson-core</artifactId><version>3.1.7</version></dependency>'
-      PIN="$PIN"'<dependency><groupId>tools.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>3.1.7</version></dependency>'
+      PIN=""
+      # 1.4.0 declares Jackson 3 itself (jackson3-core.version 3.2.4): keep it unless it is under the floor
+      J3=$(sed -n 's|.*<jackson3-core.version>\(.*\)</jackson3-core.version>.*|\1|p' pom.xml)
+      J3V=$(floor 3.1.7 "${J3:-3.1.7}")   # the Jackson 3 version that must reach lib/
+      if [ -z "$J3" ]; then
+        PIN='<dependency><groupId>tools.jackson.core</groupId><artifactId>jackson-core</artifactId><version>3.1.7</version></dependency>'
+        PIN="$PIN"'<dependency><groupId>tools.jackson.core</groupId><artifactId>jackson-databind</artifactId><version>3.1.7</version></dependency>'
+      elif [ "$(floor 3.1.7 "$J3")" != "$J3" ]; then
+        sed -i "s|<jackson3-core.version>$J3</jackson3-core.version>|<jackson3-core.version>3.1.7</jackson3-core.version>|" pom.xml
+      fi
       PIN="$PIN"'<dependency><groupId>at.yawk.lz4</groupId><artifactId>lz4-java</artifactId><version>1.11.4</version></dependency>'
       PIN="$PIN"'<dependency><groupId>org.xerial.snappy</groupId><artifactId>snappy-java</artifactId><version>1.1.10.9</version></dependency>'
       sed -i "/<dependencyManagement>/{n;s|<dependencies>|<dependencies>$PIN|}" pom.xml
-      test "$(grep -o '<version>3.1.7</version>' pom.xml | wc -l)" = 2
+      [ -n "$J3" ] || test "$(grep -o '<version>3.1.7</version>' pom.xml | wc -l)" = 2
       grep -q '<version>1.11.4</version>' pom.xml
       grep -q '<version>1.1.10.9</version>' pom.xml
       mvn $MVN_ARGS install -pl '!systemtest'
@@ -86,7 +96,7 @@ pipeline:
       done
       # the filtered scripts must name a real classpath, not the raw @tokens@
       # every pin must have reached the shipped classpath
-      for j in jackson-databind-$J tools.jackson.core.jackson-databind-3.1.7 tools.jackson.core.jackson-core-3.1.7 lz4-java-1.11.4 snappy-java-1.1.10.9; do
+      for j in jackson-databind-$J tools.jackson.core.jackson-databind-$J3V tools.jackson.core.jackson-core-$J3V lz4-java-1.11.4 snappy-java-1.1.10.9; do
         ls "$dest"/lib/*"$j".jar >/dev/null || { echo "pin $j missing from lib/"; ls "$dest/lib"; exit 1; }
       done
       if grep -l '@project\.' "$dest"/bin/*.sh; then echo "unfiltered run script"; exit 1; fi
