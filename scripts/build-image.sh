@@ -243,6 +243,7 @@ echo "✅ 0 fixable CVEs ($SCAN_ARCH)"
 # ("${major}" "21") and jenkins-inbound-agent passes none, so the expansion below
 # is deliberately unquoted. It is a function, not a variable, because build.conf
 # is sourced BEFORE VERSION is known, so a variable could only hold a constant.
+[ -e ./test.sh ] && [ ! -x ./test.sh ] && { echo "❌ test.sh is not executable: the boot test would be skipped (chmod +x apps/$APP/test.sh)"; exit 1; }
 if [ "${BOOT:-1}" = "1" ] && [ -x ./test.sh ]; then
   host_arch="$(uname -m)"
   if [ "$SCAN_ARCH" = "$host_arch" ]; then
