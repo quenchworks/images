@@ -1,7 +1,6 @@
-# Grafana OSS: bin/grafana built from source and installed into upstream's official
-# per-arch OSS tarball in place of upstream's binary. The frontend (public/), conf/
-# and bundled plugins come from the tarball, version-matched to the same tag, so no
-# Node build runs. The binary is static Go.
+# Grafana OSS: bin/grafana and the 15 bundled datasource backends built from source and
+# installed into upstream's official per-arch OSS tarball in place of upstream's binaries.
+# The frontend (public/, plugin JS) and conf/ come from the tarball, so no Node build runs.
 package:
   name: quench-grafana
   version: __VER__
@@ -25,19 +24,12 @@ environment:
       - busybox
       - curl
       - ca-certificates-bundle
-      - go-1.26          # the Go backend is built from source (go.mod: go 1.26.6)
+      - git
+      - go-1.27          # go.mod: go 1.27.4; the plugins need 1.27.5 for the stdlib fixes
 
 pipeline:
-  # Build bin/grafana FROM SOURCE. The official tarball's binary compiles in modules this
-  # catalog cannot patch in a prebuilt file (thrift, the otel exporters, openfga,
-  # x/mod). Everything else in that tarball, the frontend build under public/, conf/ and
-  # the plugins, is version-matched to the same tag and installed by the next step, so
-  # no Node build is needed. Build settings mirror upstream's binary as read from
-  # `go version -m`: CGO_ENABLED=0, -trimpath, version and commit via -X main.*.
-  # wire_gen.go is committed at the tag, so no code generation step.
-  # Measured 2026-09-24 on 13.1.6 against upstream's frontend: /api/health reports
-  # 13.1.6, 19 datasource types including prometheus, loki and tempo, the login UI
-  # loads, and a prometheus datasource's /health reaches its in-binary backend.
+  # Build settings mirror upstream's binary (go version -m): CGO_ENABLED=0, -trimpath, version and commit
+  # via -X main.*. wire_gen.go is committed at the tag, so no code generation step.
   - runs: |
       set -eu
       VER="${{package.version}}"
@@ -48,24 +40,22 @@ pipeline:
       # go.mod replaces 31 of go.work's 34 local modules itself, so module mode builds
       # without the workspace, and -mod=mod lets go get move the floated modules.
       export GOWORK=off GOFLAGS=-mod=mod GOTOOLCHAIN=local CGO_ENABLED=0
-      # The otel set is one release train (core 1.45.0, log 0.21.0, and the contrib modules
-      # built against that pair); moving only the flagged exporters leaves the rest of the log
-      # family on the old API and fails to compile. Floors, so 13.1.7's otel 1.46.0 stays.
-      # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
-      # below the floor; a module absent from the graph is skipped. Bare `go get` pins downgraded
-      # newer upstream releases (found 2026-10-05). kin-openapi 0.149.0 (2026-10-19): 13.1.7 has
-      # 0.144.0, CVE-2026-100347..100354 are fixed across 0.145.0..0.149.0.
-      FLOOR="golang.org/x/crypto@v0.60.0 github.com/apache/thrift@v0.24.0 github.com/getkin/kin-openapi@v0.149.0 github.com/openfga/openfga@v1.18.1 golang.org/x/net@v0.64.0 golang.org/x/mod@v0.42.0 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/sdk/metric@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0 go.opentelemetry.io/otel/exporters/stdout/stdoutmetric@v1.47.0 go.opentelemetry.io/otel/exporters/stdout/stdouttrace@v1.47.0 go.opentelemetry.io/otel/exporters/prometheus@v0.69.0 go.opentelemetry.io/otel/log@v1.47.0 go.opentelemetry.io/otel/sdk/log@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.23.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.23.0 go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v0.23.0 go.opentelemetry.io/contrib/bridges/otelzap@v0.21.0 go.opentelemetry.io/contrib/bridges/prometheus@v0.70.0 go.opentelemetry.io/contrib/exporters/autoexport@v0.70.0 go.opentelemetry.io/contrib/otelconf@v0.25.0 github.com/go-jose/go-jose/v4@v4.1.6"
+      # Floors, not pins (docs/go-module-float.md): a module moves only where the graph has it below the
+      # floor. The otel set moves as one release train; moving only the flagged exporters fails to compile.
+      FLOOR="github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.60.0 github.com/apache/thrift@v0.24.0 github.com/getkin/kin-openapi@v0.149.0 github.com/openfga/openfga@v1.18.1 golang.org/x/net@v0.64.0 golang.org/x/mod@v0.42.0 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/sdk/metric@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0 go.opentelemetry.io/otel/exporters/stdout/stdoutmetric@v1.47.0 go.opentelemetry.io/otel/exporters/stdout/stdouttrace@v1.47.0 go.opentelemetry.io/otel/exporters/prometheus@v0.69.0 go.opentelemetry.io/otel/log@v1.47.0 go.opentelemetry.io/otel/sdk/log@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.23.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.23.0 go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v0.23.0 go.opentelemetry.io/contrib/bridges/otelzap@v0.21.0 go.opentelemetry.io/contrib/bridges/prometheus@v0.70.0 go.opentelemetry.io/contrib/exporters/autoexport@v0.70.0 go.opentelemetry.io/contrib/otelconf@v0.25.0 github.com/go-jose/go-jose/v4@v4.1.6"
       # Go semver order (a release outranks its prereleases); busybox sort -V does not.
       vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
-      need=""
-      for mv in $FLOOR; do
-        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
-        case "$have" in v[0-9]*) ;; *) continue ;; esac
-        vlt "$have" "${mv#*@}" && need="$need $mv"
-      done
-      echo "raising:${need:- nothing}"
-      [ -z "$need" ] || go get $need
+      raise() {
+        need=""
+        for mv in $FLOOR; do
+          have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+          case "$have" in v[0-9]*) ;; *) continue ;; esac
+          vlt "$have" "${mv#*@}" && need="$need $mv"
+        done
+        echo "raising:${need:- nothing}"
+        [ -z "$need" ] || go get $need
+      }
+      raise
       go build -trimpath \
         -ldflags "-w -X main.version=${VER} -X main.commit=__COMMIT__ -X main.buildBranch=HEAD" \
         -o ../grafana-built ./pkg/cmd/grafana
@@ -82,14 +72,20 @@ pipeline:
         [ -n "$got" ] && ! vlt "$got" "${want#* }" || { echo "float missing from binary: $want (got ${got:-none})"; exit 1; }
       done
       rm -rf grafana-src grafana-src.tar.gz mods.txt
+      # The datasource backends, each from its own repo at the version the tarball bundles.
+      # Same floors; built like the plugin SDK's mage build (static, ./pkg).
+      mkdir plugins-built
+      for p in __PLUGINS__; do
+        IFS=: read -r dir repo pver exe commit <<EOP
+      $p
+      EOP
+        git clone -q --depth 1 --branch "v${pver}" "https://github.com/grafana/${repo}.git" "p-${dir}"
+        test "$(git -C "p-${dir}" rev-parse HEAD)" = "$commit"
+        (cd "p-${dir}" && raise && go build -trimpath -ldflags "-w -s" -o "../plugins-built/${dir}" ./pkg)
+        rm -rf "p-${dir}"
+      done
 
-  # Grafana publishes separate amd64/arm64 OSS tarballs, so fetch the one matching the
-  # build arch by uname -m (x86_64->amd64, aarch64->arm64) with the arch-matching sha256
-  # (dl.grafana.com publishes a .tar.gz.sha256 companion). Using the wrong arch yields a
-  # wrong-arch binary. The tarball extracts to grafana-13.0.2/ with bin/grafana (single
-  # multi-call binary: `grafana server` / `grafana cli`), public/ (frontend assets),
-  # conf/ (defaults.ini + provisioning samples). We install the whole tree under the
-  # standard homepath /usr/share/grafana.
+  # The per-arch OSS tarball, installed under the homepath /usr/share/grafana.
   - runs: |
       VER="${{package.version}}"
       case "$(uname -m)" in
@@ -104,93 +100,52 @@ pipeline:
       tar -xzf grafana.tar.gz
 
       SRC="grafana-${VER}"
-      # swap in the binary built from source by the previous step
       install -m 0755 grafana-built "${SRC}/bin/grafana"
       HOME_DIR="${{targets.destdir}}/usr/share/grafana"
       install -d "$HOME_DIR"
 
-      # Ship the runtime tree: the static binary, the frontend assets, the bundled
-      # plugins, the default conf, the license. Drop docs/Dockerfile/packaging (build
-      # cruft) and anything not linux to keep the image lean.
+      # Ship the runtime tree: binary, frontend, conf, license; drop non-linux build cruft.
       cp -a "${SRC}/bin"             "$HOME_DIR/bin"
       cp -a "${SRC}/public"          "$HOME_DIR/public"
       cp -a "${SRC}/conf"            "$HOME_DIR/conf"
       cp -a "${SRC}/plugins-bundled" "$HOME_DIR/plugins-bundled"
 
-      # GUARD (2026-08-27): grafana is progressively externalising core datasource
-      # BACKENDS out of the monolith into PREBUILT Go plugin binaries under
-      # data/plugins-bundled/<ds>/gpx_*_linux_<arch>. Upstream builds each of those in
-      # its own repo on its own (stale) toolchain, so they cannot be shipped: 13.2.0
-      # externalised all 13 core datasources and its prebuilt backends carry 190 fixable
-      # findings (go1.25.7..1.26.5 stdlib + x/net + x/text + grpc + the unfixable tempo
-      # module path). This recipe therefore ships ONLY in-binary (core) datasources --
-      # which means every externalised datasource is ABSENT from the image. On 13.2.0
-      # that silently produced a 0-CVE image exposing 5 datasource types with no
-      # prometheus, no loki, no tempo and no SQL, i.e. an image that gates green and
-      # cannot back the observability/logging/tracing/lgtm stacks. Two checks, both
-      # must hold, or the build fails:
-      #
-      #   1. POSITIVE -- every datasource the stacks provision must still be a CORE
-      #      in-binary plugin. Core plugins ship their plugin.json under
-      #      public/app/plugins/datasource/<id>; an externalised one does not.
-      #   2. NEGATIVE -- the ONLY externalised backends allowed are the ones listed in
-      #      ACCEPTED_EXTERNALISED below, which we have knowingly decided to lose.
-      #      Anything new appearing there fails the build so the loss is a decision,
-      #      never a silent regression.
-      #
-      # Do not relax either check to make a version bump pass. If a datasource the
-      # stacks need moves out of the binary, the answer is to build that backend from
-      # source and swap it in -- see apps/grafana/build.conf STATUS.
-      REQUIRED_CORE_DS="prometheus loki tempo mysql mssql influxdb graphite jaeger
-                        grafana-postgresql-datasource grafana-testdata-datasource
-                        alertmanager"
-      for ds in $REQUIRED_CORE_DS; do
-        if [ ! -f "${SRC}/public/app/plugins/datasource/${ds}/plugin.json" ]; then
-          echo "ERROR: datasource '${ds}' is no longer a CORE in-binary plugin in" >&2
-          echo "       grafana ${VER} (no public/app/plugins/datasource/${ds})." >&2
-          echo "       The image would be HOLLOW for the stacks. Build that backend" >&2
-          echo "       from source and swap it in, or keep this app BLOCKED. See" >&2
-          echo "       apps/grafana/build.conf STATUS." >&2
-          exit 1
-        fi
+      # Swap each bundled backend for ours, after checking the tarball bundles the version we built.
+      for p in __PLUGINS__; do
+        IFS=: read -r dir repo pver exe commit <<EOP
+      $p
+      EOP
+        pj="${SRC}/data/plugins-bundled/${dir}/plugin.json"
+        grep -q "\"version\": *\"${pver}\"" "$pj" || { echo "${dir}: tarball does not bundle ${pver}" >&2; exit 1; }
+        dst="${SRC}/data/plugins-bundled/${dir}/${exe}_linux_${garch}"
+        test -f "$dst"
+        install -m 0755 "plugins-built/${dir}" "$dst"
+        # a rebuilt backend fails its MANIFEST checksum and Grafana refuses a modified plugin outright; without
+        # the MANIFEST it is unsigned, which allow_loading_unsigned_plugins permits
+        rm "${SRC}/data/plugins-bundled/${dir}/MANIFEST.txt"
+        ids="${ids:+$ids,}$(grep -m1 '^ *"id":' "$pj" | sed 's/.*"id": *"\([^"]*\)".*/\1/')"
       done
-
-      # knowingly-lost externalised backends (no stack provisions these):
-      #   elasticsearch, zipkin -- externalised as of 13.1.x, prebuilt on go1.26.3 /
-      #   go1.26.4, both below the go1.26.6 that clears the current stdlib advisories.
-      ACCEPTED_EXTERNALISED="elasticsearch zipkin"
-      if [ -d "${SRC}/data/plugins-bundled" ]; then
-        for d in "${SRC}"/data/plugins-bundled/*; do
-          [ -d "$d" ] || continue
-          [ -n "$(find "$d" -name 'gpx_*' -print -quit)" ] || continue
-          name="$(basename "$d")"
-          case " ${ACCEPTED_EXTERNALISED} " in
-            *" ${name} "*) echo "note: '${name}' backend externalised upstream, not shipped (accepted)" ;;
-            *) echo "ERROR: grafana ${VER} externalised the '${name}' datasource backend" >&2
-               echo "       into a prebuilt data/plugins-bundled/${name}/gpx_* that this" >&2
-               echo "       recipe does not install, so the image would silently lose it." >&2
-               echo "       Either build it from source and swap it in, or add it to" >&2
-               echo "       ACCEPTED_EXTERNALISED after confirming no chart needs it." >&2
-               exit 1 ;;
-          esac
-        done
-      fi
+      # /etc/grafana/grafana.ini is a copy of defaults.ini, so its empty key would override the homepath one
+      sed -i "s/^allow_loading_unsigned_plugins =.*/allow_loading_unsigned_plugins = ${ids}/" "${SRC}/conf/defaults.ini" "$HOME_DIR/conf/defaults.ini"
+      grep -qx "allow_loading_unsigned_plugins = ${ids}" "$HOME_DIR/conf/defaults.ini"
+      test "$(echo "$ids" | tr , '\n' | grep -c .)" = "$(echo __PLUGINS__ | wc -w)"
+      # no backend left prebuilt
+      for f in "${SRC}"/data/plugins-bundled/*/gpx_*; do
+        cmp -s "$f" "plugins-built/$(basename "$(dirname "$f")")" || { echo "prebuilt backend left: $f" >&2; exit 1; }
+      done
+      mkdir -p "$HOME_DIR/data"
+      cp -a "${SRC}/data/plugins-bundled" "$HOME_DIR/data/plugins-bundled"
 
       cp -a "${SRC}/tools"           "$HOME_DIR/tools" 2>/dev/null || true
       install -Dm0644 "${SRC}/LICENSE"   "$HOME_DIR/LICENSE"
       install -Dm0644 "${SRC}/NOTICE.md" "$HOME_DIR/NOTICE.md" 2>/dev/null || true
       install -Dm0644 "${SRC}/VERSION"   "$HOME_DIR/VERSION"
 
-      # the grafana binary may ship as bin/grafana plus a bin/grafana-server symlink in
-      # some builds; v13 ships just bin/grafana (the multi-call binary). Drop any
-      # darwin/windows helpers if present.
       rm -f "$HOME_DIR"/bin/*.exe "$HOME_DIR"/bin/*windows* "$HOME_DIR"/bin/*darwin* 2>/dev/null || true
 
-      # readable/traversable everywhere; binaries executable
       chmod -R a+rX "$HOME_DIR"
       chmod 0755 "$HOME_DIR/bin/grafana"
 
-      # put grafana on PATH (the homepath stays /usr/share/grafana)
       install -d "${{targets.destdir}}/usr/bin"
       ln -sf /usr/share/grafana/bin/grafana "${{targets.destdir}}/usr/bin/grafana"
 
@@ -219,7 +174,6 @@ pipeline:
       GF_PATHS_CONFIG="${GF_PATHS_CONFIG:-/etc/grafana/grafana.ini}"
       export GF_PATHS_CONFIG
 
-      # create every writable dir Grafana touches on a read-only rootfs
       mkdir -p \
         "$GF_PATHS_DATA" \
         "$GF_PATHS_DATA/png" \

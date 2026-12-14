@@ -93,10 +93,18 @@ func init() {
 		t.ContainsFold(login, "grafana", "login page")
 		_, org := Get("http://admin:quenchtest@127.0.0.1:3000/api/org")
 		t.Contains(org, `"name"`, "default org with admin creds")
+		// Since 13.4 these backends are separate binaries under data/plugins-bundled; a health
+		// check that reaches the datasource (refused here) proves the swapped-in backend runs.
+		for _, ds := range []string{"prometheus", "loki"} {
+			Post("http://admin:quenchtest@127.0.0.1:3000/api/datasources", "application/json",
+				`{"name":"`+ds+`","uid":"`+ds+`","type":"`+ds+`","access":"proxy","url":"http://127.0.0.1:9"}`)
+			_, hc := Get("http://admin:quenchtest@127.0.0.1:3000/api/datasources/uid/" + ds + "/health")
+			t.Match(hc, `"status": *"ERROR"`, ds+" backend health check")
+		}
 		if uid := t.Docker("exec", name, "id", "-u"); uid != "1001" {
 			t.Fatalf("expected uid 1001, got %s", uid)
 		}
-		t.Logf("smoke test passed (health, login, admin API, uid 1001)")
+		t.Logf("smoke test passed (health, login, admin API, prometheus and loki backends, uid 1001)")
 	})
 	register("jellyfin", func(t *T) {
 		const b = "http://127.0.0.1:18096"
