@@ -1,0 +1,169 @@
+# Packages Dawarich (web + sidekiq) into /opt/dawarich with its gems vendored under vendor/bundle, built from
+# source against Wolfi's system libraries. Tailwind and the assets are compiled here with Node, then Node's tree
+# is dropped: the runtime has no Node.
+package:
+  name: quench-dawarich
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Dawarich (web + sidekiq), packaged on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - ruby-4.0
+      - ruby4.0-bundler
+      - libpq-18
+      - geos-3.15
+      - libxml2
+      - libxslt
+      - libffi
+      - gmp
+      - zlib
+      - libgcc
+      - libstdc++
+      - tzdata
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - ca-certificates-bundle
+      - build-base
+      - pkgconf
+      - cmake
+      - git
+      - ruby-4.0
+      - ruby-4.0-dev
+      - ruby4.0-bundler
+      - postgresql-18-dev
+      - geos-3.15-dev
+      - libxml2-dev
+      - libxslt-dev
+      - yaml-dev=0.2.5-r13  # yaml 0.2.6 moved to libyaml-0.so.1; Wolfi ruby still links .so.2 (2026-11-22)
+      - gmp-dev
+      - openssl-4.0-dev  # ruby-4.0, libpq-18 and postgresql-18-dev are on OpenSSL 4 (2026-10)
+      - libffi-dev
+      - zlib-dev
+      - rust-1.100
+      - cargo-auditable
+      - clang-21
+      - llvm-21-dev
+      - nodejs-26
+      - npm
+      - tzdata
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Freika/dawarich/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+  - runs: |
+      set -eu
+      APP="${{targets.destdir}}/opt/dawarich"
+      install -d "$APP"
+      # the build dir also holds melange-out, the destdir itself
+      for f in $(ls -A | grep -vx melange-out); do cp -a "$f" "$APP/"; done
+      cd "$APP"
+      export BUNDLE_APP_CONFIG="$APP/.bundle" RAILS_ENV=production HOME=/tmp/home CARGO_HOME=/tmp/cargo LANG=C.UTF-8 LC_ALL=C.UTF-8
+      mkdir -p "$HOME"
+      grep -qx '4.0.10' .ruby-version
+      # the image's Ruby is Wolfi's 4.0 line
+      ruby -e 'exit(RUBY_VERSION.start_with?("4.0.") ? 0 : 1)'
+      echo "$(ruby -e 'print RUBY_VERSION')" > .ruby-version
+      bundle config set --local path vendor/bundle
+      bundle config set --local without 'development:test'
+      # source gems only, nokogiri on the system libxml2 and libxslt
+      bundle config set --local force_ruby_platform true
+      bundle config set --local build.nokogiri '--use-system-libraries'
+      # tzf2's Rust extension through cargo-auditable, so the scan reads its crates from the .so
+      install -d /tmp/cargo-wrap
+      printf '#!/bin/sh\nexec cargo auditable "$@"\n' > /tmp/cargo-wrap/cargo-a
+      chmod +x /tmp/cargo-wrap/cargo-a
+      export CARGO=/tmp/cargo-wrap/cargo-a
+      bundle install --jobs 4 --retry 3
+      bundle exec ruby -e 'require "nokogiri"; v = Nokogiri::VERSION_INFO["libxml"]; abort("nokogiri libxml2 is #{v["source"]}, not system") unless v["source"] == "system"; puts "nokogiri #{Nokogiri::VERSION} on system libxml2 #{v["loaded"]}"'
+      bundle exec ruby -e 'require "rgeo"; abort("rgeo without GEOS") unless RGeo::Geos.supported?; require "h3"; puts "rgeo GEOS ok, h3 #{H3.from_string("8928308280fffff")}"'
+      if find vendor/bundle -type d -name '*.libs' | grep -q .; then echo "bundled native libs"; exit 1; fi
+      # The seeds create demo@dawarich.app with the password 'safepassword', an admin anyone can sign in as. The
+      # first admin comes from ADMIN_EMAIL and ADMIN_PASSWORD instead, and none is made without a password.
+      ruby -e '
+        s = File.read("db/seeds.rb")
+        { "if User.none?\n" => "if User.none? && !ENV[\"ADMIN_PASSWORD\"].to_s.empty?\n",
+          "email = '"'"'demo@dawarich.app'"'"'" => "email = ENV.fetch(\"ADMIN_EMAIL\", \"admin@dawarich.local\")",
+          "password: '"'"'safepassword'"'"',\n" => "password: ENV[\"ADMIN_PASSWORD\"],\n",
+          "password_confirmation: '"'"'safepassword'"'"',\n" => "password_confirmation: ENV[\"ADMIN_PASSWORD\"],\n" }.each do |a, b|
+          abort("seeds.rb: #{a.inspect} not found once") unless s.scan(a).size == 1
+          s = s.sub(a, b)
+        end
+        s = s.gsub(/^.*safepassword.*\n/, "")
+        abort("seeds.rb still has the demo password") if s.include?("safepassword")
+        File.write("db/seeds.rb", s)'
+      # assets: npm tree with fixed floors (dompurify, source-map-js), Tailwind 3.4.17's CLI and the plugins its
+      # config requires (the standalone binary bundles them), precompile, then drop Node's tree
+      node -e '
+        const fs = require("fs"), p = JSON.parse(fs.readFileSync("package.json"));
+        delete p.engines;
+        p.overrides = { "dompurify": "3.5.0", "source-map-js": "1.2.2" };
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");'
+      npm install --no-audit --no-fund
+      npm install --no-save --no-audit --no-fund tailwindcss@3.4.17 @tailwindcss/forms @tailwindcss/aspect-ratio @tailwindcss/typography
+      ! find node_modules -path '*/dompurify/package.json' -exec grep -L '"version": "3.5.0"' {} + | grep .
+      TAILWINDCSS_INSTALL_DIR="$APP/node_modules/.bin" SECRET_KEY_BASE_DUMMY=1 bundle exec rake assets:precompile
+      test -n "$(ls public/assets/tailwind-*.css)"
+      rm -rf node_modules package-lock.json tmp vendor/poster_renderer
+      bundle exec bootsnap precompile --gemfile app/ lib/ config/ || true
+      # build leftovers
+      rm -rf vendor/bundle/ruby/*/cache /tmp/cargo
+      find vendor/bundle -depth \( -name '*.o' -o -name 'mkmf.log' -o -name 'gem_make.out' -o -name target -o -name .rb-sys \) -exec rm -rf {} +
+      rm -rf .git .github spec e2e .devcontainer docker screenshots
+      # writable paths: tmp and log into /tmp (launch.rb creates them); storage and public/exports stay
+      # directories the chart mounts volumes over
+      rm -rf tmp && ln -s /tmp/dawarich tmp
+      rm -rf log && ln -s /tmp/dawarich/log log
+      install -d storage public/exports public/imports
+      cat > launch.rb <<'RB'
+      # Creates the writable scratch paths the read-only tree points at, then runs the web server (the default:
+      # migrations, data migrations and seeds first, as upstream's entrypoint does), sidekiq, or a rails/rake
+      # command. TMPDIR gets a private 0700 directory: Ruby's Dir.tmpdir rejects a world-writable /tmp without
+      # the sticky bit, which is what an emptyDir is.
+      require 'fileutils'
+      run = '/tmp/dawarich-run'
+      FileUtils.mkdir_p(run, mode: 0o700)
+      ENV['TMPDIR'] = run
+      %w[cache pids sockets log].each { |d| FileUtils.mkdir_p(File.join('/tmp/dawarich', d)) }
+      def retry_until_db(*cmd)
+        30.times do |i|
+          return if system(*cmd)
+          warn "launch.rb: #{cmd.join(' ')} failed (#{i + 1}/30); retrying in 2s"
+          sleep 2
+        end
+        abort("launch.rb: #{cmd.join(' ')} kept failing")
+      end
+      cmd = ARGV.shift || 'web'
+      case cmd
+      when 'web'
+        retry_until_db('bundle', 'exec', 'rails', 'db:migrate')
+        system('bundle', 'exec', 'rake', 'data:migrate') or abort('launch.rb: data:migrate failed')
+        system('bundle', 'exec', 'rails', 'db:seed') or abort('launch.rb: db:seed failed')
+        exec('bundle', 'exec', 'rails', 'server', '-p', ENV.fetch('RAILS_PORT', '3000'), '-b', '0.0.0.0', *ARGV)
+      when 'sidekiq' then exec('bundle', 'exec', 'sidekiq', *ARGV)
+      when 'rails'   then exec('bundle', 'exec', 'rails', *ARGV)
+      when 'rake'    then exec('bundle', 'exec', 'rake', *ARGV)
+      else abort("launch.rb: unknown command #{cmd}")
+      end
+      RB
+      chmod -R a+rX,go-w "$APP"
+
+test:
+  pipeline:
+    - runs: |
+        test -f /opt/dawarich/launch.rb
+        test -n "$(ls /opt/dawarich/public/assets/tailwind-*.css)"
+        cd /opt/dawarich && BUNDLE_FROZEN=true bundle exec ruby -e 'require "rgeo"; exit(RGeo::Geos.supported? ? 0 : 1)'

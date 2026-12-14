@@ -120,6 +120,7 @@ var table = map[string]check{
 	"dagger":                            {src: ghRel("dagger/dagger"), n: 1},
 	"dagster":                           {src: pypiPkg("dagster"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"dapr":                              {src: ghRel("dapr/dapr"), lines: 2},
+	"dawarich":                          {src: ghRel("Freika/dawarich"), n: 1},
 	"datahub-frontend":                  {src: ghRel("datahub-project/datahub"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+(\.\d+)?`)}},
 	"datahub-gms":                       {src: ghRel("datahub-project/datahub"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+(\.\d+)?`)}},
 	"datahub-upgrade":                   {src: ghRel("datahub-project/datahub"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+(\.\d+)?`)}},

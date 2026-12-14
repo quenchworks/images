@@ -1,0 +1,73 @@
+# Dawarich runtime: `web` (default; migrations, data migrations and seeds, then rails server on 3000) or
+# `sidekiq`, both from /opt/dawarich/launch.rb. PostgreSQL with PostGIS via DATABASE_HOST/PORT/USERNAME/
+# PASSWORD/NAME, Redis via REDIS_URL, SECRET_KEY_BASE required. The first admin comes from ADMIN_EMAIL and
+# ADMIN_PASSWORD (none without a password). Uploads in /opt/dawarich/storage, exports and imports under
+# public/: mount volumes there. No TLS listener.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - libpq-18                  # before the app: libpq-19 (provider priority 19) would win so:libpq.so.5
+    - quench-dawarich@local
+
+accounts:
+  groups:
+    - groupname: dawarich
+      gid: 1001
+  users:
+    - username: dawarich
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+paths:
+  - path: /opt/dawarich/storage
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /opt/dawarich/public/exports
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /opt/dawarich/public/imports
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  RAILS_ENV: production
+  RAILS_LOG_TO_STDOUT: "true"
+  RAILS_SERVE_STATIC_FILES: "true"
+  RAILS_PORT: "3000"
+  BUNDLE_APP_CONFIG: /opt/dawarich/.bundle
+  BUNDLE_FROZEN: "true"
+  HOME: /tmp
+  LANG: C.UTF-8
+
+work-dir: /opt/dawarich
+
+entrypoint:
+  command: /usr/bin/ruby /opt/dawarich/launch.rb
+cmd: web
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-dawarich"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"
