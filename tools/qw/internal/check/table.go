@@ -490,6 +490,7 @@ var table = map[string]check{
 	"postgres-exporter":                 {src: ghRel("prometheus-community/postgres_exporter")},
 	"postgresql-15":                     {src: scrapeSrc("https://ftp.postgresql.org/pub/source/", `href="v(15\.\d+)/"`)},
 	"postgresql":                        {src: scrapeSrc("https://ftp.postgresql.org/pub/source/", `href="v(\d+\.\d+(?:\.\d+)?)/"`), lines: 1},
+	"postgis":                           {src: scrapeSrc("https://ftp.postgresql.org/pub/source/", `href="v(\d+\.\d+(?:\.\d+)?)/"`), lines: 1},
 	"spilo":                             {src: wolfiPkg("postgresql-18"), n: 1},
 	"postgres-operator":                 {src: ghRel("zalando/postgres-operator"), n: 1},
 	"postgrest":                         {src: ghRel("PostgREST/postgrest")},
