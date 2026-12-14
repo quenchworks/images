@@ -14,7 +14,6 @@ import (
 
 // Helpers behind the hand-written rows in check_table.go.
 
-const calicoNode = `^calico-node-\d+\.\d+$`
 
 var endoflifeLatest = func(d any) []string {
 	return common.Each(d, func(c any) string { return common.Str(common.Path(c, "latest")) })
