@@ -261,6 +261,7 @@ var table = map[string]check{
 	"wikijs":                            {src: ghRel("requarks/wiki"), n: 1},
 	"calibre-web":                       {src: ghRel("janeczku/calibre-web"), n: 1},
 	"ghostfolio":                        {src: ghRel("ghostfolio/ghostfolio"), n: 1},
+	"immich-server":                     {src: ghRel("immich-app/immich"), n: 1},
 	"paperless-ngx":                     {src: ghRel("paperless-ngx/paperless-ngx"), n: 1},
 	"wger":                              {src: ghRel("wger-project/wger"), n: 1},
 	"synapse":                           {src: ghRel("element-hq/synapse"), n: 1},

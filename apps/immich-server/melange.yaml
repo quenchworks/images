@@ -1,0 +1,198 @@
+# Immich server from the release tag on Wolfi nodejs-26, with LibRaw and libvips built from source into /usr.
+package:
+  name: quench-immich-server
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Immich server and web app, built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - nodejs-26
+      - bash
+      - coreutils   # start.sh calls arch, dirname and readlink
+      - ffmpeg
+      - exiftool
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - expat-dev
+      - fftw-dev
+      - glib-dev
+      - lcms2-dev
+      - libexif-dev
+      - libheif-dev
+      - libimagequant-dev
+      - libjpeg-turbo-dev
+      # 0.12 to match libheif -> gdk-pixbuf -> glycin, which links libjxl 0.12; 0.13 cannot co-install
+      - libjxl-dev~0.12
+      - libpng-dev
+      - libwebp-dev
+      - meson
+      - nodejs-26
+      - node-gyp
+      - npm
+      - orc-dev
+      - pkgconf
+      - pnpm
+      - python-3.13
+      - samurai
+      - zlib-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/immich-app/immich/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - runs: mkdir -p libraw vips
+  - uses: fetch
+    with:
+      uri: https://www.libraw.org/data/LibRaw-__LIBRAW__.tar.gz
+      expected-sha256: __LIBRAW_SHA256__
+      directory: libraw
+
+  - uses: fetch
+    with:
+      uri: https://github.com/libvips/libvips/releases/download/v__VIPS__/vips-__VIPS__.tar.xz
+      expected-sha256: __VIPS_SHA256__
+      directory: vips
+
+  - name: LibRaw (RAW decoding for libvips)
+    runs: |
+      set -eu
+      # the release tarball ships a generated configure; the git tag needs autoreconf, which Wolfi's autotools reject
+      cd libraw
+      ./configure --prefix=/usr --disable-examples --disable-static
+      make -j4
+      # into the build root (libvips links it) and into the package
+      make install
+      make install DESTDIR="${{targets.destdir}}"
+
+  - name: libvips with HEIF, JPEG XL, colour management and RAW
+    runs: |
+      set -eu
+      cd vips
+      meson setup build --prefix=/usr --libdir=lib --buildtype=release -Dintrospection=disabled \
+        -Drsvg=disabled -Dpdfium=disabled -Dheif=enabled -Djpeg-xl=enabled -Dlcms=enabled -Draw=enabled -Dexif=enabled -Dwebp=enabled -Dpng=enabled
+      meson compile -C build -j 4
+      meson install -C build
+      meson install -C build --destdir "${{targets.destdir}}"
+      rm -rf "${{targets.destdir}}/usr/include" "${{targets.destdir}}/usr/lib/pkgconfig" "${{targets.destdir}}/usr/share/doc"
+      for f in heif jxl lcms raw; do vips --vips-config | grep -i "$f" || { echo "FATAL: libvips built without $f"; exit 1; }; done
+
+  - name: pnpm workspace build (sdk, plugin-sdk, server, web, cli)
+    runs: |
+      set -eu
+      export CI=1 HOME="$(mktemp -d)" npm_config_store_dir="$(mktemp -d)"
+      export npm_config_fetch_retries=5 npm_config_fetch_retry_maxtimeout=120000
+      export NODE_OPTIONS=--max-old-space-size=3584
+      grep -q '"version": "${{package.version}}"' server/package.json
+      # --- CVE floors: exact targets in the workspace overrides map (pnpm reads it), so the lockfile is
+      # re-resolved (--no-frozen-lockfile below). minimatch 11 is the only fix; its consumers on the server's
+      # path (readdir-glob via archiver, glob) use only Minimatch, GLOBSTAR and .match(), all kept in 11, which
+      # ships CJS too. glob 14 is likewise the only fix; react-email calls it only from its CLI (dist/cli).
+      grep -qx 'overrides:' pnpm-workspace.yaml
+      sed -i '/^overrides:$/r /dev/stdin' pnpm-workspace.yaml <<'OVR'
+        'engine.io@<6.6.13': 6.6.13
+        'fast-uri@>=3.0.0 <3.1.9': 3.1.9
+        'glob@>=13.0.0 <14.0.9': 14.0.9
+        'minimatch@>=10.0.0 <11.0.13': 11.0.13
+        'multer@<2.5.0': 2.5.0
+        'postcss-selector-parser@>=6.0.0 <6.1.5': 6.1.5
+        'systeminformation@<5.33.16': 5.33.16
+        'undici@>=8.0.0 <8.12.2': 8.12.2
+        'ws@>=8.0.0 <8.23.0': 8.23.0
+      OVR
+      grep -q "'ws@>=8.0.0 <8.23.0': 8.23.0" pnpm-workspace.yaml
+      pnpm --filter @immich/sdk install --no-frozen-lockfile
+      pnpm --filter @immich/sdk build
+      pnpm --filter @immich/plugin-sdk install --no-frozen-lockfile
+      pnpm --filter @immich/plugin-sdk build
+      pnpm --filter immich install --no-frozen-lockfile
+      pnpm --filter immich build
+      pnpm --filter immich --prod --no-optional deploy /tmp/out/server
+      # sharp against the libvips built above, not its prebuilt copy
+      SHARP_FORCE_GLOBAL_LIBVIPS=true pnpm --config.verify-deps-before-run=false --dir /tmp/out/server/node_modules/sharp exec npm run build
+      pnpm --filter immich-web install --no-frozen-lockfile
+      pnpm --filter immich-web build
+      pnpm --filter @immich/cli install --no-frozen-lockfile
+      pnpm --filter @immich/cli build
+      pnpm --filter @immich/cli --prod --no-optional deploy /tmp/out/cli
+      # core plugin (workflow actions): esbuild, then extism-js compiles it to wasm with binaryen. Both tools run at
+      # build time only, from upstream's mise.lock releases and checksums.
+      case "${{build.arch}}" in
+        x86_64)  ea=x86_64;  es=63b72da2f5e88655522dc21477de549f238a2f40546a69ce4e0fce7e78654035
+                 bs=0290c3779fedf592b8da0ded3032ff55c41a2b7bfa2d6bf7b7bac6f0e6e28963 ;;
+        aarch64) ea=aarch64; es=025f4050b199d68413c159bde1187271ae270021a9f7171e7beb509922821f2a
+                 bs=6291bd9a57d8e046f3bc099a4db386c147433a87f71c783a901c5b1792e38de3 ;;
+      esac
+      t=/tmp/wasm-tools; mkdir -p $t/bin
+      curl -fsSL -o $t/e.gz https://github.com/extism/js-pdk/releases/download/v1.7.0/extism-js-$ea-linux-v1.7.0.gz
+      curl -fsSL -o $t/b.tgz https://github.com/WebAssembly/binaryen/releases/download/version_124/binaryen-version_124-$ea-linux.tar.gz
+      printf '%s  %s\n%s  %s\n' $es $t/e.gz $bs $t/b.tgz | sha256sum -c
+      gunzip -c $t/e.gz > $t/bin/extism-js && chmod +x $t/bin/extism-js
+      tar -xzf $t/b.tgz -C $t && cp $t/binaryen-version_124/bin/wasm-merge $t/binaryen-version_124/bin/wasm-opt $t/bin/
+      pnpm --filter @immich/plugin-core install --no-frozen-lockfile
+      PATH="$t/bin:$PATH" pnpm --filter @immich/plugin-core build
+      test -s packages/plugin-core/dist/plugin.wasm
+      # node-gyp (and the tar 7 it brings, CVE-2026-140118 and the 2026-12-01 set) is in the server tree only
+      # because the workspace adds it to bcrypt for install-time compiles; nothing runs it at runtime. Drop both.
+      find /tmp/out \( -path '*/.pnpm/node-gyp@*' -o -path '*/.pnpm/tar@*' \) -prune -exec rm -rf {} +
+      find /tmp/out -type l \( -name node-gyp -o -name tar \) | while read -r l; do [ -e "$l" ] || rm -f "$l"; done
+      ! find /tmp/out -path '*node_modules/tar/package.json' | grep .
+      ( cd /tmp/out/server && node -e "require('bcrypt').hashSync('x', 4)" )
+
+  - name: Install
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/usr/src/app"
+      install -d "$d" "${{targets.destdir}}/build"
+      cp -a /tmp/out/server "$d/server"
+      cp -a /tmp/out/cli "$d/cli"
+      cp -a web/build "${{targets.destdir}}/build/www"
+      install -d "${{targets.destdir}}/build/plugins/immich-plugin-core/dist" "${{targets.destdir}}/build/geodata"
+      cp -a packages/plugin-core/dist/. "${{targets.destdir}}/build/plugins/immich-plugin-core/dist/"
+      cp packages/plugin-core/manifest.json "${{targets.destdir}}/build/plugins/immich-plugin-core/"
+      # reverse-geocoding data, as upstream's base image adds it: the microservices worker will not start without
+      # it. GeoNames dumps are republished daily (no stable checksum); Natural Earth is a tagged release.
+      g="${{targets.destdir}}/build/geodata"
+      for f in admin1CodesASCII.txt admin2Codes.txt countryInfo.txt cities500.zip; do
+        curl -fsSL -o "$g/$f" "https://download.geonames.org/export/dump/$f"
+      done
+      unzip -q "$g/cities500.zip" -d "$g" && rm "$g/cities500.zip"
+      curl -fsSL -o "$g/ne_10m_admin_0_countries.geojson" https://raw.githubusercontent.com/nvkelso/natural-earth-vector/v5.1.2/geojson/ne_10m_admin_0_countries.geojson
+      echo "239eec57ac17f100a11e2536cffc56752c318b50ae765b0918ff7aab4ce8f255  $g/ne_10m_admin_0_countries.geojson" | sha256sum -c
+      date -u +%Y-%m-%dT%H:%M:%S+00:00 | tr -d '\n' > "$g/geodata-date.txt"
+      chmod 0444 "$g"/*
+      test -s "$g/cities500.txt"
+      ln -s ../../cli/bin/immich "$d/server/bin/immich"
+      # sharp ships glibc and musl prebuilt libvips; we use the system one, so drop both. Other prebuilt addons
+      # carry musl builds too (bcrypt.musl.node, *-linux-x64-musl): any of them makes apko demand libc.musl.
+      find "$d" -depth -type d -path '*/@img/sharp-libvips-*' -exec rm -rf {} +
+      find "$d" -depth -iname '*musl*' -exec rm -rf {} +
+      # build leftovers: libtool archives, sharp's object files and node-gyp stubs
+      rm -f "${{targets.destdir}}"/usr/lib/*.la
+      find "$d" -depth \( -path '*/sharp/src/build/Release/obj.target' -o -name nothing.a \) -exec rm -rf {} +
+      cd "$d/server" && node -e "const s=require('sharp'); const v=s.versions.vips; if(!s.format.heif.input.file||!s.format.jxl.input.file) throw new Error('sharp lacks heif/jxl'); console.log('sharp on libvips', v)"
+  - uses: strip
+
+test:
+  pipeline:
+    - runs: |
+        test -f /usr/src/app/server/dist/main.js
+        test -f /build/www/index.html
+        test -s /build/geodata/cities500.txt
+        test -s /build/plugins/immich-plugin-core/dist/plugin.wasm
+        cd /usr/src/app/server && node -e "require('sharp')"

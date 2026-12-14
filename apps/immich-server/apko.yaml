@@ -1,0 +1,56 @@
+# Immich server runtime: HTTP on 2283 (API and web app from /build/www), PostgreSQL with pgvector via DB_* or DB_URL,
+# Valkey via REDIS_*, uploads and thumbnails in /data (IMMICH_MEDIA_LOCATION). Entry is upstream's start.sh, which
+# reads *_FILE secrets and execs node. Read-only root filesystem: mount /data and an emptyDir on /tmp. No TLS listener.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - quench-immich-server@local
+
+accounts:
+  groups:
+    - groupname: immich
+      gid: 1001
+  users:
+    - username: immich
+      uid: 1001
+      gid: 1001
+      homedir: /data
+  run-as: 1001
+
+environment:
+  NODE_ENV: production
+  IMMICH_MEDIA_LOCATION: /data
+  IMMICH_BUILD_DATA: /build
+  PATH: /usr/sbin:/sbin:/usr/bin:/bin:/usr/src/app/server/bin
+
+paths:
+  - path: /data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+work-dir: /usr/src/app
+
+entrypoint:
+  command: /bin/bash /usr/src/app/server/bin/start.sh
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-immich-server"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"
