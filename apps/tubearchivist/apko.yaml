@@ -1,0 +1,62 @@
+# Assembles the TubeArchivist image: Wolfi python-3.14, nonroot uid 1001, upstream's layout under /app.
+# run.sh runs the migrations and startup checks, then the Celery worker, the beat scheduler and uvicorn on
+# 8000. /cache (SQLite settings DB, thumbnails) and /youtube (the downloaded videos) should be volumes;
+# Elasticsearch (ES_URL) and Redis (REDIS_CON) are required.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-tubearchivist@local
+
+accounts:
+  groups:
+    - groupname: tubearchivist
+      gid: 1001
+  users:
+    - username: tubearchivist
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+paths:
+  - path: /cache
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /youtube
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  VIRTUAL_ENV: /app/.venv
+  PATH: /app/.venv/bin:/usr/sbin:/sbin:/usr/bin:/bin
+  PYTHONUNBUFFERED: "1"
+  PYTHONDONTWRITEBYTECODE: "1"
+  HOME: /tmp
+
+work-dir: /app
+
+entrypoint:
+  command: /usr/bin/tini -- /app/run.sh
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-tubearchivist"
+  org.opencontainers.image.licenses: "GPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"
