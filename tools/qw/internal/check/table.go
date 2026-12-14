@@ -58,6 +58,7 @@ var table = map[string]check{
 	"changedetection":                   {src: ghRel("dgtlmoon/changedetection.io"), n: 1},
 	"tautulli":                          {src: ghRel("Tautulli/Tautulli"), n: 1},
 	"prowlarr":                          {src: ghRel("Prowlarr/Prowlarr"), n: 1},
+	"qbittorrent":                       {src: ghRel("qbittorrent/qBittorrent"), n: 1, f: mapThen(trim("release-"), full(`\d+\.\d+\.\d+`))},
 	"jackett":                           {src: ghRel("Jackett/Jackett"), n: 1},
 	"bazarr":                            {src: ghRel("morpheus65535/bazarr"), n: 1},
 	"autobrr":                           {src: ghRel("autobrr/autobrr"), n: 1},
