@@ -71,8 +71,9 @@ pipeline:
   # migrate initContainer dies with
   #   ERROR: extension "uuid-ossp" is not available (SQLSTATE 0A000)
   # and both charts' release gates fail at install with a CrashLoopBackOff.
+  # cube + earthdistance: Immich creates both at startup (geodata), next to vector.
   - runs: |
-      for ext in btree_gin btree_gist pg_trgm pgcrypto hstore citext pg_stat_statements intarray ltree unaccent fuzzystrmatch tablefunc uuid-ossp; do
+      for ext in btree_gin btree_gist pg_trgm pgcrypto hstore citext pg_stat_statements intarray ltree unaccent fuzzystrmatch tablefunc uuid-ossp cube earthdistance; do
         make -C "contrib/$ext" -j"$(nproc)"
         make -C "contrib/$ext" DESTDIR="${{targets.destdir}}" install
       done
@@ -119,8 +120,9 @@ pipeline:
         printf "\nlisten_addresses = '*'\n" >> "$PGDATA/postgresql.conf"
         printf "host all all all scram-sha-256\n" >> "$PGDATA/pg_hba.conf"
 
-        # create the application database when it differs from the default
-        if [ "$POSTGRES_DB" != "postgres" ] && [ "$POSTGRES_DB" != "$POSTGRES_USER" ]; then
+        # create the application database unless it is "postgres", the only one initdb makes (a
+        # database named after the user is not made for it, so POSTGRES_DB=POSTGRES_USER needs createdb too)
+        if [ "$POSTGRES_DB" != "postgres" ]; then
           pg_ctl -D "$PGDATA" -o "-c listen_addresses='' -k $SOCKET_DIR" -w start
           PGPASSWORD="$POSTGRES_PASSWORD" createdb -h "$SOCKET_DIR" -U "$POSTGRES_USER" "$POSTGRES_DB"
           pg_ctl -D "$PGDATA" -m fast -w stop
