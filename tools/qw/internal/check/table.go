@@ -354,7 +354,7 @@ var table = map[string]check{
 	"istiod":                            {src: ghRel("istio/istio"), lines: 2},
 	"jdk":                               {wolfiPrefix: "openjdk-", lines: 1, lineOnly: false},
 	"jellyfin":                          {src: wolfiPkg("jellyfin"), n: 1},
-	"jenkins-inbound-agent":             {src: wolfiPkg("jenkins-docker-agent-openjdk-21")},
+	"jenkins-inbound-agent":             {src: scrapeSrc("https://get.jenkins.io/war/", `href="(\d+\.\d+)/"`), n: 3},
 	"jenkins":                           {src: scrapeSrc("https://get.jenkins.io/war-stable/", `href="(\d+\.\d+\.\d+)/"`), lines: 2},
 	"jetty":                             {src: scrapeSrc("https://repo1.maven.org/maven2/org/eclipse/jetty/jetty-home/maven-metadata.xml", `<version>(12\.[0-9.]+)</version>`), lines: 2},
 	"jre":                               {wolfiPrefix: "openjdk-", lines: 1, lineOnly: false},

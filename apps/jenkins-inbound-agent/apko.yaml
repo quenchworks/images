@@ -1,7 +1,6 @@
-# jenkins-inbound-agent: the jenkins-agent script (__PKG__, the pinned
-# jenkins-docker-agent-openjdk-21 apk, with OpenJDK 21, jenkins-utils and bash) and agent.jar
-# (jenkins-remoting) from Wolfi, plus our shadow git-lfs. The entrypoint execs java -jar
-# agent.jar with the -url / -secret / -name args the controller injects.
+# jenkins-inbound-agent: the jenkins-agent launcher and remoting agent.jar (built into ./packages by
+# melange.yaml) on OpenJDK 21. The entrypoint execs java -jar agent.jar with the -url / -secret / -name
+# args the controller injects.
 contents:
   keyring:
     - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
@@ -12,34 +11,14 @@ contents:
   packages:
     - wolfi-baselayout
     - ca-certificates-bundle
-    - __PKG__            # jenkins-docker-agent-openjdk-21: /usr/local/bin/jenkins-agent + OpenJDK 21 + bash
-    - jenkins-remoting   # the remoting agent.jar (/usr/share/jenkins/agent.jar)
-    # git-lfs is NOT optional here: jenkins-utils (a hard dep of the docker-agent
-    # apk) hard-depends on it UNPINNED, so it lands in the image whether we ask
-    # or not. melange.yaml builds our own git-lfs (3.8.0-r4 since 2026-10-11) from source with the
-    # golang.org/x/* family floated (x/net, x/text, and as of 2026-09-14 x/crypto
-    # too), into ./packages, and this line is what makes apko install it. Same
-    # package NAME, so this one package also satisfies jenkins-utils's bare
-    # `git-lfs` dep and Wolfi's own git-lfs is never fetched.
-    #
-    # RE-CHECKED 2026-09-14: Wolfi has since published git-lfs 3.8.0-r1 (a real
-    # new upstream release, both arches) -- but its golang.org/x/crypto is
-    # v0.54.0, WORSE than our v0.55.0 at the time and still below the v0.56.0
-    # CVE-2026-56855/78662 need, so switching back to Wolfi's apk is still not an
-    # option. Shadow stays; see melange.yaml for the x/crypto float this added.
-    #
-    # THE `@local` TAG IS REQUIRED, not decoration. Measured both ways on
-    # 2026-08-27: with a bare `- git-lfs`, relying on r22 > r21 winning on
-    # version, apko resolved to Wolfi's `git-lfs (3.7.1-r21)` -- apko's resolver
-    # does NOT simply take the highest version across repositories, it needs the
-    # repository pin. With `@local` it installs `git-lfs (3.7.1-r22)`.
-    #
-    # Consequence: the shadow does NOT expire on its own. When Wolfi publishes a
-    # git-lfs built against x/net >= 0.56.0 AND x/crypto >= 0.56.0, delete
-    # melange.yaml, drop this line plus the `@local` repo and `./melange.rsa.pub`
-    # keyring entries above, and revert the workflow to apko-only. build.conf
-    # records that condition.
-    - git-lfs@local
+    - jenkins-inbound-agent@local   # /usr/local/bin/jenkins-agent + /usr/share/jenkins/agent.jar (melange.yaml)
+    - openjdk-21-jre
+    - bash                          # the launcher is a bash script
+    - busybox                       # sh for exec probes and the smoke test
+    - coreutils                     # its #!/usr/bin/env
+    - git
+    - git-lfs
+    - openssh-client
 
 accounts:
   groups:
@@ -58,6 +37,9 @@ environment:
   HOME: /home/jenkins
   # the agent writes its workspace/remoting cache under the work dir; keep it writable
   AGENT_WORKDIR: /home/jenkins/agent
+  # openjdk-21-jre has no /usr/bin/java; the launcher uses $JAVA_HOME/bin/java
+  JAVA_HOME: /usr/lib/jvm/java-21-openjdk
+  PATH: /usr/lib/jvm/java-21-openjdk/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 
 work-dir: /home/jenkins
 

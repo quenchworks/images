@@ -1,26 +1,18 @@
 name: build-jenkins-inbound-agent
 
-# CI-AGENTS track. The Jenkins inbound (JNLP/websocket) build agent, assembled
-# with apko from Wolfi's `jenkins-docker-agent-openjdk-21` + `jenkins-remoting`
-# apks. A MATRIX fans out over the latest 3 docker-agent lines; each one runs a
-# NATIVE per-arch build (no QEMU), the hard 0-CVE Trivy gate, then a per-version
-# merge job that assembles + signs + attests the multi-arch index.
-#
-# ONE melange STEP, and only one: apps/jenkins-inbound-agent/melange.yaml builds a
-# SHADOW `git-lfs` 3.7.1-r22 from source with golang.org/x/net floated past
-# CVE-2026-46600. It exists because `jenkins-utils` -- a hard, transitive dep of the
-# docker-agent apk -- hard-depends on `git-lfs` UNPINNED, so the vulnerable Wolfi
-# git-lfs-3.7.1-r21 cannot simply be omitted from apko.yaml the way apps/argocd and
-# apps/coolify-app omit it. apko installs ours from ./packages via `git-lfs@local`, so
-# the melange build MUST run before `apko build`. Delete the melange steps (and revert
-# apko.yaml) the day Wolfi publishes a git-lfs built against x/net >= 0.56.0.
+# CI-AGENTS track. The Jenkins inbound (JNLP/websocket) build agent: melange packages the
+# jenkins-agent launcher (jenkinsci/docker-agent) and the remoting agent.jar the Jenkins core release
+# pins, both fetched by sha256, and apko adds OpenJDK 21 and the tools from Wolfi. A MATRIX fans out
+# over the VERSIONS lines; each runs a NATIVE per-arch build (no QEMU), the hard CVE gate, then a
+# per-version merge job that assembles, signs and attests the multi-arch index. The melange build
+# must run before `apko build`, which installs the package from ./packages.
 #
 # IMAGE-ONLY: the agent has no Helm chart (the Jenkins controller launches it),
 # so there is NO charts-repo dispatch.
 #
-# TEMPLATE: to add another line, append to VERSIONS + PIN in
-# apps/jenkins-inbound-agent/build.conf -- that file is the single source of truth
-# and its render() substitutes the `__PKG__` placeholder per matrix entry. No
+# TEMPLATE: to add another line, append to VERSIONS + REMOTING in
+# apps/jenkins-inbound-agent/build.conf; that file is the single source of truth
+# and its render() fills the placeholders per matrix entry. No
 # :latest tag is ever published.
 on:
   workflow_dispatch:
@@ -125,10 +117,8 @@ jobs:
           sed -e "$prog" melange.yaml > melange.rendered.yaml
           sed -e "$prog" apko.yaml    > apko.rendered.yaml
 
-      # Builds the SHADOW git-lfs 3.7.1-r22 (x/net floated past CVE-2026-46600).
-      # apko installs it from ./packages as `git-lfs@local`, so this MUST run BEFORE
-      # assemble -- see melange.yaml for why the apk cannot just be omitted.
-      - name: Build the shadow git-lfs package (native ${{ matrix.arch.name }})
+      # apko installs the agent package from ./packages, so this runs before assemble.
+      - name: Build the agent package (native ${{ matrix.arch.name }})
         run: |
           melange keygen melange.rsa
           melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages

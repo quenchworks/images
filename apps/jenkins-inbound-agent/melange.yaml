@@ -1,30 +1,13 @@
-# Shadow apk: the agent itself comes from Wolfi (apko.yaml); this builds only git-lfs from upstream
-# source with the golang.org/x family floored. jenkins-utils hard-depends on an unpinned git-lfs,
-# so it lands in the image regardless, and Wolfi's build carried a fixable x/net advisory.
-# Our package keeps the same name at the next revision, so it owns /usr/bin/git-lfs and satisfies
-# jenkins-utils's dependency. apko.yaml must ask for git-lfs@local: with a bare git-lfs, apko
-# still picked Wolfi's lower revision; the repository pin is what makes ours win.
-# Not self-expiring: when Wolfi's git-lfs is built on a fixed x/net, delete this file and revert
-# apko.yaml (git-lfs@local, the @local repo, the melange key). The pipeline asserts the floor
-# reached the shipped binary.
+# The agent payload: the jenkins-agent launcher (jenkinsci/docker-agent, MIT) and the remoting agent.jar
+# (repo.jenkins-ci.org, MIT) that Jenkins core __VER__ pins. Both are fetched by sha256; apko.yaml adds
+# the JRE and tools.
 package:
-  name: git-lfs
-  version: 3.8.1
-  # 2026-11-09: moved to upstream v3.8.1 (the 2026-11-09 scan flags 3.8.0; Wolfi git-lfs-3.8.1-r2 is fixed,
-  # so the shadow is 3.8.1 epoch 3 to stay above it). 2026-10-11: moved to upstream v3.8.0. Wolfi's advisory for CVE-2026-78669 names
-  # git-lfs 3.8.0-r3 as fixed, so the shadow must version above it; it still carries
-  # the x/net v0.60.0 float asserted below. Keep the epoch above Wolfi's newest revision.
-  epoch: 3
-  description: "git-lfs 3.8.1 built from source with golang.org/x/net floated past CVE-2026-46600 (shadows Wolfi's git-lfs-3.7.1-r21)"
+  name: jenkins-inbound-agent
+  version: "__VER__"
+  epoch: 0
+  description: "Jenkins inbound agent launcher and remoting __REMOTING__"
   copyright:
     - license: MIT
-  # No `provides:` here on purpose: `cmd:git-lfs=<version>` -- which Wolfi's apk
-  # also publishes -- is emitted automatically by melange's SCA from
-  # /usr/bin/git-lfs. Declaring it by hand would duplicate it.
-  dependencies:
-    runtime:
-      # The same single runtime dep Wolfi's git-lfs-3.7.1-r21 declares (`D: git`).
-      - git
 
 environment:
   contents:
@@ -35,62 +18,14 @@ environment:
     packages:
       - busybox
       - ca-certificates-bundle
-      - git
-      - go
+      - curl
 
 pipeline:
-  - name: Build git-lfs from source with the golang.org/x/* float
-    runs: |
+  - runs: |
       set -eu
-      destdir="${{targets.destdir}}"
-      mkdir -p "$destdir"/usr/bin
-      cd "$(mktemp -d)"
-      git clone --depth 1 --branch v3.8.1 https://github.com/git-lfs/git-lfs.git src
-      cd src
-      # Verify the tag resolves to the commit we reviewed. A tag is mutable
-      # upstream, and every other source in this repo is pinned by
-      # expected-commit / expected-sha256, so an unverified clone would be the
-      # weakest link in the image.
-      #
-      # NOTE: v3.7.1 is an ANNOTATED tag, so `git ls-remote refs/tags/v3.7.1`
-      # returns the TAG OBJECT sha (a94294cc...), NOT the commit. The commit is
-      # what gets checked out, so the expected value must come from
-      # `refs/tags/v3.7.1^{}`.
-      got="$(git rev-parse HEAD)"
-      test "$got" = "a662a6dbfedf706cfa9fc7a5b7bcc7ba2e2c8a65" \
-        || { echo "FATAL: git-lfs v3.8.1 is $got, expected a662a6dbfedf706cfa9fc7a5b7bcc7ba2e2c8a65"; exit 1; }
-      # Float the golang.org/x/* family COHERENTLY, not one module at a time.
-      # Raising x/net alone leaves x/text at v0.38.0 = CVE-2026-56852 (HIGH, DoS
-      # on invalid UTF-8), which just moves the finding instead of clearing it.
-      # x/crypto ADDED 2026-09-14: was v0.55.0 (fine at the time -- CVE-2026-46600
-      # only needed the x/net float above), now CVE-2026-56855 + CVE-2026-78662
-      # (both fixed 0.56.0) hit it too. Checked Wolfi's OWN newest git-lfs
-      # (3.8.0-r1, both arches) before floating further here: it still ships
-      # x/crypto v0.54.0, worse than our v0.55.0, so switching back to Wolfi's
-      # apk is not an option -- the shadow package stays, floor bumped instead.
-      go mod edit -require=golang.org/x/net@v0.64.0 -require=golang.org/x/text@v0.44.0 -require=golang.org/x/crypto@v0.60.0
-      go mod tidy
-      # Match upstream's own ldflags so `git lfs version` reports a real version
-      # rather than the "" it prints when these are unset.
-      go build -trimpath -buildvcs=false \
-        -ldflags "-s -w -X github.com/git-lfs/git-lfs/v3/config.GitCommit=v3.8.1" \
-        -o "$destdir"/usr/bin/git-lfs ./
-      chmod 0755 "$destdir"/usr/bin/git-lfs
-      # Prove the float actually landed in the binary, so a silent MVS downgrade
-      # or a `go mod tidy` that drops the requirement cannot ship quietly.
-      # A float is a FLOOR: accept the wanted version or anything newer.
-      for want in "golang.org/x/net v0.64.0" "golang.org/x/text v0.44.0" "golang.org/x/crypto v0.60.0"; do
-        mod="${want% *}"; min="${want#* }"
-        got="$(go version -m "$destdir"/usr/bin/git-lfs | awk -v m="$mod" '$2==m{print $3}' | head -1)"
-        test -n "$got" || { echo "FATAL: $mod absent from the git-lfs build info"; exit 1; }
-        low="$(printf '%s\n%s\n' "${min#v}" "${got#v}" | sort -V | head -1)"
-        test "$low" = "${min#v}" || { echo "FATAL: $mod is $got, need >= $min"; exit 1; }
-        echo "ok $mod $got (>= $min)"
-      done
-
-test:
-  pipeline:
-    - runs: |
-        set -eu
-        git-lfs version
-        git-lfs env >/dev/null
+      curl -fsSL -o agent.jar "https://repo.jenkins-ci.org/public/org/jenkins-ci/main/remoting/__REMOTING__/remoting-__REMOTING__.jar"
+      echo "__REMOTING_SHA__  agent.jar" | sha256sum -c -
+      curl -fsSL -o jenkins-agent "https://raw.githubusercontent.com/jenkinsci/docker-agent/__AGENT_TAG__/jenkins-agent"
+      echo "__AGENT_SHA__  jenkins-agent" | sha256sum -c -
+      install -Dm644 agent.jar "${{targets.destdir}}/usr/share/jenkins/agent.jar"
+      install -Dm755 jenkins-agent "${{targets.destdir}}/usr/local/bin/jenkins-agent"
