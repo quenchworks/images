@@ -1,0 +1,114 @@
+# Element Web, the Matrix web client, built from the release tag on Wolfi and shipped as static files for
+# nginx. pnpm (the version upstream's Dockerfile pins) installs the workspace from its lockfile and
+# `pnpm --dir apps/web build` writes apps/web/webapp, as scripts/docker-package.sh does. config.sample.json ships as
+# the default /etc/element-web/config.json; the chart mounts its own over that directory.
+package:
+  name: quench-element-web
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Element Web (Matrix web client, static files for nginx), built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only OR GPL-3.0-only
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - git
+      - nodejs-26
+      - npm
+      - python3
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/element-hq/element-web/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      set -eu
+      npm install -g --prefix /tmp/pnpm pnpm@12.18.0
+      export PATH="/tmp/pnpm/bin:$PATH" CI=true NX_DAEMON=false NX_NO_CLOUD=true
+      # webpack holds the whole bundle graph; the gate caps the build at 5 GB
+      export NODE_OPTIONS=--max-old-space-size=3584
+      pnpm install --frozen-lockfile
+      VERSION="${{package.version}}" pnpm --dir apps/web build
+      test -f apps/web/webapp/index.html
+      grep -qx "${{package.version}}" apps/web/webapp/version
+
+      d="${{targets.destdir}}"
+      install -d "$d/usr/share/element-web" "$d/etc/element-web"
+      cp -a apps/web/webapp/. "$d/usr/share/element-web/"
+      cp apps/web/config.sample.json "$d/etc/element-web/config.json"
+      rm -f "$d/usr/share/element-web/config.json"
+
+      # Headers from upstream's install guide (docs/install.md). add_header in a location drops the server's
+      # headers, so every location includes this file.
+      cat > "$d/etc/element-web/headers.conf" <<'EOF'
+      add_header X-Frame-Options SAMEORIGIN;
+      add_header X-Content-Type-Options nosniff;
+      add_header X-XSS-Protection "1; mode=block";
+      add_header Content-Security-Policy "frame-ancestors 'self'";
+      EOF
+      # Nonroot and read-only rootfs: 8080, pid and temp files under /tmp, logs to stdout and stderr. The
+      # locations follow upstream's docker/nginx-templates/default.conf.template; config*.json comes from
+      # /etc/element-web so a ConfigMap can replace it.
+      cat > "$d/etc/element-web/nginx.conf" <<'EOF'
+      daemon off;
+      worker_processes auto;
+      pid /tmp/nginx.pid;
+      error_log /dev/stderr notice;
+
+      events {
+          worker_connections 1024;
+      }
+
+      http {
+          include       /etc/nginx/mime.types;
+          default_type  application/octet-stream;
+
+          client_body_temp_path /tmp/client_body_temp;
+          proxy_temp_path       /tmp/proxy_temp;
+          fastcgi_temp_path     /tmp/fastcgi_temp;
+          uwsgi_temp_path       /tmp/uwsgi_temp;
+          scgi_temp_path        /tmp/scgi_temp;
+
+          access_log    /dev/stdout;
+          sendfile      on;
+          tcp_nopush    on;
+          gzip          on;
+          server_tokens off;
+
+          server {
+              listen      8080;
+              server_name _;
+              root        /usr/share/element-web;
+              index       index.html;
+              include     /etc/element-web/headers.conf;
+
+              location = /index.html {
+                  include    /etc/element-web/headers.conf;
+                  add_header Cache-Control "no-cache";
+              }
+              location = /version {
+                  include    /etc/element-web/headers.conf;
+                  add_header Cache-Control "no-cache";
+              }
+              location /i18n/ {
+                  include    /etc/element-web/headers.conf;
+                  add_header Cache-Control "no-cache";
+              }
+              # config.json and config.<hostname>.json
+              location /config {
+                  root       /etc/element-web;
+                  include    /etc/element-web/headers.conf;
+                  add_header Cache-Control "no-cache";
+              }
+          }
+      }
+      EOF
