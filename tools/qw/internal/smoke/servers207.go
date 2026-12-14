@@ -52,7 +52,9 @@ func init() {
 		if t.Want != "" {
 			t.Contains(v, "v"+t.Want, "version")
 		}
-		t.Contains(get("/api/v2/app/defaultSavePath"), "/downloads", "default save path")
+		if p := get("/api/v2/app/defaultSavePath"); p != "/downloads" {
+			t.Fatalf("default save path is %q, want /downloads", p)
+		}
 		t.Contains(get("/"), "qBittorrent", "web UI")
 		t.Logf("smoke test passed (%s, Web API login, save path /downloads, read-only rootfs, uid %s)", v, u)
 	})
