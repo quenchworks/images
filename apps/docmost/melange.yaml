@@ -1,0 +1,102 @@
+# Docmost from the release tag on Wolfi nodejs-26: the built server and client, the workspace packages the server
+# imports, a production node_modules laid out as upstream's image has it, and a node launcher.
+package:
+  name: quench-docmost
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Docmost, built from source on Wolfi"
+  copyright:
+    # the client's src/ee files are under the Docmost Enterprise License, as in upstream's image; the server's ee
+    # module is not in the public repository, so those features stay off without a Docmost subscription
+    - license: AGPL-3.0-only AND LicenseRef-Docmost-Enterprise
+  dependencies:
+    runtime:
+      - nodejs-26
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-26
+      - node-gyp
+      - npm
+      - python-3.13
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/docmost/docmost/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: pnpm install and nx build, production install, launcher
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" NX_DAEMON=false CI=true
+      grep -q '"version": "${{package.version}}"' apps/server/package.json
+      # pnpm as upstream pins it (Wolfi ships 10.x)
+      pv=$(sed -n 's/.*"packageManager": "pnpm@\([0-9.]*\)".*/\1/p' package.json)
+      npm install -g --prefix /tmp/pnpm "pnpm@$pv"
+      export PATH="/tmp/pnpm/bin:$PATH"
+      pnpm --version | grep -qx "$pv"
+      # --- CVE floors: the newest release of each line past the workspace's 3-day minimumReleaseAge, as entries in
+      # its overrides map (dompurify replaces upstream's own pin). css-what 8 is ESM-only; css-select and
+      # cheerio-select require() it, which Node 26 loads (no top-level await). Checked below.
+      sed -i "s/^  dompurify: .*/  dompurify: 3.5.1/" pnpm-workspace.yaml
+      sed -i '/^overrides:$/r /dev/stdin' pnpm-workspace.yaml <<'OVR'
+        'css-what@<8.1.0': 8.1.0
+        'minimatch@>=10.0.0 <11.0.12': 11.0.12
+      OVR
+      grep -qx '  dompurify: 3.5.1' pnpm-workspace.yaml
+      pnpm install --no-frozen-lockfile
+      pnpm build
+      test -f apps/server/dist/main.js
+      test -f apps/client/dist/index.html
+      # the runtime tree, as upstream's installer stage builds it
+      o=/tmp/out/app
+      for p in apps/server apps/client packages/editor-ext packages/base-formula; do
+        install -d "$o/$p"; cp -a "$p/dist" "$o/$p/dist"; cp "$p/package.json" "$o/$p/"
+      done
+      cp package.json pnpm-lock.yaml pnpm-workspace.yaml "$o/"
+      cp -a patches "$o/patches"
+      ( cd "$o" && pnpm install --frozen-lockfile --prod --filter '!./apps/client' )
+      find "$o/node_modules/.pnpm" -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.d.ts.map' -o -name '*.d.mts.map' -o -name '*.d.cts.map' \) -delete
+      # every css-what copy is 8.1.0, and cheerio's require() path loads it
+      ! find "$o/node_modules" -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep .
+      ( cd "$o/apps/server" && node -e "const c=require('cheerio'); if (c.load('<p class=a>x</p>')('p.a').text()!=='x') process.exit(1)" )
+      ( cd "$o/apps/server" && node -e "require('bcrypt').hashSync('x', 4)" )
+      # The server rewrites client/dist/index.html with its runtime config at every start. On a read-only rootfs that
+      # file is a link into /tmp; the launcher copies the pristine template there before the server loads.
+      mv "$o/apps/client/dist/index.html" "$o/apps/client/dist/index-template.html"
+      ln -s /tmp/docmost-index.html "$o/apps/client/dist/index.html"
+      cat > "$o/apps/server/start.mjs" <<'JS'
+      import { copyFileSync } from 'node:fs';
+      copyFileSync('/app/apps/client/dist/index-template.html', '/tmp/docmost-index.html');
+      await import('./dist/main.js');
+      JS
+      install -d "$o/data/storage"
+
+  - name: Install
+    runs: |
+      set -eu
+      install -d "${{targets.destdir}}"
+      cp -a /tmp/out/app "${{targets.destdir}}/app"
+      d="${{targets.destdir}}/app"
+      # prebuilt musl addons would make apko demand libc.musl; this image is glibc
+      find "$d" -depth -iname '*musl*' -exec rm -rf {} +
+      find "$d" -depth \( -path '*/build/Release/obj.target' -o -name nothing.a \) -exec rm -rf {} +
+  - uses: strip
+
+test:
+  pipeline:
+    - runs: |
+        test -f /app/apps/server/dist/main.js
+        test -f /app/apps/client/dist/index-template.html
+        cd /app/apps/server && node -e "require('bcrypt')"
