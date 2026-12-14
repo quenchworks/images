@@ -1,7 +1,7 @@
 # Builds authentik (identity provider: OIDC / SAML / LDAP) entirely from source on
 # Wolfi. This is a four-language build that mirrors upstream's multi-stage Dockerfile:
 #
-#   1. web UI       nodejs-24 + pnpm     -> web/dist + web/authentik (static assets)
+#   1. web UI       nodejs-26 + pnpm     -> web/dist + web/authentik (static assets)
 #   2. Go server    go-1.27 (CGO)        -> /usr/bin/authentik-server  (server, healthcheck)
 #   3. Rust core    rust + cmake/clang   -> /usr/bin/authentik         (worker, allinone)
 #   4. Python core  python-3.14 + uv     -> /ak-root/.venv             (Django, `manage`)
@@ -63,7 +63,7 @@ environment:
       - pkgconf
       - perl             # aws-lc-fips-sys generates asm via perl during its cmake build
       # --- Node (web UI) ---
-      - nodejs-24
+      - nodejs-26
       - corepack          # fetches the pnpm web/package.json pins, sha512-verified
       - npm
       # --- Go (server/proxy) ---
@@ -108,7 +108,7 @@ pipeline:
       destination: src
 
   # ---------------------------------------------------------------------------
-  # 1. Web UI (nodejs-24 + pnpm). Mirrors upstream's node-builder stage:
+  # 1. Web UI (nodejs-26 + pnpm). Mirrors upstream's node-builder stage:
   #    a frozen pnpm install in web/, then `build` + `build:sfe`. Outputs land in
   #    web/dist and web/authentik. NODE_ENV=production ONLY for the build step;
   #    devDependencies (vite/wireit/esbuild) are needed for the install.
@@ -145,7 +145,8 @@ pipeline:
       # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
       # below the floor; a module absent from the graph is skipped. Bare `go get` pins downgraded
       # newer upstream releases (found 2026-10-05).
-      FLOOR="github.com/moby/sys/user@v0.4.1 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 github.com/go-jose/go-jose/v4@v4.1.6"
+      # klauspost/compress 1.20.2: CVE-2026-116591 (2026.8.7 locks v1.19.1)
+      FLOOR="github.com/moby/sys/user@v0.4.1 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 github.com/go-jose/go-jose/v4@v4.1.6 github.com/klauspost/compress@v1.20.2"
       # CVE-2026-128085 (otel 1.47.0): floor every otel v1 module the build uses, as one family
       for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
         FLOOR="$FLOOR $m"
@@ -288,7 +289,7 @@ pipeline:
           '  "pyasn1==0.6.5",\n'
           '  "setuptools==84.1.0",\n'
           '  "httplib2==0.32.0",\n'
-          '  "django==5.2.17",\n'
+          '  "django==5.2.20",\n'
           '  "h2==4.4.1",\n'
           '  "sqlparse==0.6.0",\n'
           '  "djangorestframework==3.18.2",\n'
