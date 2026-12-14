@@ -33,9 +33,14 @@ func init() {
 			return err == nil
 		})
 		name := t.Name("")
+		// 8.0 picks the database from which datasource URL is set: QUARKUS_DATASOURCE_POSTGRESQL_*
+		ds := "QUARKUS_DATASOURCE_"
+		if !strings.HasPrefix(t.Want, "7.") {
+			ds += "POSTGRESQL_"
+		}
 		t.Start(name, append([]string{"--network", net, "--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-p", "127.0.0.1:18125:8082",
-			"-e", "QUARKUS_DATASOURCE_JDBC_URL=jdbc:postgresql://db:5432/commafeed_db", "-e", "QUARKUS_DATASOURCE_USERNAME=commafeed",
-			"-e", "QUARKUS_DATASOURCE_PASSWORD=" + dbpw, "-e", "QUARKUS_HTTP_AUTH_SESSION_ENCRYPTION_KEY=quench-smoke-session-key-0123456789",
+			"-e", ds + "JDBC_URL=jdbc:postgresql://db:5432/commafeed_db", "-e", ds + "USERNAME=commafeed",
+			"-e", ds + "PASSWORD=" + dbpw, "-e", "QUARKUS_HTTP_AUTH_SESSION_ENCRYPTION_KEY=quench-smoke-session-key-0123456789",
 			"-e", "COMMAFEED_HTTP_CLIENT_BLOCK_LOCAL_ADDRESSES=false"}, hostStubFlag...))
 		t.waitFor(120, 2*time.Second, name, "the server info API did not answer", func() bool {
 			c, b := Get(base + "/rest/server/get")
