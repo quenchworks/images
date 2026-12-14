@@ -1044,36 +1044,7 @@ var table = map[string]check{
 		return out, nil
 	}},
 
-	// Wolfi ships elixir per Erlang major (erl28-elixir-1.19); compare per elixir line.
-	"elixir": {run: func(w io.Writer) error {
-		m, err := core.WolfiMatch(`^erl\d+-elixir-\d+\.\d+$`)
-		if err != nil {
-			return err
-		}
-		lines := map[string]string{}
-		for _, v := range m {
-			l := core.LineKey(v, 2)
-			if old, ok := lines[l]; !ok || core.Vless(old, v) {
-				lines[l] = v
-			}
-		}
-		fmt.Fprintln(w, "elixir")
-		var behind []string
-		for _, c := range core.Current("elixir") {
-			l := core.LineKey(c, 2)
-			v, ok := lines[l]
-			upd := ok && core.Vless(c, v)
-			if upd {
-				behind = append(behind, v)
-			}
-			if !ok {
-				v = "?"
-			}
-			fmt.Fprintf(w, "  elixir-%s: have=%10s  latest=%10s  %s\n", l, c, v, okOr(upd))
-		}
-		fmt.Fprintf(w, "  => %s\n", updOr(behind))
-		return nil
-	}},
+	"elixir": {src: ghRel("elixir-lang/elixir"), lines: 2, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	// 22 is built from the nodejs.org tarball (Wolfi moved nodejs-22 to enterprise,
 	// 2026-08-14); 24 and 26 come from Wolfi.
 	"node": {run: func(w io.Writer) error {
