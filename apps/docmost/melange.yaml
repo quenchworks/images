@@ -91,11 +91,17 @@ pipeline:
       d="${{targets.destdir}}/app"
       # prebuilt musl addons would make apko demand libc.musl; this image is glibc
       find "$d" -depth -iname '*musl*' -exec rm -rf {} +
-      # prebuilds/ trees (bcrypt) carry every platform: keep this arch's linux build only, or the foreign ELF makes
-      # apko demand another arch's loader (so:ld-linux-x86-64.so.2 on aarch64)
+      # Some packages carry every platform's binary (bcrypt's prebuilds/, @docmost/pdf-inspector's
+      # pdf-inspector.linux-*-gnu.node): keep this arch's linux build only, or the foreign ELF makes apko demand
+      # another arch's loader (so:ld-linux-x86-64.so.2 on aarch64)
       case "${{build.arch}}" in x86_64) keep=linux-x64 ;; aarch64) keep=linux-arm64 ;; esac
       find "$d" -type d -path '*/prebuilds/*' -prune ! -name "$keep" -exec rm -rf {} +
+      case "$keep" in
+        linux-x64)   find "$d" -name '*.node' \( -name '*linux-arm64*' -o -name '*linux-arm-*' \) -delete ;;
+        linux-arm64) find "$d" -name '*.node' -name '*linux-x64*' -delete ;;
+      esac
       find "$d" -path '*/prebuilds/*' -name '*.node' | grep -q "/prebuilds/$keep/"
+      ls "$d"/node_modules/.pnpm/@docmost+pdf-inspector@*/node_modules/@docmost/pdf-inspector/pdf-inspector.$keep-gnu.node
       find "$d" -depth \( -path '*/build/Release/obj.target' -o -name nothing.a \) -exec rm -rf {} +
   - uses: strip
 
