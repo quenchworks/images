@@ -91,6 +91,11 @@ pipeline:
       d="${{targets.destdir}}/app"
       # prebuilt musl addons would make apko demand libc.musl; this image is glibc
       find "$d" -depth -iname '*musl*' -exec rm -rf {} +
+      # prebuilds/ trees (bcrypt) carry every platform: keep this arch's linux build only, or the foreign ELF makes
+      # apko demand another arch's loader (so:ld-linux-x86-64.so.2 on aarch64)
+      case "${{build.arch}}" in x86_64) keep=linux-x64 ;; aarch64) keep=linux-arm64 ;; esac
+      find "$d" -type d -path '*/prebuilds/*' -prune ! -name "$keep" -exec rm -rf {} +
+      find "$d" -path '*/prebuilds/*' -name '*.node' | grep -q "/prebuilds/$keep/"
       find "$d" -depth \( -path '*/build/Release/obj.target' -o -name nothing.a \) -exec rm -rf {} +
   - uses: strip
 
