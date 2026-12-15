@@ -15,6 +15,8 @@ func init() {
 		if t.Want != "" {
 			t.Match(t.Run("--version"), `version=`+strings.ReplaceAll(t.Want, ".", `\.`)+` `, "the stamped version")
 		}
+		// job pods run /usr/local/bin/k8up, the operator's fixed BACKUP_COMMAND_RESTIC
+		t.Match(t.RunEntry("/usr/local/bin/k8up", "--version"), `version=`, "k8up at /usr/local/bin")
 		help := t.Run("--help")
 		for _, sub := range []string{"operator", "restic"} {
 			if !strings.Contains(help, sub) {
