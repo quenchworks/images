@@ -64,6 +64,9 @@ pipeline:
       ! cargo tree --locked -p stalwart --no-default-features --features "sqlite postgres mysql rocks s3 redis keep azure nats exchange" -i rsa@0.9.10 2>/dev/null | grep -q rsa \
         || { echo "rsa 0.9.10 is still in the build"; exit 1; }
       # --jobs 4: RocksDB and aws-lc are C++/C and the gate's memory cap kills a full-width build
+      # thin LTO, 16 codegen units: upstream's fat LTO with one unit ran the arm64 runner out of memory
+      # 36 minutes into the final link (exit 143)
+      CARGO_PROFILE_RELEASE_LTO=thin CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16 \
       cargo auditable build --release --locked --jobs 4 -p stalwart --no-default-features \
         --features "sqlite postgres mysql rocks s3 redis keep azure nats exchange"
       readelf -S target/release/stalwart | grep -q dep-v0 || { echo "stalwart has no .dep-v0 section"; exit 1; }
