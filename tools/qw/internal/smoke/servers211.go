@@ -290,6 +290,64 @@ juicefs umount /tmp/jfs`
 	// Backrest as uid 1001 on a read-only rootfs: the web UI, then through the Connect API name the instance, add
 	// a restic repository (Backrest runs restic init), save a plan, run it, list its snapshot, and find the plan
 	// and the snapshot again after a restart. Proves the embedded UI, the restic on PATH and the volumes.
+	// Pi-hole (nonroot, read-only rootfs): FTL answers its own pi.hole name on 5353, the API logs in with the
+	// password from FTLCONF_webserver_api_password, a deny rule added over the API blocks a name (0.0.0.0), and
+	// the rule survives a restart on the /etc/pihole volume. Works offline: gravity may fail without network.
+	register("pihole", func(t *T) {
+		const base = "http://127.0.0.1:18213"
+		vol := t.Name("etc")
+		t.Docker("volume", "create", vol)
+		t.Cleanup(func() { docker("volume", "rm", vol) })
+		flags := []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "--tmpfs", "/var/log/pihole:rw,uid=1001,gid=1001",
+			"-v", vol + ":/etc/pihole", "-e", "FTLCONF_webserver_api_password=smoke-pass", "-p", "127.0.0.1:18213:8080"}
+		name := t.Name("")
+		t.Start(name, flags)
+		t.WaitHTTP(base+"/admin/login", 120, name)
+		dig := func(q string) string {
+			return strings.TrimSpace(t.Docker("exec", name, "dig", "@127.0.0.1", "-p", "5353", "+short", "+tries=3", q))
+		}
+		if a := dig("pi.hole"); a == "" {
+			t.Fatalf("FTL does not answer pi.hole on 5353\n%s", t.Logs(name))
+		}
+		login := func() string {
+			c, b := Post(base+"/api/auth", "application/json", `{"password":"smoke-pass"}`)
+			var r struct {
+				Session struct {
+					Valid bool   `json:"valid"`
+					Sid   string `json:"sid"`
+				} `json:"session"`
+			}
+			if c != 200 || json.Unmarshal([]byte(b), &r) != nil || !r.Session.Valid {
+				t.Fatalf("API login: %d %.300s\n%s", c, b, t.Logs(name))
+			}
+			return r.Session.Sid
+		}
+		sid := login()
+		if c, b := Post(base+"/api/domains/deny/exact?sid="+sid, "application/json", `{"domain":"blocked.smoke.test"}`); c != 201 {
+			t.Fatalf("adding a deny rule: %d %.300s", c, b)
+		}
+		blocked := func() bool {
+			for i := 0; i < 20; i++ {
+				if dig("blocked.smoke.test") == "0.0.0.0" {
+					return true
+				}
+				time.Sleep(time.Second)
+			}
+			return false
+		}
+		if !blocked() {
+			t.Fatalf("the deny rule does not block: %q\n%s", dig("blocked.smoke.test"), t.Logs(name))
+		}
+		t.Docker("rm", "-f", name)
+		t.Start(name, flags)
+		t.WaitHTTP(base+"/admin/login", 120, name)
+		if !blocked() {
+			t.Fatalf("the deny rule did not survive a restart\n%s", t.Logs(name))
+		}
+		login()
+		t.Logf("smoke test passed (pi.hole answered on 5353; API login; deny rule blocks; kept across a restart)")
+	})
+
 	register("backrest", func(t *T) {
 		const base = "http://127.0.0.1:18212"
 		cfg, data := t.Name("config"), t.Name("data")

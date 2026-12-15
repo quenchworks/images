@@ -1,0 +1,106 @@
+package:
+  name: quench-pihole
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Pi-hole v6 (FTL, core, web), built from source on Wolfi"
+  copyright:
+    - license: EUPL-1.2
+  dependencies:
+    runtime:
+      - bash
+      - bind-tools
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - grep
+      - iproute2
+      - jq
+      - posix-libc-utils
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cmake
+      - gmp-dev
+      - libidn2-dev
+      - libunistring-dev
+      - ncurses-dev
+      - nettle-dev
+      - readline-dev
+      - vim
+
+pipeline:
+  # FTL v6.9, core v6.6 and web v6.6.1 are the components of docker-pi-hole 2026.11.0
+  - uses: fetch
+    with:
+      uri: https://github.com/pi-hole/FTL/archive/refs/tags/v6.9.tar.gz
+      expected-sha256: __SHA256__
+  - runs: mkdir -p core web
+  - uses: fetch
+    with:
+      uri: https://github.com/pi-hole/pi-hole/archive/refs/tags/v6.6.tar.gz
+      expected-sha256: 0d2b8eafd888a59a16f08f9cef7b3ab6e55a7a5adc4878fd12126f7c61602c4a
+      strip-components: 1
+      directory: core
+  - uses: fetch
+    with:
+      uri: https://github.com/pi-hole/web/archive/refs/tags/v6.6.1.tar.gz
+      expected-sha256: 34d82b58a0b601803769e66c0f3e1d8bd06513449625e38e07afa007399284d9
+      strip-components: 1
+      directory: web
+  - name: Build pihole-FTL
+    runs: |
+      set -eu
+      # a tarball has no .git: gen_version.cmake takes these instead
+      export GIT_BRANCH=master GIT_HASH=v6.9 GIT_VERSION=v6.9 GIT_TAG=v6.9 GIT_DATE=2026-11-11
+      cmake -S . -B build -DCMAKE_BUILD_TYPE=Release \
+        -DUSE_MBED_TLS=OFF -DUSE_DBUS=OFF -DUSE_NFTSET=OFF -DUSE_CONNTRACK=OFF
+      cmake --build build --target pihole-FTL -j"$(nproc)"
+      install -Dm755 build/pihole-FTL "${{targets.destdir}}/usr/bin/pihole-FTL"
+  - name: Install core and web as docker-pi-hole lays them out
+    runs: |
+      set -eu
+      D="${{targets.destdir}}"
+      cd core
+      # gravity.sh sources /etc/.pihole/advanced/...; upstream keeps the core tree there
+      mkdir -p "$D/etc/.pihole" && cp -r advanced gravity.sh pihole "$D/etc/.pihole/"
+      install -Dm755 -t "$D/opt/pihole" gravity.sh advanced/Scripts/*.sh advanced/Scripts/COL_TABLE
+      install -Dm755 pihole "$D/usr/local/bin/pihole"
+      cd ../web
+      mkdir -p "$D/var/www/html/admin" && cp -r . "$D/var/www/html/admin/"
+      rm -rf "$D/var/www/html/admin/.github"
+      cat > "$D/usr/bin/pihole-entrypoint" <<'SH'
+      #!/bin/sh
+      # First start on an empty volume: create the gravity database from the shipped schema with upstream's
+      # default blocklist, then fill it when the network answers. Offline, DNS runs unfiltered and lists can
+      # still be edited until "Update gravity" runs.
+      db=/etc/pihole/gravity.db
+      if [ ! -s "$db" ]; then
+        pihole-FTL sqlite3 -ni "$db" < /etc/.pihole/advanced/Templates/gravity.db.sql
+        echo "INSERT INTO adlist (address, comment) VALUES ('https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts', 'Default list');" | pihole-FTL sqlite3 -ni "$db"
+        if timeout 5 getent hosts raw.githubusercontent.com >/dev/null; then
+          /usr/local/bin/pihole -g || echo "gravity update failed; retry from the web UI" >&2
+        else
+          echo "no DNS yet; blocklist stays empty until Update gravity runs" >&2
+        fi
+      fi
+      exec /usr/bin/pihole-FTL no-daemon "$@"
+      SH
+      sed -i 's/^      //' "$D/usr/bin/pihole-entrypoint"
+      chmod 755 "$D/usr/bin/pihole-entrypoint"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        pihole-FTL -v | grep -q 'v6.9'
+        test -f /var/www/html/admin/index.lp
+        test -x /usr/local/bin/pihole && test -f /etc/.pihole/advanced/Templates/gravity.db.sql
