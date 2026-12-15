@@ -596,6 +596,7 @@ var table = map[string]check{
 	"node-problem-detector":             {src: ghRel("kubernetes/node-problem-detector"), n: 1},
 	"local-path-provisioner":            {src: ghRel("rancher/local-path-provisioner"), n: 1},
 	"csi-driver-nfs":                    {src: ghRel("kubernetes-csi/csi-driver-nfs"), n: 1},
+	"csi-driver-smb":                    {src: ghRel("kubernetes-csi/csi-driver-smb"), n: 1},
 	"velero":                            {src: ghRel("vmware-tanzu/velero"), n: 1},
 	"versitygw":                         {src: ghRel("versity/versitygw"), lines: 2},
 	"victorialogs":                      {src: ghRel("VictoriaMetrics/VictoriaLogs"), n: 1},

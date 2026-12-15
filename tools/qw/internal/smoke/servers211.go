@@ -197,4 +197,26 @@ func init() {
 		t.Contains(out, "127.0.0.1:1", "reached the API server step")
 		t.Logf("smoke test passed (snapshot-controller %s dials the API server; nonroot user %s)", t.Want, u)
 	})
+
+	// csi-driver-smb: outside a node it still has to stamp its version, find mount.cifs, and serve CSI on its socket.
+	// mount.cifs sets its capabilities before it does anything, -V included, so that check runs privileged as in the chart.
+	register("csi-driver-smb", func(t *T) {
+		if out, err := docker("run", "--rm", "--privileged", "--entrypoint", "/usr/sbin/mount.cifs", t.Image, "-V"); !strings.Contains(out, "mount.cifs version") {
+			t.Fatalf("mount.cifs -V: %v\n%s", err, out)
+		}
+		name := t.Name("")
+		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777"}, "--nodeid=smoke", "--endpoint=unix:///tmp/csi.sock", "-v=2")
+		var logs string
+		for i := 0; i < 30; i++ {
+			if logs = t.Logs(name); strings.Contains(logs, "Listening for connections") {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		t.Contains(logs, "Listening for connections", "CSI socket")
+		if t.Want != "" {
+			t.Contains(logs, "Driver Version: v"+t.Want, "version")
+		}
+		t.Logf("smoke test passed (version, mount.cifs, CSI socket served on a read-only rootfs)")
+	})
 }
