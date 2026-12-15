@@ -1,0 +1,62 @@
+# Assembles the samba image: Wolfi's pinned samba-server plus quench-samba's smb.conf. smbd
+# runs as root, as it must: it switches to each signed-in user's uid. The entrypoint sets
+# the smb account's password from SMB_PASSWORD, then execs smbd in the foreground. It recreates the
+# state directories first (a volume mounted over /var/lib/samba hides private/) and gives the top of
+# /share to smb, so a fresh root-owned volume is writable; files below it keep their owners.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - busybox                     # the entrypoint's one line
+    - samba-server=__REL__
+    - samba-common-tools=__REL__  # smbpasswd, pdbedit, testparm
+    - samba-client=__REL__        # smbclient, to check a share from inside the pod
+    - quench-samba@local
+
+accounts:
+  groups:
+    - groupname: smb
+      gid: 1001
+  users:
+    - username: smb
+      uid: 1001
+      gid: 1001
+  run-as: 0
+
+entrypoint:
+  shell-fragment: '[ -n "$SMB_PASSWORD" ] || { echo "samba: set SMB_PASSWORD for the smb account" >&2; exit 1; }; mkdir -p /var/lib/samba/private /run/samba /var/cache/samba /var/log/samba && { chown smb:smb /share 2>/dev/null || true; } && printf "%s\n%s\n" "$SMB_PASSWORD" "$SMB_PASSWORD" | smbpasswd -a -s smb >/dev/null && exec /usr/bin/smbd --foreground --no-process-group --debug-stdout'
+
+paths:
+  - path: /share
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /run/samba
+    type: directory
+    permissions: 0o755
+  - path: /var/lib/samba/private
+    type: directory
+    permissions: 0o700
+  - path: /var/cache/samba
+    type: directory
+    permissions: 0o755
+  - path: /var/log/samba
+    type: directory
+    permissions: 0o755
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-samba"
+  org.opencontainers.image.licenses: "GPL-3.0-or-later"

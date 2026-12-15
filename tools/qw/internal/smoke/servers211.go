@@ -219,4 +219,46 @@ func init() {
 		}
 		t.Logf("smoke test passed (version, mount.cifs, CSI socket served on a read-only rootfs)")
 	})
+
+	// samba: refuses to start without SMB_PASSWORD, then on a read-only rootfs serves /share to the smb
+	// account (a write lands as uid 1001) and turns a wrong password away.
+	register("samba", func(t *T) {
+		if out, _ := docker("run", "--rm", t.Image); !strings.Contains(out, "set SMB_PASSWORD") {
+			t.Fatalf("no SMB_PASSWORD: want a refusal, got\n%s", out)
+		}
+		name := t.Name("")
+		tmp := []string{"--read-only", "-e", "SMB_PASSWORD=smoke-pass"}
+		for _, d := range []string{"/run/samba", "/var/lib/samba", "/var/cache/samba", "/var/log/samba", "/share", "/tmp"} {
+			tmp = append(tmp, "--tmpfs", d)
+		}
+		t.Start(name, tmp)
+		var logs string
+		for i := 0; i < 30; i++ {
+			if logs = t.Logs(name); strings.Contains(logs, "started.") {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if t.Want != "" {
+			t.Contains(logs, "smbd version "+t.Want+" started", "version")
+		}
+		var out string
+		var err error
+		for i := 0; i < 15; i++ {
+			if out, err = docker("exec", name, "smbclient", "//127.0.0.1/share", "-U", "smb%smoke-pass", "-c", "mkdir proof; ls"); err == nil && strings.Contains(out, "proof") && !strings.Contains(out, "NT_STATUS") {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		if err != nil || strings.Contains(out, "NT_STATUS") {
+			t.Fatalf("authenticated write: %v\n%s", err, out)
+		}
+		if own, _ := docker("exec", name, "stat", "-c", "%u", "/share/proof"); own != "1001" {
+			t.Fatalf("/share/proof owned by %q, want 1001", own)
+		}
+		if out, _ := docker("exec", name, "smbclient", "//127.0.0.1/share", "-U", "smb%wrong", "-c", "ls"); !strings.Contains(out, "NT_STATUS_LOGON_FAILURE") {
+			t.Fatalf("wrong password not refused:\n%s", out)
+		}
+		t.Logf("smoke test passed (refuses without a password, authenticated write as uid 1001 on a read-only rootfs, wrong password refused)")
+	})
 }

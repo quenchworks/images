@@ -56,6 +56,7 @@ var table = map[string]check{
 	"cert-manager-controller":           {src: ghRel("cert-manager/cert-manager")},
 	"cert-manager-webhook":              {src: ghRel("cert-manager/cert-manager")},
 	"changedetection":                   {src: ghRel("dgtlmoon/changedetection.io"), n: 1},
+	"samba":                             {src: wolfiPkg("samba-server"), n: 1},
 	"tautulli":                          {src: ghRel("Tautulli/Tautulli"), n: 1},
 	"prowlarr":                          {src: ghRel("Prowlarr/Prowlarr"), n: 1},
 	"qbittorrent":                       {src: ghRel("qbittorrent/qBittorrent"), n: 1, f: mapThen(trim("release-"), full(`\d+\.\d+\.\d+`))},

@@ -1,0 +1,64 @@
+# quench-samba: the default configuration for the samba image. No code: smbd itself is
+# Wolfi's samba-server apk, pinned in apko.yaml.
+package:
+  name: quench-samba
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks default configuration for Samba as a standalone SMB file server"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - samba-server
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - samba-server=__REL__
+      - samba-common-tools=__REL__
+
+pipeline:
+  - runs: |
+      set -eu
+      d="${{targets.destdir}}/etc/samba"
+      install -d "$d"
+      cat > "$d/smb.conf" <<'CONF'
+      # QuenchWorks default: a standalone server with one share, /share, open to the smb
+      # account (password from SMB_PASSWORD). Files land owned by uid 1001. SMB2.1 and up,
+      # port 445 only, no NetBIOS or printing. Mount your own file here to change it.
+      [global]
+         server role = standalone server
+         server min protocol = SMB2_10
+         smb ports = 445
+         disable netbios = yes
+         map to guest = never
+         load printers = no
+         printing = bsd
+         printcap name = /dev/null
+         disable spoolss = yes
+         dos charset = ASCII
+         log level = 1
+
+      [share]
+         path = /share
+         read only = no
+         valid users = smb
+         force user = smb
+         force group = smb
+      CONF
+      chmod 0644 "$d/smb.conf"
+      /usr/bin/smbd -V | grep -qx "Version ${{package.version}}"
+      # testparm fails on missing state directories; the image creates them, the build sandbox does not
+      mkdir -p /var/lib/samba /var/cache/samba /run/samba
+      testparm -s "$d/smb.conf" >/dev/null
+
+test:
+  pipeline:
+    - runs: |
+        mkdir -p /var/lib/samba /var/cache/samba /run/samba
+        testparm -s /etc/samba/smb.conf >/dev/null
