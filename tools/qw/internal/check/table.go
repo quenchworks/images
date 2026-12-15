@@ -590,6 +590,7 @@ var table = map[string]check{
 	"vector":                            {src: ghRel("vectordotdev/vector")},
 	"velero-plugin-for-aws":             {src: ghRel("vmware-tanzu/velero-plugin-for-aws"), n: 2},
 	"k8up":                              {src: ghRel("k8up-io/k8up"), n: 1},
+	"spegel":                            {src: ghRel("spegel-org/spegel"), n: 1},
 	"velero":                            {src: ghRel("vmware-tanzu/velero"), n: 1},
 	"versitygw":                         {src: ghRel("versity/versitygw"), lines: 2},
 	"victorialogs":                      {src: ghRel("VictoriaMetrics/VictoriaLogs"), n: 1},

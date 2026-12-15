@@ -67,4 +67,40 @@ func init() {
 		}
 		t.Logf("smoke test passed (version, operator and restic subcommands, restic init/backup/restore as uid 1001 on a read-only rootfs)")
 	})
+
+	// Spegel's DaemonSet runs `spegel configuration` in an init container to write containerd mirror
+	// config, then `spegel registry`, which needs containerd (the chart's kind gate covers it). Here, as
+	// uid 1001 on a read-only rootfs: the version from the build info, the subcommands, and the hosts.toml
+	// that `configuration` writes for docker.io, with upstream's server and our mirror target.
+	register("spegel", func(t *T) {
+		t.User("1001")
+		if t.Want != "" {
+			t.Match(t.Run("version"), `spegel version v`+strings.ReplaceAll(t.Want, ".", `\.`)+` `, "the stamped version")
+		}
+		help := t.Run("--help")
+		for _, sub := range []string{"configuration", "registry", "cleanup"} {
+			if !strings.Contains(help, sub) {
+				t.Fatalf("spegel --help lists no %s subcommand:\n%s", sub, help)
+			}
+		}
+		work, err := os.MkdirTemp("", "spegel-")
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
+		t.Cleanup(func() { os.RemoveAll(work) })
+		os.Chmod(work, 0o777) // uid 1001 writes the config here
+		t.Docker("run", "--rm", "--read-only", "--user", "1001", "-v", work+":/certs.d", t.Image, "configuration",
+			"--containerd-registry-config-path=/certs.d", "--mirrored-registries=https://docker.io",
+			"--mirror-targets=http://127.0.0.1:30020")
+		got, err := os.ReadFile(filepath.Join(work, "docker.io", "hosts.toml"))
+		if err != nil {
+			t.Fatalf("spegel configuration wrote no docker.io/hosts.toml: %v", err)
+		}
+		for _, want := range []string{"server = 'https://registry-1.docker.io'", "[host.'http://127.0.0.1:30020']"} {
+			if !strings.Contains(string(got), want) {
+				t.Fatalf("hosts.toml lacks %q:\n%s", want, got)
+			}
+		}
+		t.Logf("smoke test passed (version, subcommands, containerd mirror config written as uid 1001 on a read-only rootfs)")
+	})
 }

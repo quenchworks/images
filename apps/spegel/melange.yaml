@@ -1,0 +1,59 @@
+# Builds Spegel, the peer-to-peer OCI registry mirror, from source onto Wolfi: one static Go binary
+# (CGO disabled, as upstream's goreleaser). Spegel reads its version from the module's build info,
+# which Go stamps from a VCS tag, so the build tags a local commit first.
+package:
+  name: quench-spegel
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Spegel (peer-to-peer OCI registry mirror), built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - git
+      # go.mod says go 1.26.6 with toolchain go1.27.4; build on the 1.27 line
+      - go-1.27
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/spegel-org/spegel/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      export CGO_ENABLED=0
+      export GOTOOLCHAIN=local
+      export GOFLAGS=-mod=mod
+      # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
+      # below the floor; a module absent from the graph is skipped.
+      # klauspost/compress 1.20.2: CVE-2026-116591
+      FLOOR="github.com/klauspost/compress@v1.20.2"
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      need=""
+      for mv in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        vlt "$have" "${mv#*@}" && need="$need $mv"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      # a clean tagged commit makes Go stamp v__VER__ into the build info Spegel reports
+      git init -q
+      git add -A
+      git -c user.name=quenchworks -c user.email=build@quench-works.com commit -qm "spegel v${{package.version}}"
+      git tag "v${{package.version}}"
+      go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/usr/bin/spegel" .
+      "${{targets.destdir}}/usr/bin/spegel" version | grep -q "version v${{package.version}} "
