@@ -464,6 +464,7 @@ var table = map[string]check{
 	"neuvector-scanner":                 {src: ghTags("neuvector/scanner"), n: 1},
 	"opa":                               {src: ghRel("open-policy-agent/opa")},
 	"unthrottle":                        {src: ghRel("quenchworks/unthrottle"), n: 1},
+	"unoom":                             {src: ghRel("quenchworks/unoom"), n: 1},
 	"openbao":                           {src: ghRel("openbao/openbao")},
 	"opengist":                          {src: ghRel("thomiceli/opengist"), n: 1},
 	"opencost":                          {src: ghRel("opencost/opencost"), lines: 2},
