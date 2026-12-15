@@ -1,0 +1,102 @@
+# Builds ownCloud Infinite Scale FROM SOURCE onto Wolfi: the web UI from the tag's web/ with pnpm
+# (upstream's services/web build-assets), copied into the go:embed dir, then the ocis binary with
+# upstream's version ldflags. oCIS needs no external database or identity provider; config and
+# secrets come from `ocis init`, which refuses to run twice, so the entrypoint runs it only when
+# no config exists yet and then execs the server.
+package:
+  name: quench-ocis
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened ownCloud Infinite Scale, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - busybox                # the entrypoint (init once, then exec the server)
+      - ca-certificates-bundle
+      - mailcap                # /etc/mime.types for content types of served files
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - go-1.27
+      - nodejs-24
+      - jq
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/owncloud/ocis/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SRC_SHA__
+      strip-components: 1
+
+  - name: Build the web UI (services/web/assets/core, embedded by go:embed)
+    runs: |
+      set -eu
+      export HOME="$(pwd)" CI=true
+      # web/package.json pins packageManager pnpm@10.33.3; Wolfi has pnpm 10.29. pnpm's standalone
+      # binary, checked against the npm registry's sha512 when pinned here.
+      case "$(uname -m)" in
+        x86_64)  p=linux-x64;   sha=b5444704ea895e53d0d3ca9981f52ecd4faf96482d2b5babdab8420fead2a8bd ;;
+        aarch64) p=linux-arm64; sha=96404b20bd2ab712e46d9ce574d05b87eff87b0c6128f125bc471cc10375b671 ;;
+      esac
+      curl -fsSL -o pnpm.tgz "https://registry.npmjs.org/@pnpm/${p}/-/${p}-10.33.3.tgz"
+      echo "${sha}  pnpm.tgz" | sha256sum -c -
+      mkdir -p .pnpm-bin && tar -xzf pnpm.tgz -C .pnpm-bin --strip-components=1 package/pnpm
+      export PATH="$(pwd)/.pnpm-bin:$PATH"
+      cd web
+      # dompurify and fast-xml-parser are bundled into the UI, where scanners cannot read versions
+      jq '.pnpm.overrides = ((.pnpm.overrides // {}) + {"dompurify": "^3.4.18", "fast-xml-parser": "^5.12.1"})' package.json > p.json && mv p.json package.json
+      pnpm install --no-frozen-lockfile
+      # every installed copy, from the store's directory names (name@version)
+      for m in dompurify:3.4.18 fast-xml-parser:5.12.1; do
+        n=${m%%:*}; floor=${m#*:}
+        vs=$(find node_modules/.pnpm -maxdepth 1 -name "${n}@*" | sed "s|.*/${n}@||; s|_.*||")
+        [ -n "$vs" ] || { echo "no $n installed"; exit 1; }
+        for v in $vs; do
+          [ "$(printf '%s\n%s\n' "$floor" "$v" | sort -V | head -1)" = "$floor" ] || { echo "$n $v is below $floor"; exit 1; }
+        done
+        echo "$n: $vs"
+      done
+      pnpm build
+      cp config/config.json.dist dist/
+      cd ..
+      rm -rf services/web/assets/core && mkdir -p services/web/assets/core
+      cp -r web/dist/. services/web/assets/core/
+      test -f services/web/assets/core/index.html
+
+  - name: Build ocis
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # disable_crypt as upstream (ocis/Makefile TAGS): amoghe/go-crypt is cgo-only
+      # the tag vendors its modules; module mode (GOFLAGS) takes the raised chi without re-vendoring
+      go get github.com/go-chi/chi/v5@v5.4.0
+      M=github.com/owncloud/ocis/v2/ocis-pkg/version
+      go build -trimpath -tags "netgo disable_crypt" -o ocis-bin \
+        -ldflags "-s -w -X google.golang.org/protobuf/reflect/protoregistry.conflictPolicy=warn -X $M.Tag=${{package.version}} -X $M.Date=$(date -u +%Y%m%d)" \
+        ./ocis/cmd/ocis
+      # `ocis version` exits 1 when it cannot reach NATS to list services; read only the version line
+      v=$(./ocis-bin version 2>&1 || true)
+      echo "$v" | grep -qx "Version: ${{package.version}}" || { echo "$v"; exit 1; }
+      chi=$(go version -m ocis-bin | awk '$2 == "github.com/go-chi/chi/v5" { print $3 }')
+      [ "$(printf '%s\n' v5.4.0 "$chi" | sort -V | head -1)" = v5.4.0 ] || { echo "chi $chi is below v5.4.0"; exit 1; }
+      install -Dm0755 ocis-bin "${{targets.destdir}}/usr/bin/ocis"
+      install -Dm0755 /dev/stdin "${{targets.destdir}}/usr/bin/ocis-entrypoint.sh" <<'SH'
+      #!/bin/sh
+      # `ocis init` writes ocis.yaml with generated secrets and refuses to run again, so only the first
+      # start runs it. --insecure must have a value: its default, "ask", prompts.
+      set -e
+      if [ ! -f "${OCIS_CONFIG_DIR:?}/ocis.yaml" ]; then
+        /usr/bin/ocis init --insecure "${OCIS_INSECURE:-false}" ${ADMIN_PASSWORD:+--admin-password "$ADMIN_PASSWORD"}
+      fi
+      [ $# -gt 0 ] || set -- server
+      exec /usr/bin/ocis "$@"
+      SH
