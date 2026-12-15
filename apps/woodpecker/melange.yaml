@@ -116,10 +116,13 @@ pipeline:
       LDFLAGS="-s -w -X ${VERPKG}.Version=${{package.version}}"
       install -d "${{targets.destdir}}/usr/bin"
 
-      # Server: CGO on so the mattn/go-sqlite3 driver compiles in (default DB).
-      CGO_ENABLED=1 go build -trimpath -ldflags "${LDFLAGS}" \
+      # Server: CGO on and the sqlite tag so the mattn/go-sqlite3 driver compiles in (default DB); 3.21 gates
+      # it behind "cgo && sqlite", and older lines ignore the tag.
+      CGO_ENABLED=1 go build -trimpath -tags sqlite -ldflags "${LDFLAGS}" \
         -o "${{targets.destdir}}/usr/bin/woodpecker-server" \
         go.woodpecker-ci.org/woodpecker/v3/cmd/server
+      go version -m "${{targets.destdir}}/usr/bin/woodpecker-server" | grep -q 'github.com/mattn/go-sqlite3' \
+        || { echo "FATAL: woodpecker-server built without the SQLite driver"; exit 1; }
 
       # Agent + CLI: no cgo, fully static.
       CGO_ENABLED=0 go build -trimpath -ldflags "${LDFLAGS}" \

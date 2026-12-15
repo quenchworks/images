@@ -300,8 +300,17 @@ rc=$?; if [ $rc -eq 1 ]; then cat /tmp/scan/result.json.log; else bzip2 -c /tmp/
 		for _, b := range []string{"woodpecker-server", "woodpecker-agent", "woodpecker-cli"} {
 			t.Match(t.RunEntry("/usr/bin/"+b, "--version"), `[0-9]+\.[0-9]+\.[0-9]+`, b+" version not stamped")
 		}
+		// The server on its default SQLite store, with a dummy forge it never contacts: a build that drops the
+		// SQLite driver (3.21 compiles it only under the sqlite tag) crash-loops here instead of in the chart.
+		name := t.Name("")
+		t.Start(name, []string{"--read-only", "--tmpfs", "/var/lib/woodpecker:rw,uid=1001,gid=1001", "-p", "8000",
+			"-e", "WOODPECKER_HOST=http://localhost", "-e", "WOODPECKER_AGENT_SECRET=smoke",
+			"-e", "WOODPECKER_DATABASE_DATASOURCE=/var/lib/woodpecker/woodpecker.sqlite",
+			"-e", "WOODPECKER_GITHUB=true", "-e", "WOODPECKER_GITHUB_CLIENT=x", "-e", "WOODPECKER_GITHUB_SECRET=x",
+			"--entrypoint", "/usr/bin/woodpecker-server"})
+		t.WaitHTTP("http://127.0.0.1:"+t.hostPort(name, "8000/tcp")+"/healthz", 30, name)
 		u := t.User("1001")
-		t.Logf("smoke test passed (nonroot user: %s)", u)
+		t.Logf("smoke test passed (server healthy on SQLite, read-only rootfs; nonroot user: %s)", u)
 	})
 	register("ztunnel", func(t *T) {
 		v := t.RunAny("version")
