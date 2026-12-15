@@ -268,8 +268,12 @@ func init() {
 		u := t.User("1001")
 		out := t.Run("-c", "rclone version && restic version && syncthing --version && diskrsync --help 2>&1 | head -1 && "+
 			"rsync --version | head -1 && command -v rrsync munge-symlinks stunnel sshd ssh-keygen setfacl find python3 && "+
-			"test -x /diskrsync-tcp && test -x /mover-restic/entry.sh && test -r /mover-syncthing/config-template.xml && echo tools-ok")
-		for _, w := range []string{"rclone v1.76.1", "restic ", "v1.30.0", "rsync  version", "tools-ok"} {
+			"test -x /diskrsync-tcp && test -x /mover-restic/entry.sh && test -r /mover-syncthing/config-template.xml && echo tools-ok && "+
+			// the rsync-tls server's own cipher line must load: OpenSSL 4 refuses kPSK
+			"cd /tmp && echo volsync:00112233445566778899aabbccddeeff > psk.txt && "+
+			"printf 'foreground = no\\npid = /tmp/st.pid\\n[rsync]\\n%s\\nPSKsecrets = /tmp/psk.txt\\nsslVersionMin = TLSv1.3\\naccept = 8000\\nconnect = 8873\\n' "+
+			"\"$(grep -m1 '^ciphers' /mover-rsync-tls/server.sh)\" > st.conf && stunnel st.conf && echo stunnel-ok")
+		for _, w := range []string{"rclone v1.76.1", "restic ", "v1.30.0", "rsync  version", "tools-ok", "stunnel-ok"} {
 			t.Contains(out, w, w)
 		}
 		flags := []string{"--read-only", "-v", t.DeadKubeconfig() + ":/w/kubeconfig:ro"}
