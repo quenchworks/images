@@ -184,4 +184,17 @@ func init() {
 		}
 		t.Logf("smoke test passed (version, mount.nfs, CSI socket served on a read-only rootfs)")
 	})
+
+	// snapshot-controller only talks to the API server: as uid 1001 on a read-only rootfs it must stamp
+	// its version and reach the API step against a dead kubeconfig.
+	register("snapshot-controller", func(t *T) {
+		u := t.User("1001")
+		if t.Want != "" {
+			t.Contains(t.Run("--version"), "v"+t.Want, "version")
+		}
+		flags := []string{"--read-only", "-v", t.DeadKubeconfig() + ":/w/kubeconfig:ro"}
+		out, _ := t.RunAnyFor(60*time.Second, flags, "--kubeconfig=/w/kubeconfig", "--v=2")
+		t.Contains(out, "127.0.0.1:1", "reached the API server step")
+		t.Logf("smoke test passed (snapshot-controller %s dials the API server; nonroot user %s)", t.Want, u)
+	})
 }
