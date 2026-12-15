@@ -166,6 +166,28 @@ func init() {
 	})
 
 	// csi-driver-nfs: outside a node it still has to stamp its version, find mount.nfs, and serve CSI on its socket.
+	// The JuiceFS CSI driver image: the driver's stamped version, and a real JuiceFS round trip with the CE client the
+	// mount pods run (sh -c, FUSE): format a volume on SQLite metadata and local object storage, mount it through
+	// /bin/mount.juicefs, write, unmount, mount again and read the file back.
+	register("juicefs-csi-driver", func(t *T) {
+		if t.Want != "" {
+			t.Contains(t.RunEntry("/usr/local/bin/juicefs-csi-driver", "--version"), t.Want, "the driver version")
+		}
+		const script = `set -e; cd /tmp
+juicefs format --storage file --bucket /tmp/obj/ sqlite3:///tmp/meta.db smoke
+/bin/mount.juicefs sqlite3:///tmp/meta.db /tmp/jfs
+echo qw-juicefs-proof > /tmp/jfs/proof
+juicefs umount /tmp/jfs
+/bin/mount.juicefs sqlite3:///tmp/meta.db /tmp/jfs
+cat /tmp/jfs/proof
+juicefs umount /tmp/jfs`
+		out, err := docker("run", "--rm", "--privileged", "--device", "/dev/fuse", "--entrypoint", "sh", t.Image, "-c", script)
+		if err != nil || !strings.Contains(out, "qw-juicefs-proof") {
+			t.Fatalf("JuiceFS format, mount, write and read back: %v\n%s", err, out)
+		}
+		t.Logf("smoke test passed (driver version; JuiceFS formatted, FUSE-mounted through mount.juicefs, file kept across a remount)")
+	})
+
 	register("csi-driver-nfs", func(t *T) {
 		if out, err := docker("run", "--rm", "--entrypoint", "/usr/sbin/mount.nfs", t.Image, "-V"); !strings.Contains(out, "nfs-utils") {
 			t.Fatalf("mount.nfs -V: %v\n%s", err, out)

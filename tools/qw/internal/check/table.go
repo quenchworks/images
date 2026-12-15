@@ -58,6 +58,7 @@ var table = map[string]check{
 	"changedetection":                   {src: ghRel("dgtlmoon/changedetection.io"), n: 1},
 	"volsync":                           {src: ghRel("backube/volsync"), n: 1},
 	"backrest":                          {src: ghRel("garethgeorge/backrest"), n: 1},
+	"juicefs-csi-driver":                {src: ghRel("juicedata/juicefs-csi-driver"), n: 1},
 	"samba":                             {src: wolfiPkg("samba-server"), n: 1},
 	"tautulli":                          {src: ghRel("Tautulli/Tautulli"), n: 1},
 	"prowlarr":                          {src: ghRel("Prowlarr/Prowlarr"), n: 1},
