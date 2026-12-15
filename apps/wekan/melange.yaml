@@ -55,6 +55,12 @@ pipeline:
         # musl builds sit beside the glibc ones (argon2.musl.node); Wolfi is glibc
         ! grep -q 'libc\.musl' "$f" || { echo "drop $f (musl)"; rm -f "$f"; }
       done
+      # The arm64 bundle carries bcrypt's whole dev tree (jest, babel, prebuildify, glob 7) under its own
+      # node_modules; bcrypt 6 needs only its two declared dependencies (it loads node-gyp-build).
+      b=programs/server/npm/node_modules/meteor/accounts-password/node_modules/bcrypt
+      if [ -d "$b/node_modules" ]; then
+        find "$b/node_modules" -mindepth 1 -maxdepth 1 ! -name node-addon-api ! -name node-gyp-build -exec rm -rf {} +
+      fi
       mkdir -p "${{targets.destdir}}/usr/share"
       cp -a . "${{targets.destdir}}/usr/share/wekan"
 
