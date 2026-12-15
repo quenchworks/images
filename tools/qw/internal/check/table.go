@@ -308,6 +308,7 @@ var table = map[string]check{
 	"frr":                               {src: ghRel("FRRouting/frr"), n: 1, f: filter{keep: prefix("frr-"), clean: trim("frr-")}}, // frr left public Wolfi 2026-11
 	"gatus":                             {src: ghRel("TwiN/gatus"), lines: 2},
 	"ghostunnel":                        {src: ghRel("ghostunnel/ghostunnel"), n: 1},
+	"goldilocks":                        {src: ghRel("FairwindsOps/goldilocks"), lines: 3},
 	"gitea":                             {src: ghRel("go-gitea/gitea")},
 	"gitleaks":                          {src: ghRel("gitleaks/gitleaks"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"gitness":                           {src: ghRel("harness/gitness"), n: 1},
