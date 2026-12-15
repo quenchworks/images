@@ -593,6 +593,7 @@ var table = map[string]check{
 	"spegel":                            {src: ghRel("spegel-org/spegel"), n: 1},
 	"capsule":                           {src: ghRel("projectcapsule/capsule"), n: 1},
 	"node-problem-detector":             {src: ghRel("kubernetes/node-problem-detector"), n: 1},
+	"local-path-provisioner":            {src: ghRel("rancher/local-path-provisioner"), n: 1},
 	"velero":                            {src: ghRel("vmware-tanzu/velero"), n: 1},
 	"versitygw":                         {src: ghRel("versity/versitygw"), lines: 2},
 	"victorialogs":                      {src: ghRel("VictoriaMetrics/VictoriaLogs"), n: 1},

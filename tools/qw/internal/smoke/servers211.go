@@ -147,4 +147,19 @@ func init() {
 		t.Contains(m, "cpu_load_1m", "/metrics")
 		t.Logf("smoke test passed (version, log-counter, system-stats monitor serving host metrics, read-only rootfs)")
 	})
+
+	// local-path-provisioner needs a cluster to do anything; outside one it must report its version, list the
+	// start command the chart runs, and refuse to start without its config instead of crashing.
+	register("local-path-provisioner", func(t *T) {
+		if t.Want != "" {
+			t.Contains(t.Run("--version"), "v"+t.Want, "version")
+		}
+		t.Contains(t.Run("start", "--help"), "--helper-image", "start --help")
+		out, err := t.TryRun("start", "--provisioner-name", "rancher.io/local-path", "--namespace", "default",
+			"--helper-image", "busybox", "--config", "/nonexistent/config.json", "--configmap-name", "x")
+		if err == nil {
+			t.Fatalf("start with a missing config succeeded:\n%s", out)
+		}
+		t.Logf("smoke test passed (version, start flags, refuses a missing config; nonroot uid %s)", t.User("1001"))
+	})
 }
