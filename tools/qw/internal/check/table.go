@@ -274,6 +274,7 @@ var table = map[string]check{
 	"docmost":                           {src: ghRel("docmost/docmost"), n: 1},
 	"immich-server":                     {src: ghRel("immich-app/immich"), n: 1},
 	"paperless-ngx":                     {src: ghRel("paperless-ngx/paperless-ngx"), n: 1},
+	"passbolt":                          {src: ghRel("passbolt/passbolt_api"), n: 1},
 	"wger":                              {src: ghRel("wger-project/wger"), n: 1},
 	"synapse":                           {src: ghRel("element-hq/synapse"), n: 1},
 	"homarr":                            {src: ghRel("homarr-labs/homarr"), n: 1},

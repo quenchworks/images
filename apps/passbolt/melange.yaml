@@ -1,0 +1,366 @@
+# Passbolt CE from the release tag with composer-installed vendor/, the PECL gnupg extension built
+# against Wolfi's gpgme, its nginx server block, php-fpm pool, php.ini overrides, supervisord wiring
+# and the entrypoint that prepares the server OpenPGP key, the JWT key pair and the schema.
+package:
+  name: quench-passbolt
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Passbolt CE (release tag + composer, PECL gnupg) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - php-8.4
+      - php-8.4-config
+      - php-8.4-fpm
+      - php-8.4-fpm-config
+      - php-8.4-bcmath
+      - php-8.4-bcmath-config
+      - php-8.4-ctype
+      - php-8.4-ctype-config
+      - php-8.4-curl
+      - php-8.4-curl-config
+      - php-8.4-dom
+      - php-8.4-dom-config
+      - php-8.4-fileinfo
+      - php-8.4-fileinfo-config
+      - php-8.4-gd
+      - php-8.4-gd-config
+      - php-8.4-gmp
+      - php-8.4-gmp-config
+      - php-8.4-iconv
+      - php-8.4-iconv-config
+      - php-8.4-intl
+      - php-8.4-intl-config
+      - php-8.4-ldap
+      - php-8.4-ldap-config
+      - php-8.4-mbstring
+      - php-8.4-mbstring-config
+      - php-8.4-mysqlnd
+      - php-8.4-mysqlnd-config
+      - php-8.4-opcache
+      - php-8.4-opcache-config
+      - php-8.4-openssl
+      - php-8.4-openssl-config
+      - php-8.4-pdo
+      - php-8.4-pdo-config
+      - php-8.4-pdo_mysql
+      - php-8.4-pdo_mysql-config
+      - php-8.4-pdo_pgsql
+      - php-8.4-pdo_pgsql-config
+      - php-8.4-phar
+      - php-8.4-phar-config
+      - php-8.4-posix
+      - php-8.4-posix-config
+      - php-8.4-simplexml
+      - php-8.4-simplexml-config
+      - php-8.4-sodium
+      - php-8.4-sodium-config
+      - php-8.4-xml
+      - php-8.4-xml-config
+      - php-8.4-xmlwriter
+      - php-8.4-xmlwriter-config
+      - php-8.4-zip
+      - php-8.4-zip-config
+      - gpgme
+      - gnupg
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - build-base
+      - autoconf
+      - composer
+      - jq
+      - gpgme-dev
+      - libassuan-dev
+      - libgpg-error-dev
+      - php-8.4
+      - php-8.4-config
+      - php-8.4-dev
+      - php-8.4-bcmath
+      - php-8.4-bcmath-config
+      - php-8.4-ctype
+      - php-8.4-ctype-config
+      - php-8.4-curl
+      - php-8.4-curl-config
+      - php-8.4-dom
+      - php-8.4-dom-config
+      - php-8.4-fileinfo
+      - php-8.4-fileinfo-config
+      - php-8.4-gd
+      - php-8.4-gd-config
+      - php-8.4-gmp
+      - php-8.4-gmp-config
+      - php-8.4-iconv
+      - php-8.4-iconv-config
+      - php-8.4-intl
+      - php-8.4-intl-config
+      - php-8.4-ldap
+      - php-8.4-ldap-config
+      - php-8.4-mbstring
+      - php-8.4-mbstring-config
+      - php-8.4-mysqlnd
+      - php-8.4-mysqlnd-config
+      - php-8.4-opcache
+      - php-8.4-opcache-config
+      - php-8.4-openssl
+      - php-8.4-openssl-config
+      - php-8.4-pdo
+      - php-8.4-pdo-config
+      - php-8.4-pdo_mysql
+      - php-8.4-pdo_mysql-config
+      - php-8.4-pdo_pgsql
+      - php-8.4-pdo_pgsql-config
+      - php-8.4-phar
+      - php-8.4-phar-config
+      - php-8.4-posix
+      - php-8.4-posix-config
+      - php-8.4-simplexml
+      - php-8.4-simplexml-config
+      - php-8.4-sodium
+      - php-8.4-sodium-config
+      - php-8.4-xml
+      - php-8.4-xml-config
+      - php-8.4-xmlwriter
+      - php-8.4-xmlwriter-config
+      - php-8.4-zip
+      - php-8.4-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/passbolt/passbolt_api/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build the PECL gnupg extension against gpgme
+    runs: |
+      set -eu
+      mkdir -p /tmp/pecl && cd /tmp/pecl
+      wget -q -O gnupg.tgz https://pecl.php.net/get/gnupg-__GNUPG__.tgz
+      echo "__GNUPG_SHA256__  gnupg.tgz" | sha256sum -c -
+      tar xzf gnupg.tgz && cd gnupg-__GNUPG__
+      phpize
+      ./configure --with-gnupg
+      make -j"$(nproc)"
+      extdir=$(php-config --extension-dir)
+      install -D -m 0755 modules/gnupg.so "${{targets.destdir}}$extdir/gnupg.so"
+      install -d "${{targets.destdir}}/etc/php/conf.d"
+      echo "extension=gnupg.so" > "${{targets.destdir}}/etc/php/conf.d/20-gnupg.ini"
+      # the build php needs it too, so composer's platform check and the sanity checks below see it
+      install -m 0755 modules/gnupg.so "$extdir/gnupg.so"
+      echo "extension=gnupg.so" > /etc/php/conf.d/20-gnupg.ini
+      php -m | grep -qx gnupg
+
+  - name: Install Passbolt with its PHP dependencies at /var/www/passbolt
+    runs: |
+      set -eu
+      export COMPOSER_HOME="$(mktemp -d)" COMPOSER_ALLOW_SUPERUSER=1
+      composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader
+      # Scoped update so nothing else in the lock moves, then a floor check. nesbot/carbon 3.15.2: the
+      # MEDIUM in 5.19.0's lock (2026-12 scan).
+      composer update --no-dev --no-interaction --no-progress --no-scripts --with-dependencies --optimize-autoloader nesbot/carbon
+      for want in nesbot/carbon=3.15.2; do
+        p=${want%=*} min=${want#*=}
+        have=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' composer.lock | sed 's/^v//')
+        [ -n "$have" ] || continue
+        [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] || { echo "FATAL: $p $have below $min"; exit 1; }
+      done
+      grep -q "'version' => '${{package.version}}'" config/version.php
+      app="${{targets.destdir}}/var/www/passbolt"
+      install -d -m 0755 "$app"
+      for f in *; do case "$f" in melange-out|tests|node_modules|tmp|logs) ;; *) cp -a "$f" "$app/" ;; esac; done
+      rm -f "$app"/package*.json "$app"/phpunit.xml* "$app"/phpcs.xml* "$app"/phpstan.neon* "$app"/psalm.xml* "$app"/.gitlab-ci.yml
+      # Passbolt reads its settings from the environment through app.php (the upstream entrypoint
+      # copies app.default.php the same way); no passbolt.php is needed.
+      cp "$app/config/app.default.php" "$app/config/app.php"
+      # Writable state outside the read-only app tree: the JWT key pair (a fixed path under config/)
+      # lives on the data volume, cache and logs live under /tmp.
+      # the source tree ships config/jwt as a directory; replace it, or ln would link inside it
+      rm -rf "$app/config/jwt"
+      ln -s /var/lib/passbolt/jwt "$app/config/jwt"
+      test "$(readlink "$app/config/jwt")" = /var/lib/passbolt/jwt
+      ln -s /tmp/passbolt "$app/tmp"
+      ln -s /tmp/passbolt-logs "$app/logs"
+      test -f "$app/webroot/js/app/api-vendors.js" && test -f "$app/vendor/autoload.php"
+      php -l "$app/webroot/index.php" >/dev/null
+
+  - name: Install nginx, php-fpm, supervisord wiring and the entrypoint
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d" "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d" "$d/etc/passbolt" "$d/etc/supervisor.d" "$d/usr/bin"
+      cat > "$d/etc/nginx/conf.d/passbolt.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          # only webroot/ is served; config, keys and vendor stay outside the docroot
+          root /var/www/passbolt/webroot;
+          index index.php;
+          client_max_body_size 5M;
+          client_body_buffer_size 100k;
+          access_log off;
+
+          location ~ /\.                     { return 403; }
+          location / { try_files $uri $uri/ /index.php?$args; }
+
+          location ~ \.php$ {
+              try_files $uri =404;
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_param  SERVER_NAME $http_host;
+              fastcgi_pass   127.0.0.1:9000;
+              fastcgi_read_timeout 300;
+          }
+
+          location ~* \.(js|css|png|jpg|jpeg|gif|ico|svg|woff2?|ttf)$ { expires 7d; access_log off; }
+      }
+      NGINX
+      cat > "$d/etc/php/php-fpm.d/zzz-passbolt.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; Passbolt reads APP_FULL_BASE_URL, DATASOURCES_DEFAULT_* and friends from the environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-passbolt.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 5M
+      post_max_size = 5M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      session.cookie_httponly = 1
+      session.use_strict_mode = 1
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.memory_consumption = 64
+      opcache.revalidate_freq = 2
+      INI
+      cat > "$d/etc/passbolt/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      cat > "$d/etc/supervisor.d/php-fpm.conf" <<'SUP'
+      [program:php-fpm]
+      command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf
+      autorestart=true
+      priority=10
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+      SUP
+      cat > "$d/etc/supervisor.d/nginx.conf" <<'SUP'
+      [program:nginx]
+      command=/usr/bin/nginx -g "daemon off;"
+      autorestart=true
+      priority=20
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+      SUP
+      # the upstream image runs the email queue from cron every minute
+      cat > "$d/etc/supervisor.d/email-queue.conf" <<'SUP'
+      [program:email-queue]
+      command=/bin/sh -c "while :; do /var/www/passbolt/bin/cake EmailQueue.sender; sleep 60; done"
+      autorestart=true
+      priority=30
+      stdout_logfile=/dev/stdout
+      stdout_logfile_maxbytes=0
+      stderr_logfile=/dev/stderr
+      stderr_logfile_maxbytes=0
+      SUP
+      cat > "$d/usr/bin/passbolt-entrypoint.sh" <<'SH'
+      #!/bin/sh
+      # Prepares what Passbolt needs before it serves, the way the upstream image does: the server
+      # OpenPGP key (generated once, or the one mounted at PASSBOLT_GPG_SERVER_KEY_*), the JWT key pair,
+      # then the schema (install on an empty database, migrate otherwise).
+      set -eu
+      cake=/var/www/passbolt/bin/cake
+      mkdir -p /tmp/passbolt/cache/models /tmp/passbolt/cache/persistent /tmp/passbolt/cache/views /tmp/passbolt-logs
+      mkdir -p "$GNUPGHOME" /var/lib/passbolt/gpg /var/lib/passbolt/jwt
+      chmod 0700 "$GNUPGHOME"
+      pub="${PASSBOLT_GPG_SERVER_KEY_PUBLIC}" priv="${PASSBOLT_GPG_SERVER_KEY_PRIVATE}"
+      email="${PASSBOLT_KEY_EMAIL:-passbolt@localhost}"
+      if [ ! -s "$pub" ] || [ ! -s "$priv" ]; then
+        echo "passbolt: generating the server OpenPGP key for $email"
+        gpg --batch --no-tty --gen-key <<KEY
+      Key-Type: RSA
+      Key-Length: ${PASSBOLT_KEY_LENGTH:-3072}
+      Key-Usage: sign,cert
+      Subkey-Type: RSA
+      Subkey-Length: ${PASSBOLT_SUBKEY_LENGTH:-3072}
+      Subkey-Usage: encrypt
+      Name-Real: ${PASSBOLT_KEY_NAME:-Passbolt server}
+      Name-Email: $email
+      Expire-Date: 0
+      %no-protection
+      %commit
+      KEY
+        gpg --batch --armor --export-secret-keys "$email" > "$priv"
+        gpg --batch --armor --export "$email" > "$pub"
+      fi
+      gpg --batch --import "$pub" 2>/dev/null
+      gpg --batch --import "$priv" 2>/dev/null
+      if [ -z "${PASSBOLT_GPG_SERVER_KEY_FINGERPRINT:-}" ]; then
+        PASSBOLT_GPG_SERVER_KEY_FINGERPRINT=$(gpg --batch --with-colons --show-keys "$pub" | awk -F: '$1 == "fpr" {print $10; exit}')
+        export PASSBOLT_GPG_SERVER_KEY_FINGERPRINT
+      fi
+      if [ "${PASSBOLT_PLUGINS_JWT_AUTHENTICATION_ENABLED:-true}" != false ] &&
+         { [ ! -s /var/lib/passbolt/jwt/jwt.key ] || [ ! -s /var/lib/passbolt/jwt/jwt.pem ]; }; then
+        "$cake" passbolt create_jwt_keys
+      fi
+      "$cake" passbolt install --no-admin --quiet || "$cake" passbolt migrate --no-clear-cache
+      exec /usr/bin/supervisord -c /etc/passbolt/supervisord.conf
+      SH
+      chmod 0755 "$d/usr/bin/passbolt-entrypoint.sh"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/passbolt/webroot/index.php
+        for ext in gnupg pdo_mysql pdo_pgsql intl mbstring gd ldap curl openssl sodium gmp posix; do
+          php -m | grep -qi "^${ext}$" || { echo "missing PHP extension: $ext"; exit 1; }
+        done
+        php --re gnupg | grep -q gnupg_init
+        command -v php-fpm gpg

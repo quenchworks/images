@@ -1,0 +1,121 @@
+# Passbolt CE runtime: the entrypoint prepares the server OpenPGP key, the JWT key pair and the schema,
+# then supervisord runs php-fpm 8.4, quench-nginx (port 8080) and the email queue. Writable: /tmp (cache,
+# logs, sessions) and /var/lib/passbolt (GnuPG home, server key, JWT keys), the one directory to persist.
+# Settings are Passbolt's environment variables (APP_FULL_BASE_URL, DATASOURCES_DEFAULT_*, EMAIL_*).
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - tzdata
+    - supervisor
+    # supervisor needs a supervisor-config provider; docker-selenium-supervisor-config (4.44) also provides it and
+    # wins on version, so pin the real 4.3 line
+    - supervisor-config~4.3
+    - quench-nginx@local
+    - quench-passbolt@local
+    - gnupg
+    - gpgme
+    - php-8.4
+    - php-8.4-config
+    - php-8.4-fpm
+    - php-8.4-fpm-config
+    - php-8.4-bcmath
+    - php-8.4-bcmath-config
+    - php-8.4-ctype
+    - php-8.4-ctype-config
+    - php-8.4-curl
+    - php-8.4-curl-config
+    - php-8.4-dom
+    - php-8.4-dom-config
+    - php-8.4-fileinfo
+    - php-8.4-fileinfo-config
+    - php-8.4-gd
+    - php-8.4-gd-config
+    - php-8.4-gmp
+    - php-8.4-gmp-config
+    - php-8.4-iconv
+    - php-8.4-iconv-config
+    - php-8.4-intl
+    - php-8.4-intl-config
+    - php-8.4-ldap
+    - php-8.4-ldap-config
+    - php-8.4-mbstring
+    - php-8.4-mbstring-config
+    - php-8.4-mysqlnd
+    - php-8.4-mysqlnd-config
+    - php-8.4-opcache
+    - php-8.4-opcache-config
+    - php-8.4-openssl
+    - php-8.4-openssl-config
+    - php-8.4-pdo
+    - php-8.4-pdo-config
+    - php-8.4-pdo_mysql
+    - php-8.4-pdo_mysql-config
+    - php-8.4-pdo_pgsql
+    - php-8.4-pdo_pgsql-config
+    - php-8.4-phar
+    - php-8.4-phar-config
+    - php-8.4-posix
+    - php-8.4-posix-config
+    - php-8.4-simplexml
+    - php-8.4-simplexml-config
+    - php-8.4-sodium
+    - php-8.4-sodium-config
+    - php-8.4-xml
+    - php-8.4-xml-config
+    - php-8.4-xmlwriter
+    - php-8.4-xmlwriter-config
+    - php-8.4-zip
+    - php-8.4-zip-config
+
+accounts:
+  groups:
+    - groupname: passbolt
+      gid: 1001
+  users:
+    - username: passbolt
+      uid: 1001
+      gid: 1001
+  run-as: 1001
+
+environment:
+  HOME: /var/lib/passbolt
+  GNUPGHOME: /var/lib/passbolt/.gnupg
+  PASSBOLT_GPG_SERVER_KEY_PUBLIC: /var/lib/passbolt/gpg/serverkey.asc
+  PASSBOLT_GPG_SERVER_KEY_PRIVATE: /var/lib/passbolt/gpg/serverkey_private.asc
+
+entrypoint:
+  command: /usr/bin/passbolt-entrypoint.sh
+
+work-dir: /var/www/passbolt
+
+paths:
+  # /tmp holds supervisord pid/sock, nginx pid + temp dirs, Passbolt's cache and logs, PHP sessions.
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+  - path: /var/lib/passbolt
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o700
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-passbolt"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"
