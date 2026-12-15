@@ -172,6 +172,7 @@ var table = map[string]check{
 	"adguardhome":                       {src: ghRel("AdguardTeam/AdGuardHome"), n: 1},
 	"kanidm":                            {src: ghRel("kanidm/kanidm"), n: 1},
 	"pihole":                            {src: ghRel("pi-hole/docker-pi-hole"), n: 1},
+	"stalwart":                          {src: ghRel("stalwartlabs/stalwart"), n: 1},
 	"hortusfox":                         {src: ghRel("danielbrendel/hortusfox-web"), n: 1},
 	"jotty":                             {src: ghRel("fccview/jotty"), n: 1},
 	"yamtrack":                          {src: ghRel("FuzzyGrim/Yamtrack"), n: 1},

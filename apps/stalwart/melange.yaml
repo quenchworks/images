@@ -1,0 +1,88 @@
+# Stalwart mail server from source. Built without the enterprise feature (SEL-licensed code) and without
+# foundationdb (needs the FoundationDB C client), so the binary is AGPL-3.0 only. The web UI and the
+# spam-filter rules, which upstream downloads at first start from moving release tags, are baked in at
+# pinned versions and the compiled-in defaults point at them through file:// URLs.
+package:
+  name: quench-stalwart
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Stalwart (SMTP, IMAP, JMAP, POP3, CalDAV, CardDAV and WebDAV server), built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+vars:
+  webui-tag: v2.3.0
+  spam-filter-tag: v3.0.5
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - clang-21       # librocksdb-sys runs bindgen, which loads libclang from llvm-21
+      - llvm-21
+      - cmake
+      - curl
+      - git
+      - perl           # aws-lc-sys build scripts
+      - pkgconf
+      # cargo auditable embeds the crate list in a .dep-v0 section; without it Trivy sees no crates
+      - cargo-auditable
+      - rust-1.100
+
+pipeline:
+  - uses: git-checkout
+    with:
+      repository: https://github.com/stalwartlabs/stalwart
+      tag: v${{package.version}}
+      expected-commit: __COMMIT__
+      destination: stalwart
+
+  - runs: |
+      set -eu
+      cd stalwart
+      export LIBCLANG_PATH=/usr/lib/llvm-21/lib
+      webui=file:///usr/share/stalwart/webui.zip
+      rules=file:///usr/share/stalwart/spam-filter-rules.json.gz
+      sed -i "s|https://github.com/stalwartlabs/webui/releases/download/v2/webui.zip|$webui|" crates/common/src/manager/defaults.rs
+      sed -i "s|https://github.com/stalwartlabs/spam-filter/releases/latest/download/spam-filter-rules.json.gz|$rules|g" crates/registry/src/schema/structs_impl.rs
+      grep -q "$webui" crates/common/src/manager/defaults.rs
+      [ "$(grep -c "$rules" crates/registry/src/schema/structs_impl.rs)" -ge 2 ]
+      # mail-auth 0.17.2 (DKIM and ARC signing) still uses rsa 0.9.10, open to CVE-2023-49092 (Marvin timing,
+      # private-key operations). Its next release moves to rsa 0.10; until it is on crates.io, take that commit.
+      sed -i '/^\[patch.crates-io\]$/a mail-auth = { git = "https://github.com/stalwartlabs/mail-auth", rev = "ab46ac7fd3d74a3e26a3d9f16fcedb43d5acdc64" }' Cargo.toml
+      grep -q '^mail-auth = { git' Cargo.toml
+      cargo update -p mail-auth
+      ! cargo tree --locked -p stalwart --no-default-features --features "sqlite postgres mysql rocks s3 redis keep azure nats exchange" -i rsa@0.9.10 2>/dev/null | grep -q rsa \
+        || { echo "rsa 0.9.10 is still in the build"; exit 1; }
+      # --jobs 4: RocksDB and aws-lc are C++/C and the gate's memory cap kills a full-width build
+      cargo auditable build --release --locked --jobs 4 -p stalwart --no-default-features \
+        --features "sqlite postgres mysql rocks s3 redis keep azure nats exchange"
+      readelf -S target/release/stalwart | grep -q dep-v0 || { echo "stalwart has no .dep-v0 section"; exit 1; }
+      install -Dm0755 target/release/stalwart "${{targets.destdir}}/usr/bin/stalwart"
+
+  - runs: |
+      set -eu
+      d="${{targets.destdir}}/usr/share/stalwart"
+      install -d "$d"
+      curl -fsSLo "$d/webui.zip" "https://github.com/stalwartlabs/webui/releases/download/${{vars.webui-tag}}/webui.zip"
+      curl -fsSLo "$d/spam-filter-rules.json.gz" "https://github.com/stalwartlabs/spam-filter/releases/download/${{vars.spam-filter-tag}}/spam-filter-rules.json.gz"
+      cd "$d"
+      printf '%s  %s\n' \
+        1a9ea0607c6124d70b11db1783df87ea459b7dd6a5ef68d2b0a0cee868978a31 webui.zip \
+        206c77a5092ea887d27dee286d9c32029ef128594fe84e342e9b197644b03032 spam-filter-rules.json.gz | sha256sum -c -
+
+test:
+  pipeline:
+    - runs: |
+        stalwart --help | grep -qi stalwart
+        test -s /usr/share/stalwart/webui.zip
+        test -s /usr/share/stalwart/spam-filter-rules.json.gz
