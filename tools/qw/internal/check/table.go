@@ -240,6 +240,7 @@ var table = map[string]check{
 	"kutt":                              {src: ghRel("thedevs-network/kutt"), n: 1},
 	"kener":                             {src: ghRel("rajnandan1/kener"), n: 1},
 	"ocis":                              {src: ghRel("owncloud/ocis"), n: 1},
+	"karma":                             {src: ghRel("prymitive/karma"), n: 1},
 	"wekan":                             {src: ghRel("wekan/wekan"), n: 1},
 	"gotosocial":                        {src: codebergRel("superseriousbusiness/gotosocial"), n: 1},
 	"wstunnel":                          {src: ghRel("erebe/wstunnel"), n: 1},
