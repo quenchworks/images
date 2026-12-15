@@ -34,7 +34,7 @@ environment:
       - unzip       # graphql-java guava reshade (see the build step)
       - zip
       - git                 # quarkus git-info build step reads the checkout metadata
-      - python-3.13         # build-env only (not in the apko runtime): runs the jackson CVE pin patch below
+      - python-3.13         # build-env only (not in the apko runtime): runs the dependency pin patch below
 
 pipeline:
   - uses: fetch
@@ -48,40 +48,15 @@ pipeline:
       export PATH="${JAVA_HOME}/bin:${PATH}"
       # Local, hermetic maven repo inside the build workspace (no global writes).
       export MAVEN_OPTS="-Dmaven.repo.local=$(pwd)/.m2repo -Duser.home=$(pwd)"
-      # --- QuenchWorks CVE pin: jackson-databind -> 2.21.7 -------------------
-      # The Quarkus fast-jar bundles com.fasterxml.jackson.core:jackson-databind,
-      # flagged CVE-2026-54515 (MEDIUM, fixed in 2.21.6) and CVE-2026-91776/-91777 (HIGH, fixed in 2.21.7, a same-major, in-policy
-      # patch). floci's root pom declares a <jackson.version> property that feeds
-      # a jackson-bom import declared BEFORE the quarkus-bom import, so bumping
-      # that property makes jackson-bom win and manages every jackson artifact
-      # (incl. jackson-databind) to 2.21.7. For any version whose pom lacks the
-      # property we also inject a first-declared jackson-databind pin (first
-      # declaration wins over BOM-imported management). If neither lands 2.21.7
-      # the 0-CVE gate below still blocks, the gate is never weakened.
+      # No jackson pin: every version in the window ships Jackson 2 at 2.22.4, past the 2.21.7 fixes, and
+      # 2.7.0's jackson.version is Jackson 3. Pinning it to 2.21.7 broke the build and downgraded the rest.
       PY="$(command -v python3 || command -v python3.13)"
       "$PY" - pom.xml <<'PYEOF'
       import re, sys
       path = sys.argv[1]
       src = open(path, encoding="utf-8").read()
-      # 1) Bump the jackson.version property (jackson-bom import feeds off it).
-      src, n = re.subn(r'(<jackson\.version>)[^<]*(</jackson\.version>)',
-                       r'\g<1>2.21.7\g<2>', src)
-      # 2) Robustness: force jackson-databind as the first-declared managed dep.
-      pin = ('\n            <dependency>\n'
-             '                <!-- QuenchWorks CVE-2026-54515 pin: first-declared wins over imported BOMs -->\n'
-             '                <groupId>com.fasterxml.jackson.core</groupId>\n'
-             '                <artifactId>jackson-databind</artifactId>\n'
-             '                <version>2.21.7</version>\n'
-             '            </dependency>\n'
-             '            <dependency>\n'
-             '                <!-- QuenchWorks July-2026 netty CVE wave: first-declared netty-bom import\n'
-             '                     wins over quarkus-bom; covers netty-codec/-haproxy/-http/-http2 etc. -->\n'
-             '                <groupId>io.netty</groupId>\n'
-             '                <artifactId>netty-bom</artifactId>\n'
-             '                <version>4.1.137.Final</version>\n'
-             '                <type>pom</type>\n'
-             '                <scope>import</scope>\n'
-             '            </dependency>\n'
+      # First-declared managed deps win over the imported quarkus-bom.
+      pin = ('\n'
              '            <dependency>\n'
              '                <!-- QuenchWorks httpcomponents5 pins: httpclient5 5.5.1 and httpcore5 /\n'
              '                     httpcore5-h2 5.3.6 are flagged. The 5.3 core line has NO fix, so the\n'
@@ -90,7 +65,7 @@ pipeline:
              '                     httpclient broke in graylog. -->\n'
              '                <groupId>org.apache.httpcomponents.client5</groupId>\n'
              '                <artifactId>httpclient5</artifactId>\n'
-             '                <version>5.6.3</version>\n'
+             '                <version>5.6.4</version>\n'
              '            </dependency>\n'
              '            <dependency>\n'
              '                <groupId>org.apache.httpcomponents.core5</groupId>\n'
@@ -109,10 +84,10 @@ pipeline:
              '                <version>33.7.2-jre</version>\n'
              '            </dependency>\n'
              '            <dependency>\n'
-             '                <!-- QuenchWorks snappy-java pin (1.1.10.9, 2026-11-01); floci declares it versionless. -->\n'
+             '                <!-- QuenchWorks snappy-java floor (1.1.10.11, the Quarkus 3.40 and 4.0 BOM version); floci declares it versionless. -->\n'
              '                <groupId>org.xerial.snappy</groupId>\n'
              '                <artifactId>snappy-java</artifactId>\n'
-             '                <version>1.1.10.9</version>\n'
+             '                <version>1.1.10.11</version>\n'
              '            </dependency>\n'
              '            <dependency>\n'
              '                <!-- QuenchWorks CVE-2026-59949 + CVE-2026-106449..106453 pin (1.11.4): lz4-java native XXHash can crash\n'
@@ -126,7 +101,7 @@ pipeline:
              '                <!-- QuenchWorks CVE-2026-54291 pin (HIGH): postgresql JDBC driver -->\n'
              '                <groupId>org.postgresql</groupId>\n'
              '                <artifactId>postgresql</artifactId>\n'
-             '                <version>42.7.12</version>\n'
+             '                <version>42.7.14</version>\n'
              '            </dependency>\n'
              '            <dependency>\n'
              '                <!-- QuenchWorks CVE-2024-57699 pin (HIGH): json-smart stack exhaustion.\n'
@@ -155,12 +130,12 @@ pipeline:
       src, k = re.subn(
           r'(<groupId>org\.apache\.httpcomponents\.client5</groupId>' + GAP +
           r'<artifactId>httpclient5</artifactId>' + GAP + r'<version>)[^<]*(</version>)',
-          r'\g<1>5.6.3\g<2>', src, flags=re.S)
+          r'\g<1>5.6.4\g<2>', src, flags=re.S)
       stuck = [v for v in re.findall(
           r'<groupId>org\.apache\.httpcomponents\.client5</groupId>' + GAP +
           r'<artifactId>httpclient5</artifactId>' + GAP + r'<version>([^<]*)</version>',
           src, flags=re.S)
-          if v != '5.6.3']
+          if v != '5.6.4']
       if not k or stuck:
           raise SystemExit(f"httpclient5 direct-dep pin FAILED (rewrote {k}, left {stuck})")
       # 4) floci 2.1.0 added its OWN managed httpcore5 / httpcore5-h2 entries at
@@ -197,16 +172,15 @@ pipeline:
                    '\n        </dependencies>\n    </dependencyManagement>\n')
           src = src.replace('</project>', block + '</project>', 1)
       open(path, "w", encoding="utf-8").write(src)
-      print(f"jackson pin applied (property bumped x{n}, databind pinned to 2.21.7)")
+      print("dependency pins applied")
       PYEOF
-      grep -n '2.21.7' pom.xml || { echo "jackson pin FAILED to apply"; exit 1; }
-      grep -q 'netty-bom' pom.xml || { echo "netty-bom pin FAILED to apply"; exit 1; }
-      grep -q '4.1.137.Final' pom.xml || { echo "netty version pin FAILED to apply"; exit 1; }
-      grep -q '<version>42.7.12</version>' pom.xml || { echo "postgresql pin FAILED to apply"; exit 1; }
+      # No netty pin: Quarkus 3.40 brings 4.1.139 and Quarkus 4 brings 4.2.20, past the July 4.1.137 fixes;
+      # pinning 4.1.137 downgraded both and broke Quarkus 4's netty class transformer.
+      grep -q '<version>42.7.14</version>' pom.xml || { echo "postgresql pin FAILED to apply"; exit 1; }
       grep -q '<artifactId>lz4-java</artifactId>' pom.xml || { echo "lz4-java pin FAILED to apply"; exit 1; }
       grep -q '<version>2.5.2</version>' pom.xml || { echo "json-smart pin FAILED to apply"; exit 1; }
       grep -q '<version>33.7.2-jre</version>' pom.xml || { echo "guava pin FAILED to apply"; exit 1; }
-      grep -q '<version>1.1.10.9</version>' pom.xml || { echo "snappy-java pin FAILED to apply"; exit 1; }
+      grep -q '<version>1.1.10.11</version>' pom.xml || { echo "snappy-java pin FAILED to apply"; exit 1; }
       ! grep -q '<version>5.3.6</version>' pom.xml || { echo "httpcore5 5.3.6 survived the pin"; exit 1; }
       # -----------------------------------------------------------------------
       # Build the Quarkus fast-jar. Skip tests (they need Docker + network); the
