@@ -112,18 +112,23 @@ func init() {
 	// sees them, that it gets as far as the API server instead of refusing the environment.
 	register("capsule", func(t *T) {
 		t.User("1001")
-		out, _ := docker("run", "--rm", "--read-only", "--user", "1001", "-e", "KUBECONFIG=/nonexistent", t.Image)
+		// 0.16 splits the binary into `core` and `replications` and prints usage without one: run core
+		var sub []string
+		if u, _ := docker("run", "--rm", "--read-only", "--user", "1001", t.Image); strings.Contains(u, "<core|replications>") {
+			sub = []string{"core"}
+		}
+		out, _ := docker(append([]string{"run", "--rm", "--read-only", "--user", "1001", "-e", "KUBECONFIG=/nonexistent", t.Image}, sub...)...)
 		if t.Want != "" {
 			t.Match(out, `Capsule Version v`+strings.ReplaceAll(t.Want, ".", `\.`)+` `, "the stamped version")
 		}
-		help := t.RunAny("--help")
+		help := t.RunAny(append(sub, "--help")...)
 		for _, f := range []string{"--metrics-addr", "--webhook-port", "--configuration-name", "--enable-leader-election"} {
 			if !strings.Contains(help, f) {
 				t.Fatalf("capsule --help lists no %s:\n%s", f, help)
 			}
 		}
-		pod, _ := docker("run", "--rm", "--read-only", "--user", "1001", "-e", "KUBERNETES_SERVICE_HOST=127.0.0.1",
-			"-e", "KUBERNETES_SERVICE_PORT=6443", t.Image)
+		pod, _ := docker(append([]string{"run", "--rm", "--read-only", "--user", "1001", "-e", "KUBERNETES_SERVICE_HOST=127.0.0.1",
+			"-e", "KUBERNETES_SERVICE_PORT=6443", t.Image}, sub...)...)
 		if !strings.Contains(pod, "Capsule Version") || strings.Contains(pod, "panic:") {
 			t.Fatalf("capsule did not start the way a pod would:\n%s", pod)
 		}

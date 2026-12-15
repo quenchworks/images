@@ -56,6 +56,8 @@ pipeline:
         -ldflags "-s -w -X $V.Version=v${{package.version}} -X $V.GitTag=v${{package.version}} -X $V.GitRepo=capsule -X $V.GitDirty=" \
         -o "${{targets.destdir}}/usr/bin/capsule" ./cmd/controller
       # no --version flag: the controller logs its version before it looks for a cluster, then exits non-zero
-      out="$(KUBECONFIG=/nonexistent "${{targets.destdir}}/usr/bin/capsule" 2>&1 || true)"
+      # 0.16 splits the binary into `core` and `replications` subcommands and prints usage without one
+      sub=; [ "$(printf '%s\n' 0.16.0 ${{package.version}} | sort -V | head -1)" = 0.16.0 ] && sub=core
+      out="$(KUBECONFIG=/nonexistent "${{targets.destdir}}/usr/bin/capsule" $sub 2>&1 || true)"
       echo "$out" | head -5
       case "$out" in *"Capsule Version v${{package.version}} "*) ;; *) exit 1 ;; esac
