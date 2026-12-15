@@ -1,6 +1,7 @@
 package smoke
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -264,6 +265,62 @@ func init() {
 
 	// volsync: every mover tool the operator's Jobs call is present and runs, and the manager stamps its
 	// version and reaches the API server step. The entrypoint is bash, as upstream's, so commands go through -c.
+	// Backrest as uid 1001 on a read-only rootfs: the web UI, then through the Connect API name the instance, add
+	// a restic repository (Backrest runs restic init), save a plan, run it, list its snapshot, and find the plan
+	// and the snapshot again after a restart. Proves the embedded UI, the restic on PATH and the volumes.
+	register("backrest", func(t *T) {
+		const base = "http://127.0.0.1:18212"
+		cfg, data := t.Name("config"), t.Name("data")
+		for _, v := range []string{cfg, data} {
+			v := v
+			t.Docker("volume", "create", v)
+			t.Cleanup(func() { docker("volume", "rm", v) })
+		}
+		flags := []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "--tmpfs", "/cache:rw,uid=1001,gid=1001",
+			"-v", cfg + ":/config", "-v", data + ":/data", "-p", "127.0.0.1:18212:9898"}
+		name := t.Name("")
+		t.Start(name, flags)
+		t.WaitHTTP(base+"/", 90, name)
+		if _, page := Get(base + "/"); !strings.Contains(strings.ToLower(page), "<!doctype html") {
+			t.Fatalf("the web UI is not served:\n%.300s", page)
+		}
+		rpc := func(method, body string) string {
+			c, b := Post(base+"/v1.Backrest/"+method, "application/json", body)
+			if c != 200 {
+				t.Fatalf("%s: %d %.400s\n%s", method, c, b, t.Logs(name))
+			}
+			return b
+		}
+		// SetConfig takes the whole config back, as the web UI sends it: a config saved without its version
+		// (and modno) fails to load at the next start ("config version 0 is invalid")
+		setConfig := func(edit func(map[string]any)) {
+			var c map[string]any
+			if err := json.Unmarshal([]byte(rpc("GetConfig", "{}")), &c); err != nil {
+				t.Fatalf("GetConfig: %v", err)
+			}
+			edit(c)
+			b, _ := json.Marshal(c)
+			rpc("SetConfig", string(b))
+		}
+		setConfig(func(c map[string]any) { c["instance"] = "smoke"; c["auth"] = map[string]any{"disabled": true} })
+		rpc("AddRepo", `{"repo":{"id":"local","uri":"/data/repo","password":"smoke-pass"}}`)
+		setConfig(func(c map[string]any) {
+			c["plans"] = []any{map[string]any{"id": "smoke", "repo": "local", "paths": []string{"/config"}, "schedule": map[string]any{"disabled": true}}}
+		})
+		rpc("Backup", `{"value":"smoke"}`)
+		snaps := func() string { return rpc("ListSnapshots", `{"repoId":"local","planId":"smoke"}`) }
+		if s := snaps(); !strings.Contains(s, `"/config"`) {
+			t.Fatalf("no snapshot of /config after the backup: %.400s\n%s", s, t.Logs(name))
+		}
+		t.Docker("rm", "-f", name)
+		t.Start(name, flags)
+		t.WaitHTTP(base+"/", 90, name)
+		if !strings.Contains(rpc("GetConfig", "{}"), `"smoke"`) || !strings.Contains(snaps(), `"/config"`) {
+			t.Fatalf("the plan or its snapshot did not survive a restart\n%s", t.Logs(name))
+		}
+		t.Logf("smoke test passed (web UI, repository init, plan backup, snapshot listed and kept across a restart; nonroot user 1001)")
+	})
+
 	register("volsync", func(t *T) {
 		u := t.User("1001")
 		out := t.Run("-c", "rclone version && restic version && syncthing --version && diskrsync --help 2>&1 | head -1 && "+

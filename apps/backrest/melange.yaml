@@ -1,0 +1,76 @@
+# backrest at /usr/bin, static (CGO off, as upstream), with the web UI embedded.
+package:
+  name: quench-backrest
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Backrest, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+      - restic~0.20.0
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - go-1.27
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/garethgeorge/backrest/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  # upstream release workflow: pnpm 9, pnpm --prefix webui install, then go generate (vite build into webui/dist)
+  - name: UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      p="$(mktemp -d)"
+      npm install -g --prefix "$p" pnpm@9
+      export PATH="$p/bin:$PATH"
+      cd webui
+      pnpm install --frozen-lockfile
+      BACKREST_BUILD_VERSION=${{package.version}} pnpm run build
+      # vite-plugin-compression keeps only the .gz copies; the Go server serves them
+      test -f dist/index.html.gz
+
+  - name: Build
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
+      # below the floor; a module absent from the graph is skipped. Bare `go get` pins downgraded
+      # newer upstream releases (found 2026-10-05).
+      # otel/trace v1.45.0 carries CVE-2026-128085 (fixed in 1.47.0); otel, metric and trace move as one family
+      FLOOR="go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0"
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      need=""
+      for mv in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        vlt "$have" "${mv#*@}" && need="$need $mv"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      ld="-s -w -X main.version=${{package.version}} -X main.commit=v${{package.version}}"
+      go build -trimpath -ldflags "$ld" -o "${{targets.destdir}}/usr/bin/backrest" ./cmd/backrest
+
+test:
+  pipeline:
+    - runs: |
+        backrest --version 2>&1 | grep -F "${{package.version}}"
+        restic version | grep -F "restic 0.20."
