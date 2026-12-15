@@ -1,0 +1,68 @@
+package smoke
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+func init() {
+	// K8up runs one image for the operator and for its backup pods, which exec restic. As uid 1001 on a
+	// read-only rootfs: the stamped version, both subcommands, and a restic init, backup and restore round
+	// trip with the restic the image carries (RESTIC_BINARY), the file restored byte for byte.
+	register("k8up", func(t *T) {
+		t.User("1001")
+		if t.Want != "" {
+			t.Match(t.Run("--version"), `version=`+strings.ReplaceAll(t.Want, ".", `\.`)+` `, "the stamped version")
+		}
+		help := t.Run("--help")
+		for _, sub := range []string{"operator", "restic"} {
+			if !strings.Contains(help, sub) {
+				t.Fatalf("k8up --help lists no %s subcommand:\n%s", sub, help)
+			}
+		}
+		rh := t.Run("restic", "--help")
+		// the help prints the flag's built-in default; the image sets RESTIC_BINARY, which overrides it
+		if !strings.Contains(rh, "[$RESTIC_BINARY]") {
+			t.Fatalf("k8up restic no longer reads RESTIC_BINARY:\n%s", rh)
+		}
+		if env := t.Docker("inspect", t.Image, "--format", "{{range .Config.Env}}{{println .}}{{end}}"); !strings.Contains(env, "RESTIC_BINARY=/usr/bin/restic") {
+			t.Fatalf("the image does not point RESTIC_BINARY at its restic:\n%s", env)
+		}
+
+		work, err := os.MkdirTemp("", "k8up-")
+		if err != nil {
+			t.Fatalf("%v", err)
+		}
+		t.Cleanup(func() { os.RemoveAll(work) })
+		os.Chmod(work, 0o755) // MkdirTemp makes it 0700, which uid 1001 cannot enter
+		for _, d := range []string{"repo", "restore"} {
+			if err := os.MkdirAll(filepath.Join(work, d), 0o777); err != nil {
+				t.Fatalf("%v", err)
+			}
+			os.Chmod(filepath.Join(work, d), 0o777)
+		}
+		// The source is a file in the image, not on the bind mount: restic opens sources with O_NOATIME,
+		// which Docker Desktop's file sharing answers with EIO instead of the EPERM restic falls back on.
+		cid := t.Docker("create", t.Image)
+		t.Cleanup(func() { docker("rm", "-f", cid) })
+		t.Docker("cp", cid+":/etc/os-release", filepath.Join(work, "want"))
+		want, err := os.ReadFile(filepath.Join(work, "want"))
+		if err != nil || len(want) == 0 {
+			t.Fatalf("reading /etc/os-release out of the image: %v", err)
+		}
+		restic := func(args ...string) string {
+			a := []string{"run", "--rm", "--read-only", "--tmpfs", "/tmp", "-v", work + ":/w", "-e", "RESTIC_PASSWORD=pw",
+				"--entrypoint", "/usr/bin/restic", t.Image, "-r", "/w/repo"}
+			return t.Docker(append(a, args...)...)
+		}
+		restic("init")
+		t.Match(restic("backup", "/etc/os-release"), `snapshot [0-9a-f]+ saved`, "a saved snapshot")
+		restic("restore", "latest", "--target", "/w/restore")
+		got, err := os.ReadFile(filepath.Join(work, "restore", "etc", "os-release"))
+		if err != nil || string(got) != string(want) {
+			t.Fatalf("restored file differs: %q (%v), want %q", got, err, want)
+		}
+		t.Logf("smoke test passed (version, operator and restic subcommands, restic init/backup/restore as uid 1001 on a read-only rootfs)")
+	})
+}

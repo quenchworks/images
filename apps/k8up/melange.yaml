@@ -1,0 +1,57 @@
+# Builds K8up, the Kubernetes backup operator, from source onto Wolfi: one static Go binary
+# (CGO disabled, as upstream's goreleaser) that is both the operator (`k8up operator`) and the
+# backup job runner (`k8up restic`). The runner execs restic, which comes from Wolfi instead of
+# upstream's fetch_restic.sh download. Version stamped through main.version, as goreleaser does.
+package:
+  name: quench-k8up
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened K8up (Kubernetes backup operator), built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - restic
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      # go.mod says go 1.26.10; the 1.27 toolchain carries the stdlib fixes
+      - go-1.27
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/k8up-io/k8up/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      export CGO_ENABLED=0
+      export GOTOOLCHAIN=local
+      export GOFLAGS=-mod=mod
+      # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
+      # below the floor; a module absent from the graph is skipped.
+      # swag/yamlutils 0.27.1: CVE-2026-85280; the umbrella keeps every swag submodule on one release
+      FLOOR="golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.60.0 github.com/klauspost/compress@v1.20.2 github.com/go-openapi/swag@v0.27.1 github.com/go-openapi/swag/yamlutils@v0.27.1"
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      need=""
+      for mv in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        vlt "$have" "${mv#*@}" && need="$need $mv"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      go build -trimpath \
+        -ldflags "-s -w -X main.version=${{package.version}} -X main.commit=v${{package.version}}" \
+        -o "${{targets.destdir}}/usr/bin/k8up" ./cmd/k8up
+      "${{targets.destdir}}/usr/bin/k8up" --version | grep -qx "version=${{package.version}} revision=v${{package.version}} date=unknown"
