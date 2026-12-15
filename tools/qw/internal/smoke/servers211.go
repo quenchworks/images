@@ -2,6 +2,7 @@ package smoke
 
 import (
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -323,7 +324,7 @@ juicefs umount /tmp/jfs`
 			return r.Session.Sid
 		}
 		sid := login()
-		if c, b := Post(base+"/api/domains/deny/exact?sid="+sid, "application/json", `{"domain":"blocked.smoke.test"}`); c != 201 {
+		if c, b := Post(base+"/api/domains/deny/exact?sid="+url.QueryEscape(sid), "application/json", `{"domain":"blocked.smoke.test"}`); c != 201 {
 			t.Fatalf("adding a deny rule: %d %.300s", c, b)
 		}
 		blocked := func() bool {
