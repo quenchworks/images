@@ -261,4 +261,23 @@ func init() {
 		}
 		t.Logf("smoke test passed (refuses without a password, authenticated write as uid 1001 on a read-only rootfs, wrong password refused)")
 	})
+
+	// volsync: every mover tool the operator's Jobs call is present and runs, and the manager stamps its
+	// version and reaches the API server step. The entrypoint is bash, as upstream's, so commands go through -c.
+	register("volsync", func(t *T) {
+		u := t.User("1001")
+		out := t.Run("-c", "rclone version && restic version && syncthing --version && diskrsync --help 2>&1 | head -1 && "+
+			"rsync --version | head -1 && command -v rrsync munge-symlinks stunnel sshd ssh-keygen setfacl find python3 && "+
+			"test -x /diskrsync-tcp && test -x /mover-restic/entry.sh && test -r /mover-syncthing/config-template.xml && echo tools-ok")
+		for _, w := range []string{"rclone v1.76.1", "restic ", "v1.30.0", "rsync  version", "tools-ok"} {
+			t.Contains(out, w, w)
+		}
+		flags := []string{"--read-only", "-v", t.DeadKubeconfig() + ":/w/kubeconfig:ro"}
+		logs, _ := t.RunAnyFor(60*time.Second, flags, "-c", "/manager --kubeconfig=/w/kubeconfig --health-probe-bind-address=:8081")
+		if t.Want != "" {
+			t.Contains(logs, "Operator Version: v"+t.Want, "version")
+		}
+		t.Contains(logs, "127.0.0.1:1", "reached the API server step")
+		t.Logf("smoke test passed (movers rclone, restic, syncthing, diskrsync, rsync+rrsync, stunnel, sshd; manager %s dials the API server; nonroot user %s)", t.Want, u)
+	})
 }

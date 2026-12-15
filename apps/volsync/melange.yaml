@@ -1,0 +1,127 @@
+# Builds VolSync from source onto Wolfi: the manager and diskrsync-tcp from VolSync's module, plus the
+# rclone, syncthing and diskrsync movers from their pinned releases (the versions VolSync's Dockerfile
+# pins, rclone moved to its newest release). Every module gets the catalog's 0-CVE floors. The mover
+# scripts and templates are copied from the release tarball to the paths the operator runs them from.
+package:
+  name: quench-volsync
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened VolSync (PVC replication operator and movers), built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-or-later
+  dependencies:
+    runtime:
+      - bash
+      - busybox
+      - ca-certificates-bundle
+      - findutils
+      - acl
+      - openssh-client
+      - openssh-keygen
+      - openssh-server
+      - python-3.13
+      - restic
+      - rsync
+      - stunnel
+      - openssl
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - git
+      - go-1.27
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/backube/volsync/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: mkdir -p rclone syncthing diskrsync rsync
+  - uses: fetch
+    with:
+      uri: https://github.com/rclone/rclone/archive/refs/tags/v1.76.1.tar.gz
+      expected-sha256: 5fc4291ed3323bf39ea073b030b02afecf0b016d9e465b66d59f03781877cdaf
+      strip-components: 1
+      directory: rclone
+  - uses: fetch
+    with:
+      uri: https://github.com/syncthing/syncthing/archive/refs/tags/v1.30.0.tar.gz
+      expected-sha256: 1e9eb93be73960f748fe85d2738793b5a11c88e63839254057d4fd86cd4321a3
+      strip-components: 1
+      directory: syncthing
+  - uses: fetch
+    with:
+      uri: https://github.com/dop251/diskrsync/archive/refs/tags/v1.3.0.tar.gz
+      expected-sha256: 8ed6a55a3c06ce1d0354e646844691366b6ef77d910e953b91039041003658d2
+      strip-components: 1
+      directory: diskrsync
+  - uses: fetch
+    with:
+      # rsync's support/munge-symlinks, which the rsync-tls server runs; Wolfi's rsync ships rrsync only
+      uri: https://github.com/RsyncProject/rsync/archive/refs/tags/v3.5.2.tar.gz
+      expected-sha256: d45f58d8e148cc4c90c2f70e6d66709564fed3fe657e5bda4622a24470cc1c94
+      strip-components: 1
+      directory: rsync
+  - runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      D="${{targets.destdir}}"
+      # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
+      # below the floor; a module absent from the graph is skipped.
+      FLOOR="golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.60.0 google.golang.org/grpc@v1.83.2 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0 github.com/Azure/go-ntlmssp@v0.1.1"
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      floor() {
+        need=""
+        for mv in $FLOOR; do
+          have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+          case "$have" in v[0-9]*) ;; *) continue ;; esac
+          vlt "$have" "${mv#*@}" && need="$need $mv"
+        done
+        echo "$(basename "$PWD") raising:${need:- nothing}"
+        [ -z "$need" ] || go get $need
+        go mod tidy
+      }
+
+      floor
+      # noquic: syncthing's QUIC transport (and quic-go, whose 0.52 line carries open CVEs and whose fixed
+      # lines break syncthing 1.30's API) stays out of the manager, which links syncthing's connections package,
+      # and of syncthing itself; syncthing then connects over TCP and relays, which is what the mover uses.
+      go build -trimpath -tags noquic -ldflags "-s -w -X=main.volsyncVersion=v${{package.version}}" -o "$D/manager" ./cmd
+      go build -trimpath -ldflags "-s -w -X=main.volsyncVersion=v${{package.version}}" -o "$D/diskrsync-tcp" ./diskrsync-tcp
+      grep -aq "v${{package.version}}" "$D/manager"
+
+      mkdir -p "$D/usr/local/bin"
+      (cd rclone && floor && go build -trimpath -ldflags "-s -w -X github.com/rclone/rclone/fs.Version=v1.76.1" -o "$D/usr/local/bin/rclone" .)
+      (cd diskrsync && floor && go build -trimpath -ldflags "-s -w" -o "$D/usr/local/bin/diskrsync" ./diskrsync)
+      # build.go generates the GUI assets syncthing embeds; noupgrade drops the self-updater
+      (cd syncthing && floor && go run build.go -no-upgrade -tags noquic -version v1.30.0 build syncthing && install -m755 syncthing "$D/usr/local/bin/syncthing")
+      "$D/usr/local/bin/rclone" version | grep -q "rclone v1.76.1"
+      "$D/usr/local/bin/syncthing" --version | grep -q "v1.30.0"
+
+      install -Dm755 rsync/support/munge-symlinks "$D/usr/local/bin/munge-symlinks"
+      for f in mover-rclone/active.sh mover-restic/entry.sh mover-rsync/source.sh mover-rsync/destination.sh \
+               mover-rsync/destination-command.sh mover-rsync-tls/client.sh mover-rsync-tls/server.sh mover-syncthing/entry.sh; do
+        install -Dm755 "$f" "$D/$f"
+      done
+      for f in mover-syncthing/config-template.xml mover-syncthing/stignore-template; do install -Dm644 "$f" "$D/$f"; done
+      # upstream's rsync (ssh) mover: host keys come from the mounted Secret, sshd runs unprivileged-friendly
+      mkdir -p "$D/etc/ssh/sshd_config.d"
+      ln -s /keys/destination "$D/etc/ssh/ssh_host_rsa_key"
+      ln -s /keys/destination.pub "$D/etc/ssh/ssh_host_rsa_key.pub"
+      cat > "$D/etc/ssh/sshd_config.d/10-volsync.conf" <<'CONF'
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AllowTcpForwarding no
+      X11Forwarding no
+      PermitTunnel no
+      PidFile /tmp/sshd.pid
+      GSSAPIAuthentication no
+      CONF
