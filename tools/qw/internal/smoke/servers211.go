@@ -126,4 +126,25 @@ func init() {
 		}
 		t.Logf("smoke test passed (version, chart flags, in-cluster startup up to the API server, uid 1001 on a read-only rootfs)")
 	})
+
+	// node-problem-detector runs as root like upstream (it reads /dev/kmsg on a node). Outside a node it runs the
+	// system-stats monitor alone, with the Kubernetes exporter off, and serves host metrics over Prometheus.
+	register("node-problem-detector", func(t *T) {
+		// /node-problem-detector is the path upstream's image and charts run
+		v := t.RunEntry("/node-problem-detector", "--version")
+		if t.Want != "" {
+			t.Contains(v, "v"+t.Want, "version")
+		}
+		// the counter configs call log-counter at the path upstream installs it
+		if out, _ := docker("run", "--rm", "--entrypoint", "/home/kubernetes/bin/log-counter", t.Image, "--help"); !strings.Contains(out, "journald-source") {
+			t.Fatalf("log-counter --help:\n%s", out)
+		}
+		name := t.Name("")
+		t.Start(name, []string{"--read-only", "-p", "20257", "--entrypoint", "/usr/bin/node-problem-detector"},
+			"--enable-k8s-exporter=false", "--prometheus-address=0.0.0.0", "--config.system-log-monitor=",
+			"--config.system-stats-monitor=/config/system-stats-monitor.json")
+		m := t.WaitHTTP("http://127.0.0.1:"+t.hostPort(name, "20257/tcp")+"/metrics", 30, name)
+		t.Contains(m, "cpu_load_1m", "/metrics")
+		t.Logf("smoke test passed (version, log-counter, system-stats monitor serving host metrics, read-only rootfs)")
+	})
 }
