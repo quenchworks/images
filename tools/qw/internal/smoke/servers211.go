@@ -103,4 +103,27 @@ func init() {
 		}
 		t.Logf("smoke test passed (version, subcommands, containerd mirror config written as uid 1001 on a read-only rootfs)")
 	})
+
+	// Capsule's controller logs its version and then needs a cluster. As uid 1001 on a read-only rootfs:
+	// the stamped version, the flags its chart passes, and, with the in-cluster variables set as a pod
+	// sees them, that it gets as far as the API server instead of refusing the environment.
+	register("capsule", func(t *T) {
+		t.User("1001")
+		out, _ := docker("run", "--rm", "--read-only", "--user", "1001", "-e", "KUBECONFIG=/nonexistent", t.Image)
+		if t.Want != "" {
+			t.Match(out, `Capsule Version v`+strings.ReplaceAll(t.Want, ".", `\.`)+` `, "the stamped version")
+		}
+		help := t.RunAny("--help")
+		for _, f := range []string{"--metrics-addr", "--webhook-port", "--configuration-name", "--enable-leader-election"} {
+			if !strings.Contains(help, f) {
+				t.Fatalf("capsule --help lists no %s:\n%s", f, help)
+			}
+		}
+		pod, _ := docker("run", "--rm", "--read-only", "--user", "1001", "-e", "KUBERNETES_SERVICE_HOST=127.0.0.1",
+			"-e", "KUBERNETES_SERVICE_PORT=6443", t.Image)
+		if !strings.Contains(pod, "Capsule Version") || strings.Contains(pod, "panic:") {
+			t.Fatalf("capsule did not start the way a pod would:\n%s", pod)
+		}
+		t.Logf("smoke test passed (version, chart flags, in-cluster startup up to the API server, uid 1001 on a read-only rootfs)")
+	})
 }
