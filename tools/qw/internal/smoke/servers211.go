@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 func init() {
@@ -161,5 +162,26 @@ func init() {
 			t.Fatalf("start with a missing config succeeded:\n%s", out)
 		}
 		t.Logf("smoke test passed (version, start flags, refuses a missing config; nonroot uid %s)", t.User("1001"))
+	})
+
+	// csi-driver-nfs: outside a node it still has to stamp its version, find mount.nfs, and serve CSI on its socket.
+	register("csi-driver-nfs", func(t *T) {
+		if out, err := docker("run", "--rm", "--entrypoint", "/usr/sbin/mount.nfs", t.Image, "-V"); !strings.Contains(out, "nfs-utils") {
+			t.Fatalf("mount.nfs -V: %v\n%s", err, out)
+		}
+		name := t.Name("")
+		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777"}, "--nodeid=smoke", "--endpoint=unix:///tmp/csi.sock", "-v=2")
+		var logs string
+		for i := 0; i < 30; i++ {
+			if logs = t.Logs(name); strings.Contains(logs, "Listening for connections") {
+				break
+			}
+			time.Sleep(time.Second)
+		}
+		t.Contains(logs, "Listening for connections", "CSI socket")
+		if t.Want != "" {
+			t.Contains(logs, "Driver Version: v"+t.Want, "version")
+		}
+		t.Logf("smoke test passed (version, mount.nfs, CSI socket served on a read-only rootfs)")
 	})
 }
