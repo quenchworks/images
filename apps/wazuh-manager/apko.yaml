@@ -1,0 +1,64 @@
+# The Wazuh manager: agent listener on 1514 (TLS), enrollment on 1515, cluster on 1516, Server API on 55000. It runs
+# as root by design: its credential resolver requires a root-owned /etc/wazuh-manager, and its daemons drop to
+# wazuh-manager (uid 101) on their own. Writable trees: /etc/wazuh-manager and /var/wazuh-manager/{queue,logs,data,
+# backup,var,tmp,api/configuration}, seeded on first start. TLS inputs and the indexer CA are staged in
+# $WAZUH_MANAGER_STAGE_DIR; the indexer password comes from WAZUH_INDEXER_MANAGER_PASSWORD.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-wazuh-manager@local
+
+accounts:
+  groups:
+    - groupname: wazuh-manager
+      gid: 101
+  users:
+    - username: wazuh-manager
+      uid: 101
+      gid: 101
+      homedir: /var/wazuh-manager
+  run-as: 0
+
+entrypoint:
+  command: /usr/bin/wazuh-manager-entrypoint
+
+environment:
+  WAZUH_MANAGER_STAGE_DIR: /run/secrets/wazuh-manager
+  PATH: /var/wazuh-manager/bin:/usr/bin:/bin
+
+work-dir: /var/wazuh-manager
+
+paths:
+  # The read-only trees (framework, lib, bin, api/scripts): root:wazuh-manager, so the daemons that dropped to
+  # wazuh-manager can read and run them. One mode for the tree (apko applies a single mode recursively); this
+  # drops the setuid bit the postinst puts on bin/wazuh-manager-service-control, used only by API-triggered
+  # restarts. The writable trees beneath get their own ownership from the entrypoint when it seeds them.
+  - path: /var/wazuh-manager
+    type: permissions
+    uid: 0
+    gid: 101
+    permissions: 0o750
+    recursive: true
+  - path: /etc/wazuh-manager
+    type: directory
+    uid: 0
+    gid: 101
+    permissions: 0o770
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-wazuh-manager"
+  org.opencontainers.image.licenses: "GPL-2.0-only AND AGPL-3.0-or-later"

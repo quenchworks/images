@@ -1,0 +1,124 @@
+# Packages the Wazuh 5 manager onto Wolfi from the official .deb. The deb's tree is kept as it is (the manager's
+# own CPython 3.12 under framework/python, its bundled libraries under lib/), minus pip, systemd units and the
+# installer scripts. The trees the manager writes ship as pristine copies under /usr/share/wazuh-manager/dist; the
+# entrypoint seeds them onto volumes and applies the postinst's ownership from writable-owners.txt.
+package:
+  name: quench-wazuh-manager
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Wazuh manager (remoted, analysisd, authd, clusterd, the Server API) on Wolfi"
+  copyright:
+    - license: AGPL-3.0-or-later AND GPL-2.0-only
+  dependencies:
+    runtime:
+      - bash
+      - busybox
+      - coreutils
+      - findutils
+      - gawk
+      - grep
+      - procps               # wazuh-manager-control status
+      - sed
+      - libstdc++
+      - posix-libc-utils     # getent, which the control script uses to resolve the service user
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - binutils             # ar, to open the .deb
+      - ca-certificates-bundle
+      - curl
+
+pipeline:
+  - runs: |
+      set -euo pipefail
+      case "$(uname -m)" in
+        x86_64)  da=amd64; sha=__SHA_AMD__ ;;
+        aarch64) da=arm64; sha=__SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL --retry 4 --retry-all-errors --connect-timeout 30 -o wm.deb \
+        "https://packages.wazuh.com/production/5.x/apt/pool/main/w/wazuh-manager/wazuh-manager_${{package.version}}_${da}.deb"
+      echo "${sha}  wm.deb" | sha256sum -c -
+      mkdir -p deb root && (cd deb && ar x ../wm.deb) && tar -xf deb/data.tar.* -C root
+      V=root/var/wazuh-manager E=root/etc/wazuh-manager
+      SP=$V/framework/python/lib/python3.12/site-packages
+      [ -d "$SP/pip" ] || { echo "FATAL: no pip in the bundled Python to drop (the layout moved)"; exit 1; }
+      rm -rf "$SP"/pip "$SP"/pip-*.dist-info "$V"/framework/python/bin/pip*
+
+      # The deb ships one fixed cluster key in every copy, and the postinst replaces it with a random one. The image
+      # carries a placeholder the entrypoint fills (WAZUH_MANAGER_CLUSTER_KEY, or a random key).
+      sed -i -E 's|<key>[0-9a-f]{32}</key>|<key>__QUENCH_CLUSTER_KEY__</key>|' "$E/wazuh-manager.conf"
+      [ "$(grep -c '<key>__QUENCH_CLUSTER_KEY__</key>' "$E/wazuh-manager.conf")" = 1 ] \
+        || { echo "FATAL: wazuh-manager.conf no longer has exactly one cluster key"; exit 1; }
+
+      # What the postinst adds to the writable trees besides ownership: two empty directories and the two log files.
+      mkdir -p "$E/ca" "$E/export" && : > "$V/logs/wazuh-manager.log" && : > "$V/logs/wazuh-manager.json"
+      W="etc/wazuh-manager var/wazuh-manager/queue var/wazuh-manager/logs var/wazuh-manager/data var/wazuh-manager/backup var/wazuh-manager/var var/wazuh-manager/tmp var/wazuh-manager/api/configuration"
+      # The manifest was measured from the real postinst; a new deb with another set of paths needs a new one.
+      (cd root && for t in $W; do find "$t" | sed 's|^|/|'; done) | sort > /tmp/deb-paths
+      awk '{print $4}' writable-owners.txt | sort > /tmp/manifest-paths
+      if ! cmp -s /tmp/deb-paths /tmp/manifest-paths; then
+        echo "FATAL: writable-owners.txt does not match the deb's writable trees:"; diff /tmp/manifest-paths /tmp/deb-paths | head -40; exit 1
+      fi
+
+      d="${{targets.destdir}}" S="${{targets.destdir}}/usr/share/wazuh-manager"
+      mkdir -p "$d/var" "$d/etc" "$S/dist/var/wazuh-manager/api" "$S/dist/etc" "$d/usr/bin"
+      for t in $W; do
+        mkdir -p "$S/dist/$(dirname "$t")" && mv "root/$t" "$S/dist/$t" && mkdir -p "root/$t"
+      done
+      cp -a "$V" "$d/var/" && mkdir -p "$d/etc/wazuh-manager"
+      install -m644 writable-owners.txt "$S/writable-owners.txt"
+      install -m755 /dev/stdin "$d/usr/bin/wazuh-manager-entrypoint" <<'EOS'
+      #!/bin/bash
+      # Runs as root, as the manager is built to: seeds the trees it writes, places the staged TLS inputs, resolves
+      # credentials, starts the daemons (they drop to wazuh-manager) and stays in the foreground while they run.
+      set -euo pipefail
+      S=/usr/share/wazuh-manager C=/etc/wazuh-manager H=/var/wazuh-manager
+      ctl=$H/bin/wazuh-manager-control
+      seeded=
+      for t in $C $H/queue $H/logs $H/data $H/backup $H/var $H/tmp $H/api/configuration; do
+        if [ ! -e "$t/.quench-seeded" ]; then
+          cp -a "$S/dist$t/." "$t/" && : > "$t/.quench-seeded" && seeded=1
+          [ "$t" != $C ] || sed -i "s|<key>__QUENCH_CLUSTER_KEY__</key>|<key>${WAZUH_MANAGER_CLUSTER_KEY:-$(head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n')}</key>|" $C/wazuh-manager.conf
+        fi
+      done
+      if [ -n "$seeded" ]; then
+        while read -r own mode _ p; do [ -e "$p" ] && chown -h "$own" "$p" && chmod "$mode" "$p"; done < $S/writable-owners.txt
+      fi
+      # Staged inputs, copied in on every start: a Kubernetes secret volume holds links and a bind mount keeps the
+      # host's owner, and the resolver accepts only root-owned regular files.
+      G=${WAZUH_MANAGER_STAGE_DIR:-/run/secrets/wazuh-manager}
+      put() { [ ! -e "$G/$1" ] || install -o root -g "$3" -m "$4" "$G/$1" "$C/$2"; }
+      put root-ca.pem ca/root-ca.pem wazuh-manager 0640
+      put root-ca.key ca/root-ca.key root 0600
+      for f in indexer-ca.pem indexer-connector.pem indexer-connector-key.pem remoted.pem remoted-key.pem apid.pem apid-key.pem; do
+        put $f certs/$f wazuh-manager 0640
+      done
+      if [ -e $C/certs/remoted.pem ]; then mode=--upgrade; else mode=--install; fi
+      $H/bin/wazuh-manager-resolve-credentials $mode -H $H
+      trap '$ctl stop; exit 0' TERM INT
+      $ctl start
+      tail -n0 -F $H/logs/wazuh-manager.log &
+      while sleep 15; do
+        $ctl status > /dev/null || { echo "a manager daemon stopped:"; $ctl status || true; $ctl stop || true; exit 1; }
+      done
+      EOS
+      test -x "$d/var/wazuh-manager/bin/wazuh-manager-control" && test -x "$d/var/wazuh-manager/bin/wazuh-manager-resolve-credentials"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -x /usr/bin/wazuh-manager-entrypoint
+        test -f /usr/share/wazuh-manager/dist/etc/wazuh-manager/wazuh-manager.conf
+        grep -q '<key>__QUENCH_CLUSTER_KEY__</key>' /usr/share/wazuh-manager/dist/etc/wazuh-manager/wazuh-manager.conf
+        ! find / -xdev \( -name 'root-ca.key' -o -name '*-key.pem' -o -name credentials.env -o -name local.env \) 2>/dev/null | grep -q .
+        ! find /var/wazuh-manager/framework/python -name 'pip' -maxdepth 5 2>/dev/null | grep -q .
