@@ -1,0 +1,55 @@
+# Apache Druid runtime: one process per container, no shell. The command is the role
+# (coordinator, overlord, broker, historical, middleManager, indexer, router). Config comes from the classpath:
+# CLASSPATH lists /etc/druid/<role> (runtime.properties, jvm settings via JAVA_TOOL_OPTIONS) before
+# /etc/druid/_common and the jars. Data (Derby, local segments, task logs) under /var/lib/druid.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-druid@local
+
+accounts:
+  groups:
+    - groupname: druid
+      gid: 1001
+  users:
+    - username: druid
+      uid: 1001
+      gid: 1001
+      homedir: /var/lib/druid
+  run-as: 1001
+
+paths:
+  - path: /var/lib/druid
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  JAVA_HOME: /usr/lib/jvm/default-jvm
+  CLASSPATH: "/etc/druid/role:/etc/druid/_common:/opt/druid/lib/*"
+  JAVA_TOOL_OPTIONS: "-XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp -XX:+UseContainerSupport -XX:MaxRAMPercentage=60 -Duser.timezone=UTC -Dfile.encoding=UTF-8 -Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager"
+
+work-dir: /var/lib/druid
+entrypoint:
+  # the module flags upstream's bin/run-java passes on Java 11+
+  command: /usr/lib/jvm/default-jvm/bin/java --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.ref=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/jdk.internal.ref=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=jdk.management/com.sun.management.internal=ALL-UNNAMED --add-modules=jdk.incubator.vector org.apache.druid.cli.Main server
+cmd: coordinator
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-druid"
+  org.opencontainers.image.licenses: "Apache-2.0"
