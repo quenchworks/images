@@ -1,0 +1,59 @@
+# pypiserver in a Python 3.13 venv on Wolfi, installed with --no-deps --require-hashes from pinned wheels.
+# - pip is left out: pypiserver imports it only in the `update` subcommand (manage.py), and pip's vendored
+#   msgpack, setuptools and urllib3 carry fixable findings. `pypi-server update` is therefore not available.
+# - passlib (htpasswd upload auth) is the maintained 1.9.6 that now owns the PyPI name, not the extra's pinned
+#   1.7.4, which fails against bcrypt 5; bcrypt itself comes from Wolfi (system site-packages).
+package:
+  name: quench-pypiserver
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened pypiserver (Python package index), packaged on Wolfi"
+  copyright:
+    - license: Zlib AND MIT
+  dependencies:
+    runtime:
+      - python-3.13
+      - py3.13-bcrypt
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - python-3.13
+      - py3.13-bcrypt
+
+pipeline:
+  - runs: |
+      set -eu
+      V=/opt/pypiserver/venv
+      python3.13 -m venv --system-site-packages $V
+      cat > /tmp/req.txt <<REQ
+      https://files.pythonhosted.org/packages/py3/p/pypiserver/pypiserver-${{package.version}}-py3-none-any.whl --hash=sha256:__SHA256__
+      https://files.pythonhosted.org/packages/py2.py3/d/defusedxml/defusedxml-0.7.1-py2.py3-none-any.whl --hash=sha256:a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61
+      https://files.pythonhosted.org/packages/py3/l/legacy_cgi/legacy_cgi-2.6.4-py3-none-any.whl --hash=sha256:7e235ce58bf1e25d1fc9b2d299015e4e2cd37305eccafec1e6bac3fc04b878cd
+      https://files.pythonhosted.org/packages/py3/p/packaging/packaging-26.4-py3-none-any.whl --hash=sha256:81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2
+      https://files.pythonhosted.org/packages/py3/p/passlib/passlib-1.9.6-py3-none-any.whl --hash=sha256:6eb8d453f04020d45c0e3c8004e9a9d3ee3a95a20a4f228cd0ad4ef8f4f04084
+      REQ
+      export PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+      $V/bin/pip install --no-compile --no-deps --require-hashes -r /tmp/req.txt
+      $V/bin/pip uninstall -y pip
+      test ! -e $V/bin/pip
+      # htpasswd with a bcrypt entry: passlib and Wolfi's bcrypt agree
+      $V/bin/python -c "
+      import bcrypt, passlib.apache, tempfile, os
+      h = bcrypt.hashpw(b'pw', bcrypt.gensalt()).decode()
+      f = tempfile.NamedTemporaryFile('w', delete=False); f.write('u:' + h + '\n'); f.close()
+      ht = passlib.apache.HtpasswdFile(f.name)
+      assert ht.check_password('u', 'pw') and not ht.check_password('u', 'no'), 'bcrypt htpasswd check failed'
+      os.unlink(f.name)"
+      v="$($V/bin/pypi-server --version)"
+      [ "$v" = "${{package.version}}" ] || { echo "pypi-server --version: $v"; exit 1; }
+      find $V -name __pycache__ -prune -exec rm -rf {} +
+      install -d "${{targets.destdir}}/opt/pypiserver"
+      cp -a $V "${{targets.destdir}}/opt/pypiserver/venv"
+      case "$(head -1 "${{targets.destdir}}$V/bin/pypi-server")" in "#!$V/bin/python"*) ;; *) echo "pypi-server shebang is not the venv" >&2; exit 1 ;; esac
