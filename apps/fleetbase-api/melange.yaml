@@ -220,6 +220,14 @@ pipeline:
         rm -f "${p}package.json" "${p}pnpm-lock.yaml" "${p}pnpm-workspace.yaml" "${p}package-lock.json" "${p}yarn.lock"
       done
       rm -f vendor/spatie/laravel-pdf/package.json vendor/spatie/laravel-pdf/package-lock.json
+      # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
+      # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
+      composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --with-dependencies 'symfony/*'
+      php -r '$min=["5.4"=>"5.4.59","6.4"=>"6.4.53","7.4"=>"7.4.27","8.1"=>"8.1.15","8.2"=>"8.2.2"]; $bad=0;
+        foreach(json_decode(file_get_contents("composer.lock"),true)["packages"] as $p){ if(!in_array($p["name"],array_map(fn($n)=>"symfony/".$n,explode(" ","browser-kit cache dom-crawler error-handler expression-language form framework-bundle http-client http-foundation http-kernel mailer mime monolog-bridge psr-http-message-bridge routing security-bundle security-core security-http serializer validator")))) continue;
+          $v=ltrim($p["version"],"v"); $l=implode(".",array_slice(explode(".",$v),0,2));
+          if(isset($min[$l]) && version_compare($v,$min[$l],"<")){ fwrite(STDERR,$p["name"]." ".$v." below ".$min[$l]."\n"); $bad=1; } }
+        exit($bad);'
       composer dump-autoload --no-dev --optimize --no-scripts
       APP_KEY=base64:cXVlbmNoLWJ1aWxkLWtleS1ub3Qtc2hpcHBlZC0wMzI= php artisan package:discover --ansi
 
