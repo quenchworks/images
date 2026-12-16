@@ -32,32 +32,41 @@ environment:
 pipeline:
   - runs: |
       set -eu
+      # Each swap below is a floor: it runs only when the uberjar's copy is older, so a newer line keeps its own.
+      atleast() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }
       curl -fsSL -o metabase.jar "https://downloads.metabase.com/v${{package.version}}/metabase.jar"
       echo "__SHA256__  metabase.jar" | sha256sum -c -
       curl -fsSL -o lz4.jar "https://maven-central.storage-download.googleapis.com/maven2/at/yawk/lz4/lz4-java/__LZ4_VER__/lz4-java-__LZ4_VER__.jar"
       echo "__LZ4_SHA256__  lz4.jar" | sha256sum -c -
-      mkdir lz4 && unzip -q lz4.jar 'net/*' 'META-INF/maven/at.yawk.lz4/*' -d lz4
-      (cd lz4 && zip -q -r ../metabase.jar net META-INF/maven/at.yawk.lz4)
       v="$(unzip -p metabase.jar META-INF/maven/at.yawk.lz4/lz4-java/pom.properties | sed -n 's/^version=//p')"
-      [ "$v" = "__LZ4_VER__" ] || { echo "lz4-java is $v after the swap"; exit 1; }
+      if ! atleast "$v" "__LZ4_VER__"; then
+        mkdir lz4 && unzip -q lz4.jar 'net/*' 'META-INF/maven/at.yawk.lz4/*' -d lz4
+        (cd lz4 && zip -q -r ../metabase.jar net META-INF/maven/at.yawk.lz4)
+      fi
+      v="$(unzip -p metabase.jar META-INF/maven/at.yawk.lz4/lz4-java/pom.properties | sed -n 's/^version=//p')"
+      atleast "$v" "__LZ4_VER__" || { echo "lz4-java is $v after the swap"; exit 1; }
       # jackson-databind is unshaded in the uberjar; same in-place class swap.
       curl -fsSL -o databind.jar "https://maven-central.storage-download.googleapis.com/maven2/com/fasterxml/jackson/core/jackson-databind/__DATABIND_VER__/jackson-databind-__DATABIND_VER__.jar"
       echo "__DATABIND_SHA256__  databind.jar" | sha256sum -c -
       v="$(unzip -p metabase.jar META-INF/maven/com.fasterxml.jackson.core/jackson-databind/pom.properties | sed -n 's/^version=//p')"
       [ -n "$v" ] || { echo "no jackson-databind in the uberjar; re-audit"; exit 1; }
-      mkdir databind && unzip -q databind.jar 'com/fasterxml/jackson/databind/*' 'META-INF/maven/com.fasterxml.jackson.core/jackson-databind/*' -d databind
-      (cd databind && zip -q -r ../metabase.jar com META-INF/maven/com.fasterxml.jackson.core)
+      if ! atleast "$v" "__DATABIND_VER__"; then
+        mkdir databind && unzip -q databind.jar 'com/fasterxml/jackson/databind/*' 'META-INF/maven/com.fasterxml.jackson.core/jackson-databind/*' -d databind
+        (cd databind && zip -q -r ../metabase.jar com META-INF/maven/com.fasterxml.jackson.core)
+      fi
       v="$(unzip -p metabase.jar META-INF/maven/com.fasterxml.jackson.core/jackson-databind/pom.properties | sed -n 's/^version=//p')"
-      [ "$v" = "__DATABIND_VER__" ] || { echo "jackson-databind is $v after the swap"; exit 1; }
+      atleast "$v" "__DATABIND_VER__" || { echo "jackson-databind is $v after the swap"; exit 1; }
       # jackson-core likewise; it is multi-release, so the META-INF/versions classes go too.
       curl -fsSL -o core.jar "https://maven-central.storage-download.googleapis.com/maven2/com/fasterxml/jackson/core/jackson-core/__CORE_VER__/jackson-core-__CORE_VER__.jar"
       echo "__CORE_SHA256__  core.jar" | sha256sum -c -
       v="$(unzip -p metabase.jar META-INF/maven/com.fasterxml.jackson.core/jackson-core/pom.properties | sed -n 's/^version=//p')"
       [ -n "$v" ] || { echo "no jackson-core in the uberjar; re-audit"; exit 1; }
-      mkdir core && unzip -q core.jar 'com/fasterxml/jackson/core/*' 'META-INF/versions/*/com/fasterxml/jackson/core/*' 'META-INF/maven/com.fasterxml.jackson.core/jackson-core/*' -d core
-      (cd core && zip -q -r ../metabase.jar com META-INF)
+      if ! atleast "$v" "__CORE_VER__"; then
+        mkdir core && unzip -q core.jar 'com/fasterxml/jackson/core/*' 'META-INF/versions/*/com/fasterxml/jackson/core/*' 'META-INF/maven/com.fasterxml.jackson.core/jackson-core/*' -d core
+        (cd core && zip -q -r ../metabase.jar com META-INF)
+      fi
       v="$(unzip -p metabase.jar META-INF/maven/com.fasterxml.jackson.core/jackson-core/pom.properties | sed -n 's/^version=//p')"
-      [ "$v" = "__CORE_VER__" ] || { echo "jackson-core is $v after the swap"; exit 1; }
+      atleast "$v" "__CORE_VER__" || { echo "jackson-core is $v after the swap"; exit 1; }
       # netty-codec-dns 4.1.135 (CVE-2026-73508): same in-place swap, on the 4.1 line the uberjar
       # already runs it from (its netty core is 4.2.17). 0.65 dropped the codec (no
       # io/netty/handler/codec/dns classes at all), so the swap only runs where it exists.
@@ -69,20 +78,24 @@ pipeline:
         echo "__NETTY_DNS_SHA256__  dns.jar" | sha256sum -c -
         v="$(unzip -p metabase.jar META-INF/maven/io.netty/netty-codec-dns/pom.properties | sed -n 's/^version=//p')"
         [ -n "$v" ] || { echo "dns classes but no netty-codec-dns pom; re-audit"; exit 1; }
-        mkdir dns && unzip -q dns.jar 'io/netty/handler/codec/dns/*' 'META-INF/maven/io.netty/netty-codec-dns/*' -d dns
-        (cd dns && zip -q -r ../metabase.jar io META-INF)
+        if ! atleast "$v" "__NETTY_DNS_VER__"; then
+          mkdir dns && unzip -q dns.jar 'io/netty/handler/codec/dns/*' 'META-INF/maven/io.netty/netty-codec-dns/*' -d dns
+          (cd dns && zip -q -r ../metabase.jar io META-INF)
+        fi
         v="$(unzip -p metabase.jar META-INF/maven/io.netty/netty-codec-dns/pom.properties | sed -n 's/^version=//p')"
-        [ "$v" = "__NETTY_DNS_VER__" ] || { echo "netty-codec-dns is $v after the swap"; exit 1; }
+        atleast "$v" "__NETTY_DNS_VER__" || { echo "netty-codec-dns is $v after the swap"; exit 1; }
       fi
       # guava 33.7.2-jre (CVE-2026-102554; both lines bundle 33.5.0-jre): same in-place swap.
       curl -fsSL -o guava.jar "https://maven-central.storage-download.googleapis.com/maven2/com/google/guava/guava/__GUAVA_VER__/guava-__GUAVA_VER__.jar"
       echo "__GUAVA_SHA256__  guava.jar" | sha256sum -c -
       v="$(unzip -p metabase.jar META-INF/maven/com.google.guava/guava/pom.properties | sed -n 's/^version=//p')"
       [ -n "$v" ] || { echo "no guava in the uberjar; re-audit"; exit 1; }
-      mkdir guava && unzip -q guava.jar 'com/google/common/*' 'com/google/thirdparty/*' 'META-INF/maven/com.google.guava/guava/*' -d guava
-      (cd guava && zip -q -r ../metabase.jar com META-INF)
+      if ! atleast "$v" "__GUAVA_VER__"; then
+        mkdir guava && unzip -q guava.jar 'com/google/common/*' 'com/google/thirdparty/*' 'META-INF/maven/com.google.guava/guava/*' -d guava
+        (cd guava && zip -q -r ../metabase.jar com META-INF)
+      fi
       v="$(unzip -p metabase.jar META-INF/maven/com.google.guava/guava/pom.properties | sed -n 's/^version=//p')"
-      [ "$v" = "__GUAVA_VER__" ] || { echo "guava is $v after the swap"; exit 1; }
+      atleast "$v" "__GUAVA_VER__" || { echo "guava is $v after the swap"; exit 1; }
       # org.json 20260814 (CVE-2026-59171, MEDIUM, JSONTokener numeric DoS, fixed 20260719; the
       # uberjar bundles 20250517 unshaded): same in-place swap. 20260814 drops no class 20250517
       # has; its META-INF/versions/9/module-info.class is not taken (the uberjar is no module).
@@ -90,8 +103,10 @@ pipeline:
       echo "7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe  orgjson.jar" | sha256sum -c -
       v="$(unzip -p metabase.jar META-INF/maven/org.json/json/pom.properties | sed -n 's/^version=//p')"
       [ -n "$v" ] || { echo "no org.json in the uberjar; re-audit"; exit 1; }
-      mkdir orgjson && unzip -q orgjson.jar 'org/json/*' 'META-INF/maven/org.json/*' -d orgjson
-      (cd orgjson && zip -q -r ../metabase.jar org META-INF)
+      if ! atleast "$v" 20260814; then
+        mkdir orgjson && unzip -q orgjson.jar 'org/json/*' 'META-INF/maven/org.json/*' -d orgjson
+        (cd orgjson && zip -q -r ../metabase.jar org META-INF)
+      fi
       v="$(unzip -p metabase.jar META-INF/maven/org.json/json/pom.properties | sed -n 's/^version=//p')"
-      [ "$v" = 20260814 ] || { echo "org.json is $v after the swap"; exit 1; }
+      atleast "$v" 20260814 || { echo "org.json is $v after the swap"; exit 1; }
       install -Dm644 metabase.jar "${{targets.destdir}}/usr/share/metabase/metabase.jar"
