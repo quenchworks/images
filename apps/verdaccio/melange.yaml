@@ -1,0 +1,51 @@
+# Installs Verdaccio from its published npm tarball (sha256-pinned; the same bytes as npm's sha512 integrity) with
+# npm onto Wolfi Node 26 (engines: node >= 24). Layout matches upstream's image: config at
+# /verdaccio/conf/config.yaml (the docker.yaml that @verdaccio/config ships), storage at /verdaccio/storage,
+# plugins at /verdaccio/plugins, port 4873.
+package:
+  name: quench-verdaccio
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Verdaccio (private npm registry), installed from its npm tarball on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - nodejs-26
+      - ca-certificates-bundle # TLS to the npmjs uplink
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/verdaccio/-/verdaccio-${{package.version}}.tgz
+      expected-sha256: __SRC_SHA__
+      extract: false
+
+  - name: Install Verdaccio
+    runs: |
+      set -eu
+      export HOME="$(pwd)" npm_config_update_notifier=false
+      app="${{targets.destdir}}/usr/lib/verdaccio"
+      mkdir -p "$app"
+      # --ignore-scripts as upstream's image does: no dependency runs install hooks
+      npm install --prefix "$app" --omit=dev --ignore-scripts --no-audit --no-fund --no-package-lock \
+        "./verdaccio-${{package.version}}.tgz"
+      pkg="$app/node_modules/verdaccio"
+      [ "$(node -p "require('$pkg/package.json').version")" = "${{package.version}}" ]
+      v="$(node "$pkg/bin/verdaccio" --version)"
+      [ "$v" = "v${{package.version}}" ] || { echo "verdaccio --version: $v"; exit 1; }
+      # the default config upstream's image ships, from the installed @verdaccio/config
+      install -Dm0644 "$app/node_modules/@verdaccio/config/build/conf/docker.yaml" "${{targets.destdir}}/verdaccio/conf/config.yaml"
+      grep -q '^storage: /verdaccio/storage' "${{targets.destdir}}/verdaccio/conf/config.yaml"
