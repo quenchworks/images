@@ -27,7 +27,10 @@ environment:
 pipeline:
   - runs: |
       set -eu
-      curl -fsSL -o druid.tgz "https://archive.apache.org/dist/druid/${{package.version}}/apache-druid-${{package.version}}-bin.tar.gz"
+      # the CDN carries current releases only, the archive every release; either must match the pinned sha256
+      f="druid/${{package.version}}/apache-druid-${{package.version}}-bin.tar.gz"
+      curl -fsSL --retry 4 --retry-all-errors --connect-timeout 30 -o druid.tgz "https://dlcdn.apache.org/$f" \
+        || curl -fsSL --retry 4 --retry-all-errors --connect-timeout 30 -o druid.tgz "https://archive.apache.org/dist/$f"
       echo "__SHA256__  druid.tgz" | sha256sum -c -
       mkdir dist && tar -xzf druid.tgz -C dist --strip-components=1
       d="${{targets.destdir}}/opt/druid"
