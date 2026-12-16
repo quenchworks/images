@@ -166,6 +166,15 @@ pipeline:
         echo "$p $v"
         [ "$(printf '%s\n%s\n' 8.1.11 "$v" | sort -V | head -1)" = 8.1.11 ] || { echo "$p $v is below 8.1.11"; exit 1; }
       done
+      # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
+      # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
+      # No --with-dependencies: it moves roadrunner off the binary build.conf pairs.
+      composer update --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader 'symfony/*'
+      php -r '$min=["5.4"=>"5.4.59","6.4"=>"6.4.53","7.4"=>"7.4.27","8.1"=>"8.1.15","8.2"=>"8.2.2"]; $bad=0;
+        foreach(json_decode(file_get_contents("composer.lock"),true)["packages"] as $p){ if(!in_array($p["name"],array_map(fn($n)=>"symfony/".$n,explode(" ","browser-kit cache dom-crawler error-handler expression-language form framework-bundle http-client http-foundation http-kernel mailer mime monolog-bridge psr-http-message-bridge routing security-bundle security-core security-http serializer validator")))) continue;
+          $v=ltrim($p["version"],"v"); $l=implode(".",array_slice(explode(".",$v),0,2));
+          if(isset($min[$l]) && version_compare($v,$min[$l],"<")){ fwrite(STDERR,$p["name"]." ".$v." below ".$min[$l]."\n"); $bad=1; } }
+        exit($bad);'
       # the RoadRunner binary must match what the PHP worker library speaks: the version composer
       # installed (spiral/roadrunner up to 5.1, roadrunner/roadrunner from 5.2) is the one built below
       # (5.1 resolves both packages; the one the root composer.json requires is the server line)
