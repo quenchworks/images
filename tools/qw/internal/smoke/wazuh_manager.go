@@ -22,7 +22,7 @@ func init() {
 	// The Wazuh manager on a read-only root, every tree it writes on tmpfs (seeded by the entrypoint), with a test
 	// CA, the indexer's CA and a connector pair staged and the indexer password in the environment: the resolver
 	// issues the listener and API pairs from the staged CA, all seven daemons run, the Server API serves the issued
-	// certificate (verified against the test CA) and logs in with the password it generated and reports its version, WAZUH_INDEXER_HOSTS replaces the indexer list, and the cluster key
+	// certificate (verified against the test CA, its authority key id the CA's own) and logs in with the password it generated and reports its version, WAZUH_INDEXER_HOSTS replaces the indexer list, and the cluster key
 	// is no longer the image's placeholder.
 	register("wazuh-manager", func(t *T) {
 		dir := t.TempDir()
@@ -30,7 +30,10 @@ func init() {
 		caKey, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		caTpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "smoke-ca"}, IsCA: true,
 			BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageCRLSign,
-			NotBefore: now.Add(-time.Hour), NotAfter: now.Add(48 * time.Hour)}
+			NotBefore: now.Add(-time.Hour), NotAfter: now.Add(48 * time.Hour),
+			// Not the SHA-1 of the key, as Go (and the resolver) would compute it: the issued pairs must carry
+			// this id as their authority key id, or OpenSSL clients cannot find their issuer.
+			SubjectKeyId: []byte("quench-smoke-ca-skid")}
 		caDER, err := x509.CreateCertificate(rand.Reader, caTpl, caTpl, &caKey.PublicKey, caKey)
 		if err != nil {
 			t.Fatalf("ca: %v", err)
@@ -118,6 +121,15 @@ func init() {
 		code, info := do("GET", "/", auth.Data.Token)
 		if code != 200 || (t.Want != "" && !strings.Contains(info, `"api_version": "`+t.Want+`"`)) {
 			t.Fatalf("GET /: %d %s (want api_version %s)", code, info, t.Want)
+		}
+		apid, _ := docker("exec", name, "cat", "/etc/wazuh-manager/certs/apid.pem")
+		blk, _ := pem.Decode([]byte(apid))
+		if blk == nil {
+			t.Fatalf("no certificate in /etc/wazuh-manager/certs/apid.pem")
+		}
+		leafCert, err := x509.ParseCertificate(blk.Bytes)
+		if err != nil || string(leafCert.AuthorityKeyId) != "quench-smoke-ca-skid" {
+			t.Fatalf("the API certificate's authority key id is %x, not the CA's subject key id (OpenSSL clients will reject it)", leafCert.AuthorityKeyId)
 		}
 		if conf, _ := docker("exec", name, "cat", "/etc/wazuh-manager/wazuh-manager.conf"); !strings.Contains(conf, "<host>https://indexer-a:9200</host>") ||
 			!strings.Contains(conf, "<host>https://indexer-b:9200</host>") || strings.Contains(conf, "127.0.0.1:9200") {

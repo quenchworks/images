@@ -53,6 +53,14 @@ pipeline:
       [ -d "$SP/pip" ] || { echo "FATAL: no pip in the bundled Python to drop (the layout moved)"; exit 1; }
       rm -rf "$SP"/pip "$SP"/pip-*.dist-info "$V"/framework/python/bin/pip*
 
+      # The resolver gives the pairs it issues an authority key id hashed from the CA's public key, not the CA's own
+      # subject key id. A CA whose id was made another way (Helm's genCA, many corporate CAs) then fails OpenSSL's
+      # chain lookup ("unable to get local issuer certificate"). Copy the CA's id when it has one.
+      R="$V/bin/wazuh-manager-resolve-credentials"
+      sed -i 's|x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.cert.public_key())|(x509.AuthorityKeyIdentifier.from_issuer_subject_key_identifier(ca.cert.extensions.get_extension_for_class(x509.SubjectKeyIdentifier).value) if any(e.oid == x509.ExtensionOID.SUBJECT_KEY_IDENTIFIER for e in ca.cert.extensions) else x509.AuthorityKeyIdentifier.from_issuer_public_key(ca.cert.public_key()))|' "$R"
+      [ "$(grep -c 'from_issuer_subject_key_identifier(ca.cert' "$R")" = 1 ] \
+        || { echo "FATAL: the resolver's issuing code moved; the authority key id patch did not apply"; exit 1; }
+
       # The deb ships one fixed cluster key in every copy, and the postinst replaces it with a random one. The image
       # carries a placeholder the entrypoint fills (WAZUH_MANAGER_CLUSTER_KEY, or a random key).
       sed -i -E 's|<key>[0-9a-f]{32}</key>|<key>__QUENCH_CLUSTER_KEY__</key>|' "$E/wazuh-manager.conf"
