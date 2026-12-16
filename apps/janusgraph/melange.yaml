@@ -1,0 +1,105 @@
+# Packages JanusGraph Server onto Wolfi from the release distribution: the OLAP, HBase, Bigtable and Solr jars left
+# out, every other finding swapped to a fixed release (see build.conf).
+package:
+  name: quench-janusgraph
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened JanusGraph Server, the distributed graph database, on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - openjdk-21-jre
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - unzip
+
+pipeline:
+  - runs: |
+      set -eu
+      curl -fsSL --retry 4 --retry-all-errors --connect-timeout 30 -o jg.zip \
+        "https://github.com/JanusGraph/janusgraph/releases/download/v${{package.version}}/janusgraph-${{package.version}}.zip"
+      echo "__SHA256__  jg.zip" | sha256sum -c -
+      unzip -q jg.zip && mv "janusgraph-${{package.version}}" dist
+      L=dist/lib
+      # left out: the OLAP graph computer (Spark, Hadoop), the HBase and Bigtable backends, the Solr index with its
+      # Jetty 10 / HTTP2 client, and logback (log4j-slf4j-impl is the binding). Each group must still be there.
+      for g in 'spark-*' 'hadoop-*' 'hbase-*' 'bigtable-*' 'solr-*' 'http2-*' 'jetty-*' 'logback-*' \
+               'janusgraph-solr-*' 'janusgraph-hbase-*' 'janusgraph-hadoop-*' 'janusgraph-bigtable-*'; do
+        n=$(find "$L" -maxdepth 1 -name "$g.jar" | wc -l)
+        [ "$n" -gt 0 ] || { echo "no $g.jar in the dist; re-audit the exclusions"; exit 1; }
+        find "$L" -maxdepth 1 -name "$g.jar" -delete
+      done
+      # swaps: group, artifact, version, sha256. Only where the bundled jar is older (a newer release keeps its own).
+      M=https://maven-central.storage-download.googleapis.com/maven2
+      atleast() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }
+      while read -r g a v s; do
+        [ -n "$g" ] || continue
+        # jline 2 is a separate line with no findings; only jline 3 is swapped
+        case "$a" in jline) old=$(find "$L" -maxdepth 1 -name 'jline-3.*.jar') ;; *) old=$(find "$L" -maxdepth 1 -regex ".*/$a-[0-9][^/]*\.jar") ;; esac
+        [ "$(echo "$old" | grep -c .)" = 1 ] || { echo "expected one $a jar, found: $old"; exit 1; }
+        have=${old##*/$a-}; have=${have%.jar}
+        atleast "$have" "$v" && continue
+        curl -fsSL --retry 4 --retry-all-errors -o "/tmp/$a-$v.jar" "$M/$(echo "$g" | tr . /)/$a/$v/$a-$v.jar"
+        echo "$s  /tmp/$a-$v.jar" | sha256sum -c -
+        rm "$old" && install -m644 "/tmp/$a-$v.jar" "$L/"
+        echo "swapped $a $have -> $v"
+      done <<'PINS'
+        org/apache/tinkerpop gremlin-shaded 3.8.3 d3fac01b04d29e671d4b8e5b3e80985d134aba577431f316fd252e7873582ae4
+        com/google/guava guava 33.7.2-jre b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c
+        io/opentelemetry opentelemetry-api 1.69.0 76624a516228d545eabcf8fdf337e893f5d138af7e98a467e764b1cde96e2a05
+        io/opentelemetry opentelemetry-context 1.69.0 33a8850a62b2e067b935cc0dfc0dc3d6c2285098af22acacb968ab6dfc1441aa
+        org/bouncycastle bcprov-jdk18on 1.87 12d2d3dd82a9ec15e92ec7c7943ee64f6097c6dc12c07e984f1693b77565b9aa
+        com/rabbitmq amqp-client 5.38.0 3ae93c541a6a79c200b0da3eaf3f5fb7da4ff0bc7fc4cab2623035d714f9bce8
+        org/apache/kerby kerby-asn1 2.1.2 aece8c08d4decff1bcf7cd06c9d43f30ec3bfc01ad8d57428443e9f037e06896
+        org/apache/kerby kerby-config 2.1.2 c46c030b082aa13d2e7ba3c837caf24d015e4fad675bb163c00d72672a5822da
+        org/apache/kerby kerby-pkix 2.1.2 cd165285f84a1baef1dca4a21a27ffe88b5ff35d86f83c81e06d45d752ecb844
+        org/apache/kerby kerby-util 2.1.2 05ff4b1c6864b2660e9451a22dd58010c2a29dd1b296c41d0c3a82078db9c4b9
+        org/apache/kerby kerb-core 2.1.2 7eca4bad352f15e9e0cb28636138ed41a917c640c25dfe178c5bbb3e9114ef9a
+        org/apache/kerby kerb-crypto 2.1.2 1acbbf33346c644535e19db9b1f0fd8fa043aab6ee1b73eeb0ad25b5c95dc6c8
+        org/apache/kerby kerb-util 2.1.2 b8c4ed7f1bac6aadadf0307b49f41e05dca5c61dbe2b1772df37e7225d9f08fe
+        at/yawk/lz4 lz4-java 1.16.0 512cb85a9a0bc75c3b59ae469dd31506505924b48531a0ed3e1ba271cb2aee1e
+        org/xerial/snappy snappy-java 1.1.10.12 1c03ce77b3f2e926c25a952612e372404d80bc88c6c8052bede964804fabd732
+        org/jline jline 3.30.17 32ca18a3b5c742bc8a7b42af61ad9b3320dab525361b793ea9e3cb361e292c1d
+      PINS
+      # the classpath upstream's janusgraph-server.sh builds (conf, janusgraph jars, the rest, each sorted), frozen
+      # into an argfile with the JVM flags of jvm-11.options that suit a container. Heap sizing is left to
+      # JAVA_TOOL_OPTIONS; the Hadoop kryoShimService property goes with the Hadoop jars.
+      cp=$({ echo conf; cd dist && find lib -maxdepth 1 -name 'janusgraph*.jar' | sort; find lib -maxdepth 1 -name '*.jar' ! -name 'janusgraph*' | sort; } | paste -sd: -)
+      cat > dist/java.args <<ARGS
+      -XX:+UseG1GC
+      -XX:SurvivorRatio=8
+      -XX:MaxTenuringThreshold=1
+      -XX:+UseTLAB
+      -XX:+ResizeTLAB
+      -Xss256k
+      -javaagent:lib/jamm-0.4.0.jar
+      -Dlog4j2.configurationFile=conf/log4j2-server.xml
+      -cp
+      $cp
+      ARGS
+      sed -i 's/^ *//' dist/java.args
+      test -f dist/lib/jamm-0.4.0.jar && test -f "dist/lib/janusgraph-server-${{package.version}}.jar"
+      # the image's default server config: the upstream one, also answering Gremlin over HTTP on the same port
+      sed 's/channel.WebSocketChannelizer/channel.WsAndHttpChannelizer/' dist/conf/gremlin-server/gremlin-server.yaml > dist/conf/janusgraph-server.yaml
+      grep -q WsAndHttpChannelizer dist/conf/janusgraph-server.yaml
+      d="${{targets.destdir}}/opt/janusgraph"
+      install -d "$d"
+      cp -a dist/lib dist/conf dist/scripts dist/java.args dist/LICENSE.txt dist/NOTICE.txt "$d/"
+      chmod -R a+rX "$d"
+
+test:
+  pipeline:
+    - runs: |
+        test -f /opt/janusgraph/java.args
+        test -f /opt/janusgraph/conf/janusgraph-server.yaml

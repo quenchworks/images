@@ -1,0 +1,63 @@
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-janusgraph@local
+
+accounts:
+  groups:
+    - groupname: nonroot
+      gid: 1001
+  users:
+    - username: nonroot
+      uid: 1001
+      gid: 1001
+      homedir: /home/nonroot
+  run-as: 1001
+
+# JanusGraph Server: Gremlin over WebSocket and HTTP on 8182. The default config
+# (conf/janusgraph-server.yaml) serves one in-memory graph named "graph"; mount another server YAML and
+# its graph .properties and pass the YAML path as the argument. Relative paths in those files resolve
+# against /opt/janusgraph. BerkeleyDB and Lucene keep their files where the properties say: point
+# storage.directory and index.*.directory at /var/lib/janusgraph. Logs go to the console.
+environment:
+  JAVA_HOME: /usr/lib/jvm/java-21-openjdk
+  HOME: /home/nonroot
+  LANG: C.UTF-8
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=60 -XX:+ExitOnOutOfMemoryError -Djava.io.tmpdir=/tmp"
+
+paths:
+  - path: /home/nonroot
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /var/lib/janusgraph
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+work-dir: /opt/janusgraph
+
+# openjdk-21-jre has no /usr/bin/java symlink, so the path is the JDK's own.
+entrypoint:
+  command: /usr/lib/jvm/java-21-openjdk/bin/java @/opt/janusgraph/java.args org.janusgraph.graphdb.server.JanusGraphServer
+cmd: conf/janusgraph-server.yaml
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-janusgraph"
+  org.opencontainers.image.licenses: "Apache-2.0"
