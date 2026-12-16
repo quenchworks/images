@@ -247,6 +247,7 @@ var table = map[string]check{
 	"reposilite":                        {src: ghRel("dzikoysk/reposilite"), n: 1, f: filter{keep: numDots}},
 	"kellnr":                            {src: ghRel("kellnr/kellnr"), n: 1, f: filter{keep: numDots}},
 	"druid":                             {src: scrapeSrc("https://downloads.apache.org/druid/", `href="(\d+\.\d+\.\d+)/"`), n: 1},
+	"apicurio-registry":                 {src: ghRel("Apicurio/apicurio-registry"), n: 1, f: filter{keep: numDots}},
 	"wekan":                             {src: ghRel("wekan/wekan"), n: 1},
 	"gotosocial":                        {src: codebergRel("superseriousbusiness/gotosocial"), n: 1},
 	"wstunnel":                          {src: ghRel("erebe/wstunnel"), n: 1},

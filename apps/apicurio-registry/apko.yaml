@@ -1,0 +1,55 @@
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-apicurio-registry@local
+
+accounts:
+  groups:
+    - groupname: nonroot
+      gid: 1001
+  users:
+    - username: nonroot
+      uid: 1001
+      gid: 1001
+      homedir: /home/nonroot
+  run-as: 1001
+
+# Apicurio Registry on 8080: the REST API (/apis/registry/v3) and the Confluent-compatible API (/apis/ccompat/v7);
+# health (/health/ready) and metrics on the management port 9000. Storage defaults to an in-memory H2 database; APICURIO_STORAGE_SQL_KIND=postgresql with
+# APICURIO_DATASOURCE_URL / _USERNAME / _PASSWORD selects PostgreSQL. Logs go to the console.
+environment:
+  JAVA_HOME: /usr/lib/jvm/java-21-openjdk
+  HOME: /home/nonroot
+  LANG: C.UTF-8
+  JAVA_TOOL_OPTIONS: "-XX:MaxRAMPercentage=70 -Djava.io.tmpdir=/tmp"
+
+paths:
+  - path: /home/nonroot
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+work-dir: /home/nonroot
+
+# openjdk-21-jre has no /usr/bin/java symlink, so the path is the JDK's own.
+entrypoint:
+  command: /usr/lib/jvm/java-21-openjdk/bin/java -jar /usr/lib/apicurio-registry/quarkus-run.jar
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-apicurio-registry"
+  org.opencontainers.image.licenses: "Apache-2.0"
