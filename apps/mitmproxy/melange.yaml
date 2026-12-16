@@ -3,8 +3,8 @@
 # Native parts are rebuilt rather than taken from PyPI wheels:
 # - cryptography, pyOpenSSL, bcrypt and argon2-cffi come from Wolfi (system site-packages): the
 #   cryptography wheel statically bundles its own OpenSSL, which no scanner sees.
-# - aioquic is built from source against Wolfi's OpenSSL 4 for the same reason (its wheel's
-#   _crypto module carries a static OpenSSL).
+# - aioquic is built from source: up to 1.2 against Wolfi's OpenSSL 4 for the same reason (its wheel's
+#   _crypto module carries a static OpenSSL); 1.9 does its crypto through cryptography instead.
 # - mitmproxy_rs (Rust) is built from its tag with cargo auditable, with the hickory DNS crates
 #   raised to 0.26.2: the 0.12.15 wheel embeds hickory-resolver 0.26.1 (GHSA-5j98-2g5x-46v6,
 #   GHSA-6w6g-hm98-mhgm HIGH, GHSA-6f2x-v7q7-m7m5) and no crate list, so the scan passed it.
@@ -69,11 +69,13 @@ pipeline:
       printf '#!/bin/sh\ncase "$1" in build|rustc) exec /usr/bin/cargo auditable "$@";; esac\nexec /usr/bin/cargo "$@"\n' > "$CW/cargo"
       chmod +x "$CW/cargo"
 
-      # mitmproxy_rs from its tag, the hickory family moved together to 0.26.2
+      # mitmproxy_rs from its tag, the hickory family at 0.26.2 or newer
       (
         cd mitmproxy_rs-__RS__
+        # a floor, not a pin: a newer mitmproxy_rs locks newer hickory, and --precise would downgrade it
         for p in hickory-proto hickory-net hickory-resolver hickory-server; do
-          cargo update -p "$p" --precise 0.26.2
+          have=$(awk -v n="$p" '$0=="name = \""n"\"" {getline; gsub(/[^0-9.]/,""); print; exit}' Cargo.lock)
+          [ -z "$have" ] || [ "$(printf '%s\n' 0.26.2 "$have" | sort -V | head -1)" = 0.26.2 ] || cargo update -p "$p" --precise 0.26.2
         done
         PATH="$CW:$PATH" maturin build --release --locked -m mitmproxy-rs/Cargo.toml -i "$V/bin/python" --out /tmp/wheels
       )
@@ -89,7 +91,14 @@ pipeline:
       for m in cryptography OpenSSL bcrypt argon2; do
         test ! -e "$SITE/$m" || { echo "$m installed into the venv instead of from Wolfi"; exit 1; }
       done
-      readelf -d "$SITE"/aioquic/_crypto*.so | grep -q 'NEEDED.*libcrypto.so.4' || { echo "aioquic does not link Wolfi's libcrypto"; exit 1; }
+      # aioquic up to 1.2 has a _crypto extension that must link Wolfi's OpenSSL; 1.9 dropped it for cryptography
+      # (from Wolfi, checked above), so then no aioquic extension may link OpenSSL at all
+      if ls "$SITE"/aioquic/_crypto*.so >/dev/null 2>&1; then
+        readelf -d "$SITE"/aioquic/_crypto*.so | grep -q 'NEEDED.*libcrypto.so.4' || { echo "aioquic does not link Wolfi's libcrypto"; exit 1; }
+      elif readelf -d "$SITE"/aioquic/*.so | grep -q 'NEEDED.*lib\(ssl\|crypto\)'; then
+        echo "an aioquic extension links OpenSSL"; exit 1
+      fi
+      test ! -d "$SITE/aioquic.libs" || { echo "aioquic came from a wheel with bundled libraries"; exit 1; }
       "$V/bin/python" -c "import tornado; assert tornado.version == '6.6.1', tornado.version"
       # the rebuilt extension carries its crate list and the fixed hickory
       ext="$(ls "$SITE"/mitmproxy_rs/*.so)"
