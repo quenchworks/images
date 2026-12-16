@@ -118,6 +118,14 @@ pipeline:
         --no-audit --no-progress --no-interaction --ignore-platform-reqs \
         guzzlehttp/guzzle symfony/mime symfony/http-foundation symfony/routing symfony/serializer symfony/filesystem twig/twig \
         symfony/http-kernel symfony/mailer twig/html-extra
+      # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
+      # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
+      composer update -d "$src" --no-dev --no-interaction --no-progress --no-scripts --with-dependencies --no-audit --ignore-platform-reqs 'symfony/*'
+      src="$src" php -r '$min=["5.4"=>"5.4.59","6.4"=>"6.4.53","7.4"=>"7.4.27","8.1"=>"8.1.15","8.2"=>"8.2.2"]; $bad=0;
+        foreach(json_decode(file_get_contents(getenv("src")."/composer.lock"),true)["packages"] as $p){ if(!in_array($p["name"],array_map(fn($n)=>"symfony/".$n,explode(" ","browser-kit cache dom-crawler error-handler expression-language form framework-bundle http-client http-foundation http-kernel mailer mime monolog-bridge psr-http-message-bridge routing security-bundle security-core security-http serializer validator")))) continue;
+          $v=ltrim($p["version"],"v"); $l=implode(".",array_slice(explode(".",$v),0,2));
+          if(isset($min[$l]) && version_compare($v,$min[$l],"<")){ fwrite(STDERR,$p["name"]." ".$v." below ".$min[$l]."\n"); $bad=1; } }
+        exit($bad);'
       # symfony/mime 7.4.19 (CVE-2026-45070, fixed 7.4.22) is the same stale-lock case, and so are
       # http-foundation, routing, serializer 7.4.21 and filesystem 7.4.11 (2026-11-05 Symfony release, fixed 7.4.23).
       # twig/twig 3.30.0: five sandbox __toString bypasses (CVE-2026-133763..133767), fixed in 3.31.1.
