@@ -65,6 +65,7 @@ environment:
       - python3
       - nodejs-22               # build-time only: the image ships compiled assets, not node
       - yarn
+      - corepack                # 19.7+ pins yarn 4 (packageManager, sha512-checked by corepack)
 
 pipeline:
   - uses: fetch
@@ -197,7 +198,16 @@ pipeline:
       # the example lists EE databases (geo, embedding) that CE refuses at boot; the compile needs only main
       printf 'production:\n  main:\n    adapter: postgresql\n    encoding: unicode\n    database: gitlabhq_production\n    host: localhost\n' > config/database.yml
       cp config/resque.yml.example config/resque.yml
-      yarn install --frozen-lockfile --non-interactive
+      if grep -q '"packageManager": *"yarn@4' package.json; then
+        # 19.7 moved to Yarn 4: corepack fetches the exact release package.json pins and checks its sha512
+        # (the asset compile below runs yarn too, so the shim stays on PATH for the whole step)
+        export COREPACK_ENABLE_DOWNLOAD_PROMPT=0 PATH="$HOME/bin:$PATH"
+        install -d "$HOME/bin" && corepack enable --install-directory "$HOME/bin" yarn
+        case "$(yarn --version)" in 4.*) ;; *) echo "corepack gave yarn $(yarn --version)"; exit 1 ;; esac
+        yarn install --immutable
+      else
+        yarn install --frozen-lockfile --non-interactive
+      fi
       export RAILS_ENV=production NODE_ENV=production USE_DB=false SKIP_STORAGE_VALIDATION=true CI=true
       bundle exec rake gitlab:assets:compile
       test -d public/assets
@@ -211,7 +221,7 @@ pipeline:
       # not part of what runs: build and dev trees, and lockfiles the scanner would read as installed (the frontend is
       # compiled into public/assets; the path gems' own dev lockfiles; workhorse ships as its own image; doc/ stays:
       # the help pages read it)
-      rm -rf node_modules tmp/cache spec qa ee workhorse storybook rubocop danger
+      rm -rf node_modules .yarn tmp/cache spec qa ee workhorse storybook rubocop danger
       rm -f yarn.lock package.json Pipfile Pipfile.lock Gemfile.next Gemfile.next.lock
       # the recipe's own files share the workspace with the source tree
       rm -f build.conf apko.yaml melange.yaml test.sh vex.openvex.json devise-4.9.4-security.patch ./*.rendered.yaml
