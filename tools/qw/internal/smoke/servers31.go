@@ -58,7 +58,7 @@ current-context: s
 		const b = "http://127.0.0.1:8099"
 		u := t.User("1001")
 		name := t.Name("")
-		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp", "--tmpfs", "/var/www/html/images:mode=1777", "-e", "MW_CONFIG_FILE=/tmp/mw/LocalSettings.php", "-p", "127.0.0.1:8099:8080"})
+		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp", "--tmpfs", "/var/www/html/images:mode=1777", "--tmpfs", "/var/www/html/cache:mode=1777", "-e", "MW_CONFIG_FILE=/tmp/mw/LocalSettings.php", "-p", "127.0.0.1:8099:8080"})
 		t.waitFor(30, time.Second, name, "nginx never answered", func() bool { c, _ := Get(b + "/index.php"); return c != 0 })
 		if out, err := docker("exec", name, "sh", "-c", `mkdir -p /tmp/mw /tmp/mwdata && cd /var/www/html && \
 php maintenance/run.php install --confpath=/tmp/mw --dbtype=sqlite --dbpath=/tmp/mwdata \

@@ -107,11 +107,13 @@ pipeline:
   # over would leave new classes unloadable. Only packages a line actually ships
   # are floated; composer refuses the update if the set is incoherent with the
   # rest of the lock, and never floats anything not named here.
-  #   guzzlehttp/guzzle 7.15.2: CVE-2026-69246 (HIGH), -69245, -67339, -67353,
-  #     -67354, -67355. 7.15.2 needs promises >=2.5.1 and psr7 >=2.13, so those
-  #     float with it (the newest 2.x of each).
-  #   web-auth/webauthn-lib 5.3.5: GHSA-gq4g-fpc9-vjfq; the lowest fix, because
-  #     5.3.9 would also drag cbor-php and cose-lib forward.
+  #   guzzlehttp/guzzle 7.17.4: Packagist PKSA-3vmw-783p-b41f (<7.17.4), -qbjw-g7cw-56zd (<7.17.1),
+  #     -3rbx-zm6m-g9fw (<7.16.5), -ts7w-qjfc-3p2g and -w3q2-571g-f8mk (<7.16.3), on top of the 7.15.2
+  #     CVEs (CVE-2026-69246 HIGH, -69245, -67339, -67353..67355). 7.17.4 needs psr7 ^2.13.7 and
+  #     promises ^2.6.2, so those float with it; psr7 2.13.7 also clears PKSA-hrz5-55gq-w5ft (<2.13.4).
+  #   web-auth/webauthn-lib 5.3.13: Packagist PKSA-3yvx-trwt-wx7f (<5.3.13, 2026-11-17), on top of
+  #     GHSA-gq4g-fpc9-vjfq (5.3.5). 5.3.13 needs cbor-php ^3.4 and cose-lib ^4.8, which are not root
+  #     requirements: --with-dependencies lets composer raise the named packages' own dependencies.
   #   symfony/yaml 5.4.56 / 6.4.50 / 7.4.23, per line: CVE-2026-109413, then CVE-2026-123792.
   #   symfony/serializer 7.4.24: CVE-2026-133752, -133761 (2026-11-26). Before that 7.4.23 (2026-11-05 Symfony release; REL1_46 already pins it, 1.46.2
   #     shipped 7.4.10). Only 1.46 lists it, and the loop skips names a line does not have.
@@ -120,7 +122,7 @@ pipeline:
       set -eu
       cd "${{targets.destdir}}/var/www/html/vendor"
       export COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_NO_INTERACTION=1 COMPOSER_HOME=/tmp/composer-home
-      want="guzzlehttp/guzzle:7.15.2 guzzlehttp/psr7:2.13.1 guzzlehttp/promises:2.5.3 web-auth/webauthn-lib:5.3.5 symfony/serializer:7.4.24"
+      want="guzzlehttp/guzzle:7.17.4 guzzlehttp/psr7:2.13.7 guzzlehttp/promises:2.6.2 web-auth/webauthn-lib:5.3.13 symfony/serializer:7.4.24"
       # symfony/yaml CVE-2026-109413 / -123792 are fixed per major (5.4.56, 6.4.50, 7.4.23) and
       # each line pins its own major exactly (1.43 on 5.4, 1.45 on 6.4, 1.46 on 7.4).
       case "$(sed -n -E 's/.*"symfony\/yaml": "([0-9]+)\..*/\1/p' composer.json)" in
@@ -142,7 +144,7 @@ pipeline:
       echo "vendor behind core: ${lag:-none}"
       for spec in $lag; do specs="$specs $spec"; names="$names ${spec%%:*}"; done
       composer require --no-update --no-plugins --no-scripts $specs
-      composer update --no-plugins --no-scripts --no-dev --optimize-autoloader $names
+      composer update --with-dependencies --no-plugins --no-scripts --no-dev --optimize-autoloader $names
       # Assert what the scanner will read: every floated package is at or above
       # its floor in installed.json, the file the autoloader was built from.
       for spec in $specs; do
