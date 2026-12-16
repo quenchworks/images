@@ -1,0 +1,61 @@
+# Kellnr from the release tag: the UI (ui/, npm ci from its lockfile) into crates/embedded-resources/static,
+# then the kellnr binary with cargo auditable against Wolfi's OpenSSL (--no-default-features drops vendored-openssl).
+package:
+  name: quench-kellnr
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Kellnr (Rust crate registry), built from source on Wolfi"
+  copyright:
+    - license: MIT OR Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - nodejs-26
+      - npm
+      - openssl-dev
+      - pkgconf
+      - rust-1.100    # edition 2024
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/kellnr/kellnr/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - name: Build the UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" CI=true
+      cd ui
+      npm ci --no-audit --no-fund
+      npm run build
+      cd ..
+      mkdir -p crates/embedded-resources/static
+      rm -rf crates/embedded-resources/static/*
+      cp -r ui/dist/* crates/embedded-resources/static/
+      test -f crates/embedded-resources/static/index.html
+  - name: Build kellnr (cargo auditable)
+    runs: |
+      set -eu
+      export CARGO_HOME="$(mktemp -d)"
+      # the UI and API report this; unset, Kellnr says 0.0.0-unknown (upstream CI sets it the same way)
+      export KELLNR_COMPTIME__VERSION=${{package.version}}
+      grep -q '^version = "${{package.version}}"$' Cargo.toml
+      cargo auditable build --release --locked --no-default-features -p kellnr
+      install -Dm755 target/release/kellnr "${{targets.destdir}}/usr/bin/kellnr"
+      readelf -S "${{targets.destdir}}/usr/bin/kellnr" | grep -q '\.dep-v0'
+      readelf -d "${{targets.destdir}}/usr/bin/kellnr" | grep -q 'libssl'
+      # the UI is embedded: the binary carries the built index.html's asset names
+      a="$(grep -o 'assets/index-[A-Za-z0-9_-]*\.js' crates/embedded-resources/static/index.html | head -1)"
+      [ -n "$a" ] && grep -aqF "$a" "${{targets.destdir}}/usr/bin/kellnr"

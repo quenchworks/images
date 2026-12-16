@@ -245,6 +245,7 @@ var table = map[string]check{
 	"verdaccio":                         {src: npmPkg("verdaccio"), n: 1, f: filter{keep: noDash}},
 	"pypiserver":                        {src: pypiPkg("pypiserver"), n: 1, f: filter{keep: numDots}},
 	"reposilite":                        {src: ghRel("dzikoysk/reposilite"), n: 1, f: filter{keep: numDots}},
+	"kellnr":                            {src: ghRel("kellnr/kellnr"), n: 1, f: filter{keep: numDots}},
 	"wekan":                             {src: ghRel("wekan/wekan"), n: 1},
 	"gotosocial":                        {src: codebergRel("superseriousbusiness/gotosocial"), n: 1},
 	"wstunnel":                          {src: ghRel("erebe/wstunnel"), n: 1},
