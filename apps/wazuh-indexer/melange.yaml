@@ -1,0 +1,247 @@
+# Packages the Wazuh 5 indexer onto Wolfi from the official .deb: OpenSearch 3.6 with Wazuh's plugins and its
+# analysis engine, on the hardened openjdk-21-jre (the bundled JDK is dropped). Every flagged jar is moved to a
+# fixed release; see build.conf for the three that need more than a jar swap.
+package:
+  name: quench-wazuh-indexer
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Wazuh indexer (OpenSearch with the Wazuh plugins and engine) on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - openjdk-21-jre
+      - bash                 # bin/opensearch and the engine's run_engine.sh are bash
+      - busybox
+      - libstdc++            # the engine; its bundled copy is removed
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - binutils             # ar, to open the .deb
+      - ca-certificates-bundle
+      - curl
+      - maven-3.9            # relocates httpclient5 into the notifications plugin (see below)
+      - openjdk-21-default-jdk
+      - unzip
+      - zip
+
+pipeline:
+  - runs: |
+      set -euo pipefail
+      case "$(uname -m)" in
+        x86_64)  da=amd64; sha=__SHA_AMD__ ;;
+        aarch64) da=arm64; sha=__SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      curl -fsSL --retry 4 --retry-all-errors --connect-timeout 30 -o wi.deb \
+        "https://packages.wazuh.com/production/5.x/apt/pool/main/w/wazuh-indexer/wazuh-indexer_${{package.version}}_${da}.deb"
+      echo "${sha}  wi.deb" | sha256sum -c -
+      mkdir -p deb root && (cd deb && ar x ../wi.deb) && tar -xf deb/data.tar.* -C root
+      H="$PWD/root/usr/share/wazuh-indexer"
+      rm -rf "$H/jdk"
+      M=https://maven-central.storage-download.googleapis.com/maven2
+      fetch() { # <group path> <artifact> <version><classifier> <sha256> -> /tmp/j/<file>
+        mkdir -p /tmp/j; local f="$2-$3.jar" v="${3%%-linux*}"; v="${v%%-osx*}"; v="${v%%-windows*}"
+        [ -f "/tmp/j/$f" ] || curl -fsSL --retry 4 --retry-all-errors -o "/tmp/j/$f" "$M/$1/$2/$v/$f"
+        echo "$4  /tmp/j/$f" | sha256sum -c - >/dev/null
+      }
+      atleast() { [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -1)" = "$2" ]; }
+
+      # (1) plain swaps, as floors: every copy of the artifact anywhere in the tree that is older than the pin is
+      # replaced; one that is already newer stays. An artifact with no copy at all fails the build (the dist moved).
+      while read -r g a v s c; do
+        [ -n "$g" ] || continue
+        c="${c:-}"; fetch "$g" "$a" "$v$c" "$s"
+        n=0; k=0
+        while IFS= read -r old; do
+          have="${old##*/$a-}"; have="${have%$c.jar}"
+          if atleast "$have" "$v"; then k=$((k+1)); continue; fi
+          rm "$old" && install -m644 "/tmp/j/$a-$v$c.jar" "$(dirname "$old")/"; n=$((n+1))
+        done < <(find "$H" -name "$a-*$c.jar" | grep -E "/$a-[0-9][0-9.]*(\.Final|-jre)?$c\.jar$" || true)
+        [ $((n+k)) -gt 0 ] || { echo "FATAL: no $a$c jar in the dist"; exit 1; }
+        echo "  $a$c -> $v ($n replaced, $k kept)"
+      done <<'PINS'
+        io/netty netty-buffer 4.2.17.Final 0d249178ec0204b35a6ad3e5ac8a6c2ecb3eb496c6cdae40b8eca4fa3cb6a0c7
+        io/netty netty-codec 4.2.17.Final ac76f972446a2f72818441f746d0e73c58519a4687bf680d2b687d7dc5e28e2e
+        io/netty netty-codec-base 4.2.17.Final 3b92bc3b7d231fa6f4889b2b9281cae6b634428b8121fb1b9b5fccba1543d352
+        io/netty netty-codec-classes-quic 4.2.17.Final 542e718fdd8fa4f6d57bef9f91a5fa01200940cb8b381fd4c21fb5c170276c71
+        io/netty netty-codec-compression 4.2.17.Final 425b287a1f36986a5c8edd76379a49decdf99d284f3454f3fa607a073bfb2c18
+        io/netty netty-codec-http 4.2.17.Final a5bde91ac82ab90579df6559c0bd7ea6ae37460e3f18116ab4122194283b3669
+        io/netty netty-codec-http2 4.2.17.Final 450af97424cf58d2d72ad4d476d9e290f2fdf69fa181c289a6e6dd176bb86a7b
+        io/netty netty-codec-http3 4.2.17.Final 9fcf9873e31b2899c407b42d320aaf6afeb69807e63d9a865c391b4339fa24c7
+        io/netty netty-codec-marshalling 4.2.17.Final ee5ffed638da6b7e2b4567559bd5f78b18f635cdaa4f3b6d23aa27ccf6cb57c2
+        io/netty netty-codec-protobuf 4.2.17.Final 44b2fcc4bc1d6c01edafe6ae6c8a7de7c3c5bad59697a93b6b879a45a78a5387
+        io/netty netty-common 4.2.17.Final 502aae2a6680e9bca3558a3fa098f06dc4d87340b8b714e925a6d690871c092a
+        io/netty netty-handler 4.2.17.Final 4df11c7520b556c5e2c84b939182699d48fcbb09e97a6bb5e1c0b6835227d126
+        io/netty netty-resolver 4.2.17.Final 7a4b599b9c0c29a505d3b7311f142df883fb27d0f67495a7cbaf533b0e456623
+        io/netty netty-transport 4.2.17.Final d2409ce3a735cbab4188d0ea5d82abed823a6a07a8389f49af4a9e1243a562bc
+        io/netty netty-transport-native-unix-common 4.2.17.Final e01aa467b9104de54a57c08c290f70b22e53ec97cf5583c87c112170ef5832cc
+        io/netty netty-codec-native-quic 4.2.17.Final cf81b35ddcd712b3e6470962459e3b0be5bef45628c9aeac029ba26de574ce8a
+        io/netty netty-codec-native-quic 4.2.17.Final 350ba4c87cb8d2066d895f511605e1479da2c25e2bf5c2cf5dcb4cd34fcaae75 -linux-aarch_64
+        io/netty netty-codec-native-quic 4.2.17.Final 9225b069850e2238126359b6d3ad00df1c8c528ce5123682b8090c09ec37bdbf -linux-x86_64
+        io/netty netty-codec-native-quic 4.2.17.Final a6b5bee555259e6b955ecc45f0425a000332d35d545a9a97e5730f0e939c0065 -osx-aarch_64
+        io/netty netty-codec-native-quic 4.2.17.Final d8c48589adfafd798d1c4b3996d9b19dc7bd9f1785524b821388e2db73a52dd2 -osx-x86_64
+        io/netty netty-codec-native-quic 4.2.17.Final 1540888c76d55eff98899d7f1cd109fddda137992e170ee4096871886e15f4b8 -windows-x86_64
+        com/fasterxml/jackson/core jackson-core 2.21.7 8c5623b98f32d5f7e1287ff61ed50e08ab7b11381e991fff89327faabba42261
+        com/fasterxml/jackson/core jackson-databind 2.21.7 1290c2795e93e8a6861a6c4d9ff0d844d32f5ea178362cb2721edf5561e828b1
+        org/bouncycastle bc-fips 2.1.3 f55fc476ede820d5c03fe87e6ced5bb0095e1dc30b387445846a3ff0274f8c0e
+        org/apache/logging/log4j log4j-api 2.25.5 64777f73ea0b3104c04eb82befbdccc30a425a19e83ad06cb2f93aa303511863
+        org/apache/logging/log4j log4j-core 2.25.5 050c4f85deb48b055e9c041ac39043fbb79ce477841a11a1eb2969c86c6a0072
+        org/apache/httpcomponents/client5 httpclient5 5.6.3 80712ff129210d7c73d9fcc1195cbee5c3c34744965c7a05ea107b3648922f18
+        org/apache/httpcomponents/core5 httpcore5 5.4.3 18bfbbabb478dfb67f31aeaf428c387f3c3df654582e1309f708ee1f3086830a
+        org/apache/httpcomponents/core5 httpcore5-h2 5.4.3 c7db7026b8e2dea39132b04a6069f6671e2858309b20a146ec5c7dd6ed73a0b6
+        com/google/guava guava 33.7.2-jre b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c
+        com/google/guava failureaccess 1.0.3 cbfc3906b19b8f55dd7cfd6dfe0aa4532e834250d7f080bd8d211a3e246b59cb
+        at/yawk/lz4 lz4-java 1.16.0 512cb85a9a0bc75c3b59ae469dd31506505924b48531a0ed3e1ba271cb2aee1e
+        org/xerial/snappy snappy-java 1.1.10.12 1c03ce77b3f2e926c25a952612e372404d80bc88c6c8052bede964804fabd732
+        org/json json 20260814 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe
+        org/jsoup jsoup 1.23.2 e9d8c856856680427f096d156f02a414289985c930998fcb519ce5be39b42003
+      PINS
+
+      # (2) security-analytics-commons bundles, unrelocated, the netty 4.1.132 family (for the AWS SDK's netty client,
+      # no native libraries) and jackson 2.17.1. Replace both class trees with netty 4.1.137 and jackson 2.21.7, the
+      # line of the plugin's standalone jackson-core. A class of the old set that the new set lacks must not be
+      # referenced from outside its own library (14 at 5.0.0: anonymous and deprecated inner classes).
+      sac="$(find "$H/plugins" -name 'security-analytics-commons-*.jar')"
+      [ "$(echo "$sac" | grep -c .)" = 1 ] || { echo "FATAL: expected one security-analytics-commons jar: $sac"; exit 1; }
+      while read -r g a v s; do fetch "$g" "$a" "$v" "$s"; done <<'SAC'
+        io/netty netty-buffer 4.1.137.Final f474b14c7734f15e0540394cb6f39d67777b7581a42919e4ac89d253d4efd929
+        io/netty netty-codec 4.1.137.Final 9987b6a660b0a6b1f0d791485dae33180b3d1c63687c006fe6d3fd025e9e3798
+        io/netty netty-codec-http 4.1.137.Final 0535bb5a736472bef5c948d15eb273c4ab9f796656fc7c5d6b982ad92bddbd49
+        io/netty netty-codec-http2 4.1.137.Final 576ddcfb51b78e86f145c9a52b60e500b1a1d5a257cafec8aa5416ffba044b49
+        io/netty netty-common 4.1.137.Final d31926b01adcc07af86f5e27b81b6d6c115df17d366e835d1fc3f5a1924e7e52
+        io/netty netty-handler 4.1.137.Final d0e4c6ee4779f59f6ab2fb5d388e4f57147c82270164b37945764bb9bda96a44
+        io/netty netty-resolver 4.1.137.Final b4cf2aeedd9fc7c8c439bbfe574f63cfe5b83392e88bbc07ca0e8424b7cff955
+        io/netty netty-transport 4.1.137.Final 6251adc2a2921572382732a2db188d4f4f2251fd6ebb49c5d44bbf33d6bfb1a7
+        io/netty netty-transport-classes-epoll 4.1.137.Final 55049554b799dc8e53bf234fffa36e001f7b5b65c32994b9bd59fc6356f1c52f
+        io/netty netty-transport-native-unix-common 4.1.137.Final 8056e7637f9948f953314894cf995ab664711b66c73c4cd5b593ae84f0b1048c
+        com/fasterxml/jackson/core jackson-databind 2.21.7 1290c2795e93e8a6861a6c4d9ff0d844d32f5ea178362cb2721edf5561e828b1
+        com/fasterxml/jackson/core jackson-annotations 2.21 53ca085f4a150f703f49e1aabd935bd03b43e1ea3d55d135438292af22cef56b
+        com/fasterxml/jackson/module jackson-module-afterburner 2.21.7 2db17e59207e8bff25d8c96b185373cdf03d5a010af1d401cae665ffc11f7020
+        com/fasterxml/jackson/datatype jackson-datatype-jsr310 2.21.7 5989b937f0aa5b6407e7a061077c9bfcac0590dc0a32e54b2fac6a3e2d49e812
+      SAC
+      unzip -p "$sac" META-INF/maven/com.fasterxml.jackson.core/jackson-databind/pom.properties | grep -qx 'version=2.17.1' \
+        || { echo "FATAL: security-analytics-commons no longer bundles jackson-databind 2.17.1; re-triage block (2)"; exit 1; }
+      x=/tmp/sac && mkdir -p $x && (cd $x && unzip -q "$sac")
+      trees="io/netty com/fasterxml/jackson/databind com/fasterxml/jackson/annotation com/fasterxml/jackson/module/afterburner com/fasterxml/jackson/datatype/jsr310"
+      (cd $x && for t in $trees; do find $t -name '*.class'; done | sort > /tmp/sac.before
+       for t in $trees; do rm -r $t; done
+       rm -r META-INF/maven/io.netty META-INF/maven/com.fasterxml.jackson.core/jackson-databind META-INF/maven/com.fasterxml.jackson.core/jackson-annotations \
+             META-INF/maven/com.fasterxml.jackson.module/jackson-module-afterburner META-INF/maven/com.fasterxml.jackson.datatype/jackson-datatype-jsr310 \
+             META-INF/io.netty.versions.properties
+       for j in /tmp/j/netty-*-4.1.137.Final.jar /tmp/j/jackson-databind-2.21.7.jar /tmp/j/jackson-annotations-2.21.jar \
+                /tmp/j/jackson-module-afterburner-2.21.7.jar /tmp/j/jackson-datatype-jsr310-2.21.7.jar; do
+         unzip -q -o "$j" 'io/netty/*' 'com/fasterxml/*' 'META-INF/maven/*' -x '*module-info.class' 2>/dev/null || [ $? = 11 ]
+       done
+       for t in $trees; do find $t -name '*.class'; done | sort > /tmp/sac.after
+       comm -23 /tmp/sac.before /tmp/sac.after | sed 's/\.class$//' > /tmp/sac.gone
+       # every class outside the two swapped libraries, in one blob; a class name is a plain UTF-8 run in it
+       find . -name '*.class' ! -path './io/netty/*' ! -path './com/fasterxml/jackson/*' -exec cat {} + > /tmp/sac.blob
+       [ -s /tmp/sac.blob ] || { echo "FATAL: no class outside netty and jackson to check"; exit 1; }
+       # control: the AWS SDK's netty client does reference netty, so the search must see that
+       grep -qaF 'io/netty/channel/EventLoopGroup' /tmp/sac.blob || { echo "FATAL: the reference check cannot see a known reference"; exit 1; }
+       while read -r c; do
+         rc=0; grep -qaF -- "$c" /tmp/sac.blob || rc=$?
+         [ "$rc" = 1 ] || { echo "FATAL: $c is gone from the new set and still referenced (grep rc=$rc)"; exit 1; }
+       done < /tmp/sac.gone
+       echo "  security-analytics-commons: $(wc -l < /tmp/sac.before) classes replaced, $(wc -l < /tmp/sac.gone) without successor, unreferenced"
+       rm "$sac" && zip -qr -X "$sac" META-INF/MANIFEST.MF && zip -qr -X "$sac" . -x META-INF/MANIFEST.MF)
+
+      # (3) the notifications core SPI relocates httpclient5 5.6 / httpcore5 5.4 under its own prefix (slf4j stays
+      # unrelocated), so its copy is rebuilt with maven-shade from 5.6.3 / 5.4.3 and overlaid in place.
+      ncs="$(find "$H/plugins" -name 'wazuh-indexer-notifications-core-spi-*.jar')"
+      [ "$(echo "$ncs" | grep -c .)" = 1 ] || { echo "FATAL: expected one notifications-core-spi jar: $ncs"; exit 1; }
+      R=org/opensearch/notifications/core/repackage/org/apache/hc
+      grep -q " $R/client5/" <<< "$(unzip -l "$ncs")" || { echo "FATAL: the SPI no longer relocates httpclient5 under $R; re-triage block (3)"; exit 1; }
+      mkdir -p /tmp/hc && cat > /tmp/hc/pom.xml <<'POM'
+      <project xmlns="http://maven.apache.org/POM/4.0.0">
+        <modelVersion>4.0.0</modelVersion>
+        <groupId>quench</groupId><artifactId>hc</artifactId><version>1</version>
+        <dependencies>
+          <dependency><groupId>org.apache.httpcomponents.client5</groupId><artifactId>httpclient5</artifactId><version>5.6.3</version></dependency>
+          <dependency><groupId>org.apache.httpcomponents.core5</groupId><artifactId>httpcore5</artifactId><version>5.4.3</version></dependency>
+        </dependencies>
+        <build><plugins><plugin>
+          <groupId>org.apache.maven.plugins</groupId><artifactId>maven-shade-plugin</artifactId><version>3.6.2</version>
+          <configuration>
+            <createDependencyReducedPom>false</createDependencyReducedPom>
+            <artifactSet><includes><include>org.apache.httpcomponents.client5:httpclient5</include><include>org.apache.httpcomponents.core5:httpcore5</include></includes></artifactSet>
+            <filters><filter><artifact>*:*</artifact><excludes><exclude>module-info.class</exclude><exclude>META-INF/versions/**</exclude></excludes></filter></filters>
+            <relocations><relocation><pattern>org.apache.hc</pattern><shadedPattern>org.opensearch.notifications.core.repackage.org.apache.hc</shadedPattern></relocation></relocations>
+          </configuration>
+          <executions><execution><phase>package</phase><goals><goal>shade</goal></goals></execution></executions>
+        </plugin></plugins></build>
+      </project>
+      POM
+      cat > /tmp/hc/settings.xml <<'S'
+      <settings><mirrors><mirror><id>g</id><mirrorOf>central</mirrorOf><url>https://maven-central.storage-download.googleapis.com/maven2</url></mirror></mirrors></settings>
+      S
+      (export JAVA_HOME=/usr/lib/jvm/java-21-openjdk PATH="/usr/lib/jvm/java-21-openjdk/bin:$PATH"
+       cd /tmp/hc && mvn -B -ntp -q -s settings.xml -Dmaven.repo.local=/tmp/m2 package)
+      echo "80712ff129210d7c73d9fcc1195cbee5c3c34744965c7a05ea107b3648922f18  /tmp/m2/org/apache/httpcomponents/client5/httpclient5/5.6.3/httpclient5-5.6.3.jar" | sha256sum -c -
+      echo "18bfbbabb478dfb67f31aeaf428c387f3c3df654582e1309f708ee1f3086830a  /tmp/m2/org/apache/httpcomponents/core5/httpcore5/5.4.3/httpcore5-5.4.3.jar" | sha256sum -c -
+      y=/tmp/ncs && mkdir -p $y/new && (cd $y && unzip -q "$ncs" -d old)
+      (cd $y/old && find $R -name '*.class' | sort > /tmp/ncs.before && rm -r $R \
+         META-INF/maven/org.apache.httpcomponents.client5/httpclient5 META-INF/maven/org.apache.httpcomponents.core5/httpcore5)
+      (cd $y/new && unzip -q /tmp/hc/target/hc-1.jar 'org/*' 'META-INF/maven/org.apache.httpcomponents*' && cp -r org META-INF $y/old/)
+      (cd $y/old && find $R -name '*.class' | sort > /tmp/ncs.after)
+      [ -z "$(comm -23 /tmp/ncs.before /tmp/ncs.after)" ] || { echo "FATAL: relocated httpclient5 classes without successor:"; comm -23 /tmp/ncs.before /tmp/ncs.after | head; exit 1; }
+      grep -qx 'version=5.6.3' $y/old/META-INF/maven/org.apache.httpcomponents.client5/httpclient5/pom.properties
+      (cd $y/old && rm "$ncs" && zip -qr -X "$ncs" META-INF/MANIFEST.MF && zip -qr -X "$ncs" . -x META-INF/MANIFEST.MF)
+      echo "  notifications-core-spi: $(wc -l < /tmp/ncs.before) relocated httpclient5/httpcore5 classes rebuilt from 5.6.3/5.4.3"
+
+      # (4) the engine runs on Wolfi's libstdc++; its state (data, sockets, logs) lives on a writable volume. The
+      # entrypoint seeds data/ there from data.dist on the first start, so run_engine.sh stays upstream's.
+      E="$H/engine"
+      rm -f "$E/bin/lib/libstdc++.so.6"
+      mv "$E/data" "$E/data.dist"
+      rm -rf "$E/sockets" "$E/logs"
+      for d in data sockets logs; do ln -s "/var/lib/wazuh-indexer/engine/$d" "$E/$d"; done
+
+      d="${{targets.destdir}}"
+      install -d "$d/usr/share" "$d/etc" "$d/usr/bin"
+      cp -a "$H" "$d/usr/share/"
+      cp -a root/etc/wazuh-indexer "$d/etc/"
+      # The deb leaves both DN lists empty for resolve-credentials.sh, a root-only installer step a container
+      # never runs; take them from the environment instead (apko sets the defaults), so a node boots on
+      # whatever certificates are mounted.
+      y="$d/etc/wazuh-indexer/opensearch.yml"
+      sed -i -e 's|^plugins.security.authcz.admin_dn:$|plugins.security.authcz.admin_dn: ["${WAZUH_INDEXER_ADMIN_DN}"]|' \
+             -e 's|^plugins.security.nodes_dn:$|plugins.security.nodes_dn: ["${WAZUH_INDEXER_NODES_DN}"]|' "$y"
+      [ "$(grep -cE '^plugins.security.(authcz.admin|nodes)_dn: \["\$\{WAZUH_INDEXER_(ADMIN|NODES)_DN\}"\]$' "$y")" = 2 ] \
+        || { echo "FATAL: opensearch.yml no longer has the two empty DN lists"; exit 1; }
+      chmod -R a+rX "$d/usr/share/wazuh-indexer" "$d/etc/wazuh-indexer"
+      install -m755 /dev/stdin "$d/usr/bin/wazuh-indexer-entrypoint" <<'EOS'
+      #!/bin/bash
+      # Starts the Wazuh engine in the background, as upstream's container does, then runs OpenSearch in its place.
+      set -euo pipefail
+      E=/usr/share/wazuh-indexer/engine
+      S=/var/lib/wazuh-indexer/engine
+      mkdir -p "$S/data" "$S/sockets" "$S/logs"
+      [ -n "$(ls -A "$S/data")" ] || cp -r "$E/data.dist/." "$S/data/"
+      # OpenSearch writes its keystore into the config dir, so the config lives on a writable volume, seeded
+      # per entry from the shipped defaults: a mounted opensearch.yml stays, the files beside it still arrive.
+      C="${OPENSEARCH_PATH_CONF:-/conf}"
+      for f in /etc/wazuh-indexer/*; do
+        [ "${f##*/}" = certs ] || [ -e "$C/${f##*/}" ] || cp -r "$f" "$C/"
+      done
+      if [ "${WAZUH_ENGINE_ENABLED:-true}" = true ]; then
+        "$E/run_engine.sh" > "$S/logs/run_engine.out" 2>&1 &
+      fi
+      exec /usr/share/wazuh-indexer/bin/opensearch "$@"
+      EOS
+
+test:
+  pipeline:
+    - runs: |
+        test -x /usr/bin/wazuh-indexer-entrypoint
+        test ! -e /usr/share/wazuh-indexer/jdk
+        test -z "$(find /usr/share/wazuh-indexer -name 'netty-*-4.2.12.Final*.jar' -o -name 'jackson-databind-2.21.2.jar')"

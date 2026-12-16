@@ -250,6 +250,7 @@ var table = map[string]check{
 	"janusgraph":                        {src: ghRel("JanusGraph/janusgraph"), n: 1},
 	"apicurio-registry":                 {src: ghRel("Apicurio/apicurio-registry"), n: 1, f: filter{keep: numDots}},
 	"wekan":                             {src: ghRel("wekan/wekan"), n: 1},
+	"wazuh-indexer":                     {src: ghRel("wazuh/wazuh"), n: 1},
 	"gotosocial":                        {src: codebergRel("superseriousbusiness/gotosocial"), n: 1},
 	"wstunnel":                          {src: ghRel("erebe/wstunnel"), n: 1},
 	"writefreely":                       {src: ghRel("writefreely/writefreely"), n: 1},
