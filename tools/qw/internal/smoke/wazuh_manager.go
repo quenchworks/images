@@ -22,7 +22,7 @@ func init() {
 	// The Wazuh manager on a read-only root, every tree it writes on tmpfs (seeded by the entrypoint), with a test
 	// CA, the indexer's CA and a connector pair staged and the indexer password in the environment: the resolver
 	// issues the listener and API pairs from the staged CA, all seven daemons run, the Server API serves the issued
-	// certificate (verified against the test CA) and logs in with the password it generated and reports its version, and the cluster key
+	// certificate (verified against the test CA) and logs in with the password it generated and reports its version, WAZUH_INDEXER_HOSTS replaces the indexer list, and the cluster key
 	// is no longer the image's placeholder.
 	register("wazuh-manager", func(t *T) {
 		dir := t.TempDir()
@@ -59,7 +59,7 @@ func init() {
 
 		name := t.Name("")
 		flags := []string{"--read-only", "--tmpfs", "/tmp", "--tmpfs", "/run", "-v", dir + ":/stage:ro",
-			"-e", "WAZUH_MANAGER_STAGE_DIR=/stage", "-e", "WAZUH_INDEXER_MANAGER_PASSWORD=Smoke.Indexer_2026-pass",
+			"-e", "WAZUH_MANAGER_STAGE_DIR=/stage", "-e", "WAZUH_INDEXER_HOSTS=https://indexer-a:9200 https://indexer-b:9200", "-e", "WAZUH_INDEXER_MANAGER_PASSWORD=Smoke.Indexer_2026-pass",
 			"-p", "127.0.0.1:15500:55000"}
 		for _, d := range []string{"/etc/wazuh-manager", "/var/wazuh-manager/queue", "/var/wazuh-manager/logs",
 			"/var/wazuh-manager/data", "/var/wazuh-manager/backup", "/var/wazuh-manager/var", "/var/wazuh-manager/tmp",
@@ -118,6 +118,10 @@ func init() {
 		code, info := do("GET", "/", auth.Data.Token)
 		if code != 200 || (t.Want != "" && !strings.Contains(info, `"api_version": "`+t.Want+`"`)) {
 			t.Fatalf("GET /: %d %s (want api_version %s)", code, info, t.Want)
+		}
+		if conf, _ := docker("exec", name, "cat", "/etc/wazuh-manager/wazuh-manager.conf"); !strings.Contains(conf, "<host>https://indexer-a:9200</host>") ||
+			!strings.Contains(conf, "<host>https://indexer-b:9200</host>") || strings.Contains(conf, "127.0.0.1:9200") {
+			t.Fatalf("WAZUH_INDEXER_HOSTS did not replace the indexer list in wazuh-manager.conf")
 		}
 		if n, _ := docker("exec", name, "grep", "-c", "__QUENCH_CLUSTER_KEY__", "/etc/wazuh-manager/wazuh-manager.conf"); strings.TrimSpace(n) != "0" {
 			t.Fatalf("the cluster key is still the image's placeholder")

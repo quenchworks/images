@@ -58,6 +58,9 @@ pipeline:
       sed -i -E 's|<key>[0-9a-f]{32}</key>|<key>__QUENCH_CLUSTER_KEY__</key>|' "$E/wazuh-manager.conf"
       [ "$(grep -c '<key>__QUENCH_CLUSTER_KEY__</key>' "$E/wazuh-manager.conf")" = 1 ] \
         || { echo "FATAL: wazuh-manager.conf no longer has exactly one cluster key"; exit 1; }
+      # The entrypoint's WAZUH_INDEXER_HOSTS rewrite replaces the one <hosts> list, the indexer's.
+      [ "$(grep -c '<hosts>' "$E/wazuh-manager.conf")" = 1 ] && [ "$(grep -c '<host>' "$E/wazuh-manager.conf")" = 1 ] \
+        || { echo "FATAL: wazuh-manager.conf no longer has exactly one <hosts> list"; exit 1; }
 
       # What the postinst adds to the writable trees besides ownership: two empty directories and the two log files.
       mkdir -p "$E/ca" "$E/export" && : > "$V/logs/wazuh-manager.log" && : > "$V/logs/wazuh-manager.json"
@@ -102,6 +105,13 @@ pipeline:
       for f in indexer-ca.pem indexer-connector.pem indexer-connector-key.pem remoted.pem remoted-key.pem apid.pem apid-key.pem; do
         put $f certs/$f wazuh-manager 0640
       done
+      # WAZUH_INDEXER_HOSTS (space-separated URLs) replaces the indexer list on every start; the shipped file
+      # points at 127.0.0.1, which in a pod is not the indexer.
+      if [ -n "${WAZUH_INDEXER_HOSTS:-}" ]; then
+        h=""; for u in $WAZUH_INDEXER_HOSTS; do h="$h      <host>$u</host>\n"; done
+        awk -v h="$h" '/<hosts>/{print; printf "%s", h; skip=1; next} /<\/hosts>/{skip=0} !skip' $C/wazuh-manager.conf > /tmp/wm.conf
+        cat /tmp/wm.conf > $C/wazuh-manager.conf && rm -f /tmp/wm.conf
+      fi
       if [ -e $C/certs/remoted.pem ]; then mode=--upgrade; else mode=--install; fi
       $H/bin/wazuh-manager-resolve-credentials $mode -H $H
       trap '$ctl stop; exit 0' TERM INT
