@@ -1,0 +1,56 @@
+# Reposilite runtime: the jar on openjdk-25-jre, no shell. Data (configuration, database, repositories) in
+# /app/data, as upstream. Log files go to /tmp/reposilite (the root is read-only); /tmp must allow exec, since
+# sqlite-jdbc unpacks its native library there. Add `-t name:secret` (or `--token`) for a management token.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-reposilite@local
+
+accounts:
+  groups:
+    - groupname: reposilite
+      gid: 1001
+  users:
+    - username: reposilite
+      uid: 1001
+      gid: 1001
+      homedir: /app/data
+  run-as: 1001
+
+paths:
+  - path: /app
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /app/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+environment:
+  JAVA_HOME: /usr/lib/jvm/default-jvm
+  JAVA_TOOL_OPTIONS: "-Djava.io.tmpdir=/tmp -XX:+UseContainerSupport"
+
+work-dir: /app
+entrypoint:
+  command: /usr/lib/jvm/default-jvm/bin/java -Dtinylog.writerFile.file=/tmp/reposilite/log_{date}.txt -Dtinylog.writerFile.latest=/tmp/reposilite/latest.log -jar /usr/share/reposilite/reposilite.jar --working-directory=/app/data --disable-interactive-console
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-reposilite"
+  org.opencontainers.image.licenses: "Apache-2.0"
