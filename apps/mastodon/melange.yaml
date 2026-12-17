@@ -66,13 +66,14 @@ pipeline:
     with:
       uri: https://github.com/mastodon/mastodon/archive/refs/tags/v${{package.version}}.tar.gz
       expected-sha256: __SHA256__
-      strip-components: 1
+      extract: false
   - runs: |
       set -eu
       APP="${{targets.destdir}}/opt/mastodon"
       install -d "$APP"
-      # the build dir also holds melange-out, the destdir itself
-      for f in $(ls -A | grep -vx melange-out); do cp -a "$f" "$APP/"; done
+      # unpack the release straight into the package: the workspace also holds the recipe dir
+      # (signing key, build files), which must not ship (images#327)
+      tar -xzf v${{package.version}}.tar.gz -C "$APP" --strip-components=1
       cd "$APP"
 
       export BUNDLE_APP_CONFIG="$APP/.bundle" RAILS_ENV=production
@@ -154,6 +155,7 @@ pipeline:
 test:
   pipeline:
     - runs: |
+        test ! -e /opt/mastodon/melange.rsa && test ! -e /opt/mastodon/build.conf && test ! -e /opt/mastodon/melange.yaml
         test -f /opt/mastodon/launch.rb
         test -d /opt/mastodon/public/packs
         cd /opt/mastodon && BUNDLE_FROZEN=true bundle exec ruby -e 'require "vips"; puts Vips.version_string'
