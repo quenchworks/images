@@ -482,6 +482,7 @@ var table = map[string]check{
 	"opa":                               {src: ghRel("open-policy-agent/opa")},
 	"unthrottle":                        {src: ghRel("quenchworks/unthrottle"), n: 1},
 	"unoom":                             {src: ghRel("quenchworks/unoom"), n: 1},
+	"unevict":                           {src: ghRel("quenchworks/unevict"), n: 1},
 	"openbao":                           {src: ghRel("openbao/openbao")},
 	"opengist":                          {src: ghRel("thomiceli/opengist"), n: 1},
 	"opencost":                          {src: ghRel("opencost/opencost"), lines: 2},
