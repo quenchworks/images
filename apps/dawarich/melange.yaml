@@ -63,13 +63,14 @@ pipeline:
     with:
       uri: https://github.com/Freika/dawarich/archive/refs/tags/${{package.version}}.tar.gz
       expected-sha256: __SHA256__
-      strip-components: 1
+      extract: false
   - runs: |
       set -eu
       APP="${{targets.destdir}}/opt/dawarich"
       install -d "$APP"
-      # the build dir also holds melange-out, the destdir itself
-      for f in $(ls -A | grep -vx melange-out); do cp -a "$f" "$APP/"; done
+      # unpack the release straight into the package: the workspace also holds the recipe dir
+      # (signing key, build files), which must not ship (images#327)
+      tar -xzf ${{package.version}}.tar.gz -C "$APP" --strip-components=1
       cd "$APP"
       export BUNDLE_APP_CONFIG="$APP/.bundle" RAILS_ENV=production HOME=/tmp/home CARGO_HOME=/tmp/cargo LANG=C.UTF-8 LC_ALL=C.UTF-8
       mkdir -p "$HOME"
@@ -164,6 +165,7 @@ pipeline:
 test:
   pipeline:
     - runs: |
+        test ! -e /opt/dawarich/melange.rsa && test ! -e /opt/dawarich/build.conf && test ! -e /opt/dawarich/melange.yaml
         test -f /opt/dawarich/launch.rb
         test -n "$(ls /opt/dawarich/public/assets/tailwind-*.css)"
         cd /opt/dawarich && BUNDLE_FROZEN=true bundle exec ruby -e 'require "rgeo"; exit(RGeo::Geos.supported? ? 0 : 1)'
