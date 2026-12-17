@@ -127,7 +127,7 @@ func melangeURIs(app, v, arch string) []string {
 	}
 	amap := archVars(text)[arch]
 	var out []string
-	for _, m := range regexp.MustCompile(`(?:uri|url|binurl|srvurl)[:=]\s*"?(https://[^\s"']+)`).FindAllStringSubmatch(text, -1) {
+	for _, m := range regexp.MustCompile(`(?:(?:uri|url|binurl|srvurl)[:=]\s*"?|curl [^\n]*?")(https://[^\s"']+)`).FindAllStringSubmatch(text, -1) {
 		u := subVer(m[1], v)
 		u = regexp.MustCompile(`\$\{VER\}|\$VER\b`).ReplaceAllString(u, v)
 		for k, val := range amap {
@@ -390,6 +390,11 @@ func Run(args []string) int {
 						picked = u
 						break
 					}
+				}
+				// a per-arch map pinned from a url without an arch token hashes the same file twice
+				// (wekan 2026-12-17: an npm uri: line for both arches)
+				if !common.ContainsAny(picked, toks) {
+					return fail("no %s url found for %s (got %s) -- bump by hand", a, v, picked)
 				}
 				if val, err = fetchSha(picked, shaAlgo); err != nil {
 					return fail("%v", err)
