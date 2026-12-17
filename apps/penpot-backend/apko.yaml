@@ -1,0 +1,76 @@
+# Penpot backend runtime: java -jar penpot.jar -m app.main on openjdk-27 with upstream's run.sh flags
+# (--enable-preview included). Listens on 6060. Needs PENPOT_DATABASE_URI, PENPOT_DATABASE_USERNAME,
+# PENPOT_DATABASE_PASSWORD, PENPOT_REDIS_URI and PENPOT_PUBLIC_URI. Uploaded assets go to /opt/data/assets
+# (the volume). Nonroot uid 1001, writable paths /tmp and /opt/data. PENPOT_FLAGS defaults to
+# disable-admin-console: the flag is on upstream and refuses to boot without PENPOT_ADMIN_CONSOLE_URI, the
+# separate admin-console service this catalog does not ship. Keep it in any PENPOT_FLAGS you set.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - quench-penpot-backend@local
+
+accounts:
+  groups:
+    - groupname: penpot
+      gid: 1001
+  users:
+    - username: penpot
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+environment:
+  JAVA_HOME: /usr/lib/jvm/java-27-openjdk
+  LANG: C.UTF-8
+  PENPOT_OBJECTS_STORAGE_BACKEND: fs
+  PENPOT_OBJECTS_STORAGE_FS_DIRECTORY: /opt/data/assets
+  PENPOT_HTTP_SERVER_HOST: 0.0.0.0
+  PENPOT_HTTP_SERVER_PORT: "6060"
+  PENPOT_FLAGS: disable-admin-console
+
+entrypoint:
+  command: >-
+    /usr/bin/java -Djava.util.logging.manager=org.apache.logging.log4j.jul.LogManager
+    -Dlog4j2.configurationFile=log4j2.xml -XX:-OmitStackTraceInFastThrow
+    --sun-misc-unsafe-memory-access=allow --enable-native-access=ALL-UNNAMED
+    --add-opens=java.base/java.nio=ALL-UNNAMED --enable-preview -jar penpot.jar -m app.main
+
+work-dir: /opt/penpot/backend
+
+paths:
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+  - path: /opt/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /opt/data/assets
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-penpot-backend"
+  org.opencontainers.image.licenses: "MPL-2.0"
+  org.opencontainers.image.version: "__VER__"

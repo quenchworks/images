@@ -289,6 +289,7 @@ var table = map[string]check{
 	"docmost":                           {src: ghRel("docmost/docmost"), n: 1},
 	"immich-server":                     {src: ghRel("immich-app/immich"), n: 1},
 	"immich-machine-learning":           {src: ghRel("immich-app/immich"), n: 1},
+	"penpot-backend":                    {src: ghRel("penpot/penpot"), n: 1},
 	"paperless-ngx":                     {src: ghRel("paperless-ngx/paperless-ngx"), n: 1},
 	"passbolt":                          {src: ghRel("passbolt/passbolt_api"), n: 1},
 	"wger":                              {src: ghRel("wger-project/wger"), n: 1},

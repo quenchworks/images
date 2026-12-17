@@ -1,0 +1,94 @@
+package:
+  name: quench-penpot-backend
+  version: "__VER__"
+  epoch: 0
+  description: Penpot backend (Clojure uber jar), built from source
+  copyright:
+    - license: MPL-2.0
+  dependencies:
+    runtime:
+      - openjdk-27-jre
+      - openjdk-27-default-jvm
+      - imagemagick-7
+      - fontforge
+      - woff2
+      - fontconfig
+      - zlib
+  options:
+    no-depends: true
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - bash
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - git
+      - openjdk-27
+      - openjdk-27-default-jdk
+      - patch
+      - xz
+      - zlib-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/penpot/penpot/archive/refs/tags/__VER__.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: Clojure CLI (build only)
+    runs: |
+      set -eu
+      curl -fsSL --retry 5 -o ct.tgz https://github.com/clojure/brew-install/releases/download/1.12.8.1686/clojure-tools-1.12.8.1686.tar.gz
+      echo "0615476c9e4f36212169653b7023a9a9703133c32c98d386b187bfb0c8f8d059  ct.tgz" | sha256sum -c
+      mkdir -p ct && tar -xzf ct.tgz -C ct --strip-components=1
+      # the tarball's install.sh is Homebrew's and rewrites PREFIX with Ruby; do the same with sed
+      P=/home/build/clojure; mkdir -p $P/libexec $P/bin
+      cp ct/deps.edn ct/example-deps.edn ct/tools.edn $P/ && cp ct/*.jar $P/libexec/
+      sed "s|PREFIX|$P|g" ct/clojure > $P/bin/clojure && chmod +x $P/bin/clojure
+
+  - name: Build the uber jar
+    runs: |
+      set -eux
+      export PATH=/home/build/clojure/bin:$PATH HOME=/home/build
+      cd backend
+      mkdir -p target/classes
+      echo "__VER__" > target/classes/version.txt
+      cp ../CHANGES.md target/classes/changelog.md
+      clojure -T:build jar
+      d="${{targets.destdir}}/opt/penpot/backend"
+      install -Dm644 target/penpot.jar "$d/penpot.jar"
+      install -Dm644 resources/log4j2.xml "$d/log4j2.xml"
+
+  - name: sfnt2woff (Debian woff-tools with Debian's patches)
+    runs: |
+      set -eu
+      curl -fsSL --retry 5 -O https://deb.debian.org/debian/pool/main/w/woff-tools/woff-tools_2009.10.04.orig.tar.gz
+      curl -fsSL --retry 5 -O https://deb.debian.org/debian/pool/main/w/woff-tools/woff-tools_2009.10.04-2.debian.tar.xz
+      printf '%s\n' \
+        "f493069c613f5e81f5bf89f9e31eb513983e4d290e3faba9a6df49a3f07c27c5  woff-tools_2009.10.04.orig.tar.gz" \
+        "f5407eb9e3918c34aacd655e096ec451b5eda1cbf2756b0bce747a3c7b2cc46c  woff-tools_2009.10.04-2.debian.tar.xz" | sha256sum -c
+      mkdir woff && tar -xzf woff-tools_2009.10.04.orig.tar.gz -C woff --strip-components=1
+      tar -xJf woff-tools_2009.10.04-2.debian.tar.xz -C woff
+      cd woff
+      # series: CVE-2010-1028, overflow checks, compiler warnings
+      for p in $(cat debian/patches/series); do patch -p1 < "debian/patches/$p"; done
+      gcc -O2 -o sfnt2woff sfnt2woff.c woff.c -lz
+      install -Dm755 sfnt2woff "${{targets.destdir}}/usr/bin/sfnt2woff"
+
+test:
+  environment:
+    contents:
+      packages:
+        - busybox
+  pipeline:
+    - runs: |
+        test -s /opt/penpot/backend/penpot.jar
+        sfnt2woff 2>&1 | grep -q Usage
