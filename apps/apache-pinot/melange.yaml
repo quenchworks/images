@@ -50,7 +50,8 @@ pipeline:
       # no -T: JavaCC keeps static state, and two modules running it at once crashed LexGen (NPE)
       mvn -B -Dmaven.repo.local=/tmp/m2 install -DskipTests -Pbin-dist -Pbuild-shaded-jar \
         -Dcheckstyle.skip -Dlicense.skip -Drat.skip -Dspotless.check.skip -Dspotless.apply.skip -Denforcer.skip \
-        -Daws.sdk.version=2.57.13 -Dparquet.version=1.18.2 -Dpulsar.version=4.0.14 -Dasync-http-client.version=3.0.14
+        -Daws.sdk.version=2.57.13 -Dparquet.version=1.18.2
+      # 1.6.1 itself moved to pulsar 5.0.1 and async-http-client 3.0.15; the 4.0.14 / 3.0.14 floors would downgrade them
 
       dest="${{targets.destdir}}/opt/pinot"
       mkdir -p "$dest"
@@ -71,14 +72,21 @@ pipeline:
       fe0e2ba932b1574a64c94204342372ee498fc85aabb0a3b3c1f68f72083695ff  $M/module/jackson-module-jaxb-annotations/2.18.12/jackson-module-jaxb-annotations-2.18.12.jar
       SUMS
       T=org/apache/hadoop/shaded/com/fasterxml/jackson
-      j="$dest/plugins/pinot-input-format/pinot-parquet/pinot-parquet-${{package.version}}-shaded.jar"
-      # list to a file first: grep -q stops at the first match and unzip dies of SIGPIPE under pipefail
-      unzip -Z1 "$j" > /tmp/parquet.list
-      grep -q "^$T/databind/ObjectMapper.class$" /tmp/parquet.list || { echo "no $T in $j; dist moved"; exit 1; }
       rm -rf /tmp/swap && mkdir /tmp/swap
       (cd /tmp/swap && unzip -q /tmp/reloc/target/hadoop-shaded-jackson-2.18.12.jar "$T/*")
-      zip -q -d "$j" "$T/*"
-      (cd /tmp/swap && zip -qr "$j" "$T")
+      # every jar carrying the relocated tree (pinot-parquet's shaded jar up to 1.6.0; it moves between
+      # releases). The copy check below fails the build if one is missed. Lists go to files first:
+      # grep -q stops at the first match and unzip dies of SIGPIPE under pipefail.
+      find "$dest" -name '*.jar' > /tmp/reloc-jars.list
+      swapped=0
+      while read -r j; do
+        unzip -Z1 "$j" > /tmp/reloc-entries.list
+        grep -q "^$T/databind/ObjectMapper.class$" /tmp/reloc-entries.list || continue
+        zip -q -d "$j" "$T/*"
+        (cd /tmp/swap && zip -qr "$j" "$T")
+        echo "swapped hadoop-relocated jackson in ${j#$dest/}"; swapped=$((swapped + 1))
+      done < /tmp/reloc-jars.list
+      echo "hadoop-relocated jackson swapped in $swapped jar(s)"
 
       # every jackson copy, relocated or not, must be at a fixed release (the scanner reads
       # metadata, which in these fat jars names only one copy). Files, not pipes: under pipefail a
