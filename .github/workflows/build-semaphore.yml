@@ -113,14 +113,14 @@ jobs:
 
       - name: Build packages from source (quench-ansible dep + semaphore, native ${{ matrix.arch.name }})
         run: |
-          melange keygen melange.rsa
+          melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           # Inter-app dep: the image bundles quench-ansible@local, so build the ansible package into
           # ./packages FIRST (at ansible's current newest version), then the semaphore package.
           ( cd ../ansible && source build.conf
             av="${VERSIONS[${#VERSIONS[@]}-1]}"
             sed -e "$(render "$av")" melange.yaml > ansible.rendered.yaml )
-          melange build ../ansible/ansible.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
-          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build ../ansible/ansible.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}

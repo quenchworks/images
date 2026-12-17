@@ -107,14 +107,14 @@ jobs:
       - name: Build packages (quench-opentofu sibling + terragrunt, native ${{ matrix.arch.name }})
         run: |
           set -euo pipefail
-          melange keygen melange.rsa
+          melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           # Inter-app dep: the image installs quench-opentofu@local, so build apps/opentofu's
           # recipe into ./packages FIRST, rendered at OpenTofu's newest version (independent of
           # the terragrunt version).
           ( cd ../opentofu && source build.conf
             sed -e "$(render "${VERSIONS[${#VERSIONS[@]}-1]}")" melange.yaml > opentofu.rendered.yaml )
-          melange build ../opentofu/opentofu.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
-          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build ../opentofu/opentofu.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}

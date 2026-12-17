@@ -114,7 +114,7 @@ jobs:
       - name: Build packages from source (quench-haproxy dep + haproxy-kubernetes-ingress, native ${{ matrix.arch.name }})
         run: |
           set -euo pipefail
-          melange keygen melange.rsa
+          melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           # Inter-app dep: the HAProxy Kubernetes Ingress image bundles quench-haproxy@local, so build the haproxy
           # package into ./packages FIRST (rendered at the newest haproxy on this controller's line: controller
           # 3.4.x bundles HAProxy 3.4, so a newer HAProxy line in apps/haproxy must not leak in),
@@ -124,8 +124,8 @@ jobs:
             nv="$(printf '%s\n' "${VERSIONS[@]}" | grep "^${cv%.*}\." | tail -1)"
             [ -n "$nv" ] || { echo "apps/haproxy has no ${cv%.*}.x version for controller $cv"; exit 1; }
             sed -e "$(render "$nv")" melange.yaml > haproxy.rendered.yaml )
-          melange build ../haproxy/haproxy.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
-          melange build melange.rendered.yaml         --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build ../haproxy/haproxy.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          melange build melange.rendered.yaml         --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}

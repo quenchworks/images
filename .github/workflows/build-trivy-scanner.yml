@@ -111,13 +111,13 @@ jobs:
       - name: Build packages (quench-trivy sibling + scanner, native ${{ matrix.arch.name }})
         run: |
           set -euo pipefail
-          melange keygen melange.rsa
+          melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           # Inter-app dep: the image installs quench-trivy@local, so build apps/trivy's
           # recipe into ./packages FIRST, rendered at this scanner version (they move together).
           ( cd ../trivy && source build.conf
             sed -e "$(render '${{ matrix.ver }}')" melange.yaml > trivy.rendered.yaml )
-          melange build ../trivy/trivy.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
-          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build ../trivy/trivy.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}

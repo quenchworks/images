@@ -107,7 +107,7 @@ jobs:
       - name: Build packages from source (quench-nginx dep + harbor-portal, native ${{ matrix.arch.name }})
         run: |
           set -euo pipefail
-          melange keygen melange.rsa
+          melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           # Inter-app dep: harbor-portal's image bundles quench-nginx@local, so build the
           # nginx package into ./packages FIRST (rendered at nginx's current version)
           # with the SAME signing key, so apko's @local repo resolves both.
@@ -116,9 +116,9 @@ jobs:
             sed -e "$(render "$nv")" melange.yaml > nginx.rendered.yaml )
           # build with the rendered recipe in apps/nginx/ so melange's workspace is
           # that clean dir (not /tmp), then sign into harbor-portal's ./packages.
-          melange build ../nginx/nginx.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build ../nginx/nginx.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
           # then the harbor-portal package itself
-          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}

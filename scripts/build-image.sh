@@ -84,7 +84,12 @@ echo "🏗  $APP:$VERSION   arches=$ARCHES   push=$PUSH"
 # --- from-source apps: build the package with melange ----------------------
 if [ -f melange.yaml ]; then
   command -v melange >/dev/null || { echo "❌ melange not installed"; exit 1; }
-  [ -f melange.rsa ] || melange keygen melange.rsa >/dev/null 2>&1
+  # the signing key stays outside the recipe dir: melange starts its workspace from this dir, so a
+  # recipe that copies its workspace would ship the key (images#327). apko reads the .pub from here.
+  KEY="${QW_MELANGE_KEY:-$HOME/.cache/quenchworks/melange.rsa}"
+  [ -f "$KEY" ] || { mkdir -p "$(dirname "$KEY")" && melange keygen "$KEY" >/dev/null 2>&1; }
+  cp "$KEY.pub" melange.rsa.pub
+  rm -f melange.rsa
   if [[ "$ARCHES" == *aarch64* ]] && [ "$(uname -m)" != "aarch64" ]; then
     echo "🧬 registering qemu/binfmt for aarch64 emulation ..."
     docker run --privileged --rm tonistiigi/binfmt --install arm64 >/dev/null 2>&1 || true
@@ -154,12 +159,12 @@ if [ "${MELANGE_READY:-0}" = 1 ]; then
       else
         cp melange.yaml "$sm"
       fi )
-    melange build "$sm" --arch "$SCAN_ARCH" --signing-key melange.rsa --out-dir ./packages \
+    melange build "$sm" --arch "$SCAN_ARCH" --signing-key "$KEY" --out-dir ./packages \
       || { rm -f "$sm"; echo "❌ sibling $s failed to build for $SCAN_ARCH"; exit 1; }
     rm -f "$sm"
   done
   echo "📦 melange build ($SCAN_ARCH) ..."
-  melange build "$MEL" --arch "$SCAN_ARCH" --signing-key melange.rsa --out-dir ./packages
+  melange build "$MEL" --arch "$SCAN_ARCH" --signing-key "$KEY" --out-dir ./packages
   # melange has exited 0 while producing nothing for an arch; refuse to scan a stale or
   # foreign image rather than reporting a verdict for the wrong artifact.
   test -f "./packages/${SCAN_ARCH}/APKINDEX.tar.gz" || {

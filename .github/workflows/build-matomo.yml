@@ -115,7 +115,7 @@ jobs:
       - name: Build packages from source (quench-nginx dep + matomo, native ${{ matrix.arch.name }})
         run: |
           set -euo pipefail
-          melange keygen melange.rsa
+          melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           # Inter-app dep: the Matomo image bundles quench-nginx@local (Wolfi's
           # nginx-stable apk is stuck on 1.30.2 and Trivy wants 1.30.4-r2), so build the
           # nginx package into ./packages FIRST (rendered at nginx's current newest
@@ -123,8 +123,8 @@ jobs:
           ( cd ../nginx && source build.conf
             nv="${VERSIONS[${#VERSIONS[@]}-1]}"
             sed -e "$(render "$nv")" melange.yaml > nginx.rendered.yaml )
-          melange build ../nginx/nginx.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
-          melange build melange.rendered.yaml        --arch ${{ matrix.arch.name }} --signing-key melange.rsa --out-dir ./packages
+          melange build ../nginx/nginx.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          melange build melange.rendered.yaml        --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}
