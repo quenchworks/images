@@ -1,0 +1,62 @@
+# Immich machine learning, CPU: `python -m immich_ml` runs gunicorn with uvicorn workers on 3003
+# (IMMICH_PORT). Models download from Hugging Face into /cache on first use, so mount a volume there.
+# Runs as 1001; read-only root works with /cache and /tmp writable. Point the server at it with
+# IMMICH_MACHINE_LEARNING_URL=http://<this>:3003.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-immich-machine-learning@local
+
+accounts:
+  groups:
+    - groupname: immich
+      gid: 1001
+  users:
+    - username: immich
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+environment:
+  HOME: /tmp
+  PATH: /opt/venv/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  VIRTUAL_ENV: /opt/venv
+  PYTHONPATH: /usr/src
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+  DEVICE: cpu
+  MACHINE_LEARNING_CACHE_FOLDER: /cache
+  MACHINE_LEARNING_MODEL_ARENA: "false"
+  TRANSFORMERS_CACHE: /cache
+  HF_HOME: /cache/hf-cache
+
+paths:
+  - path: /cache
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+work-dir: /usr/src
+entrypoint:
+  command: /opt/venv/bin/python -m immich_ml
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-immich-machine-learning"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"
