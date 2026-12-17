@@ -483,6 +483,7 @@ var table = map[string]check{
 	"unthrottle":                        {src: ghRel("quenchworks/unthrottle"), n: 1},
 	"unoom":                             {src: ghRel("quenchworks/unoom"), n: 1},
 	"unevict":                           {src: ghRel("quenchworks/unevict"), n: 1},
+	"qwdiff":                            {src: ghRel("quenchworks/qwdiff"), n: 1},
 	"openbao":                           {src: ghRel("openbao/openbao")},
 	"opengist":                          {src: ghRel("thomiceli/opengist"), n: 1},
 	"opencost":                          {src: ghRel("opencost/opencost"), lines: 2},
