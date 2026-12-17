@@ -79,6 +79,9 @@ pipeline:
       install -d -m 0755 "$app"
       # the workspace also holds melange-out/; docs/ and tests/ carry their own (dev) dependency trees
       for f in *; do case "$f" in melange-out|docs|tests|Docker|node_modules) ;; *) cp -a "$f" "$app/" ;; esac; done
+      # the workspace starts as the recipe dir: drop its files (images#327)
+      rm -rf "$app"/build.conf "$app"/test.sh "$app"/melange*.yaml "$app"/apko*.yaml "$app"/melange.rsa* \
+        "$app"/packages "$app"/image.tar "$app"/*.log "$app"/.melange.* "$app"/*${{package.version}}.tar.gz
       rm -f "$app"/package*.json "$app"/eslint.config.js "$app"/svgo.config.mjs "$app"/phpcs.xml "$app"/phpstan*.neon "$app"/phpunit.xml "$app"/Makefile
       # data/ is DATA_PATH, a volume: ship it empty (cli/prepare.php writes its skeleton as the app user)
       rm -rf "$app/data" && install -d -m 0755 "$app/data"
@@ -198,6 +201,7 @@ pipeline:
 test:
   pipeline:
     - runs: |
+        test ! -e /var/www/FreshRSS/melange.rsa && test ! -e /var/www/FreshRSS/build.conf && test ! -e /var/www/FreshRSS/melange.yaml
         set -eu
         test -f /var/www/FreshRSS/p/i/index.php
         for ext in pdo_sqlite pdo_pgsql pdo_mysql mbstring gd xml dom simplexml xmlreader ctype openssl zip curl gmp intl fileinfo session; do
