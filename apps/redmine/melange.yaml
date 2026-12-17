@@ -53,13 +53,14 @@ pipeline:
     with:
       uri: https://www.redmine.org/releases/redmine-${{package.version}}.tar.gz
       expected-sha256: __SHA256__
-      strip-components: 1
+      extract: false
   - runs: |
       set -eu
       APP="${{targets.destdir}}/opt/redmine"
       install -d "$APP"
-      # the build dir also holds melange-out, the destdir itself
-      for f in $(ls -A | grep -vx melange-out); do cp -a "$f" "$APP/"; done
+      # unpack the release straight into the package: the workspace also holds the recipe dir
+      # (signing key, build files), which must not ship (images#327)
+      tar -xzf redmine-${{package.version}}.tar.gz -C "$APP" --strip-components=1
       cd "$APP"
 
       # The Gemfile reads config/database.yml at bundle time to choose its database gems,
@@ -156,6 +157,7 @@ pipeline:
 test:
   pipeline:
     - runs: |
+        test ! -e /opt/redmine/melange.rsa && test ! -e /opt/redmine/build.conf && test ! -e /opt/redmine/melange.yaml
         test -f /opt/redmine/launch.rb
         test -f /opt/redmine/Gemfile.lock
         cd /opt/redmine && BUNDLE_FROZEN=true bundle exec ruby -e 'require "nokogiri"; puts Nokogiri::VERSION'
