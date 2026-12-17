@@ -96,6 +96,36 @@ pipeline:
       cp -a package.json dist frontend node_modules "$dest/"
       chmod -R a+rX "$dest"
 
+  # semver below 5.7.3 / 6.3.2 / 7.8.6 carries CVE-2026-137201 (ReDoS, images#323). None of the three fixed
+  # releases has dependencies, so every bundled copy takes the fixed patch of its own major in place.
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/semver/-/semver-5.7.3.tgz
+      expected-sha256: cba8c16ba2e03c7b69204f9f89232001819606b1f621f80ee481c705fddb54bb
+      extract: false
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/semver/-/semver-6.3.2.tgz
+      expected-sha256: 3fafae919f99dd61e0c6f33a703fba8b8d7f242f5b6df6834645e5617e133fc1
+      extract: false
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/semver/-/semver-7.8.6.tgz
+      expected-sha256: c6584c324e8b1e5d0403c6c16ee2b25dd61567c13f0449a58820350c21cd71bf
+      extract: false
+  - name: Swap bundled semver copies to the fixed patch of their major
+    runs: |
+      set -eu
+      for v in 5.7.3 6.3.2 7.8.6; do rm -rf "/tmp/semver-$v"; mkdir -p "/tmp/semver-$v"; tar -xzf "semver-$v.tgz" -C "/tmp/semver-$v" --strip-components=1; done
+      find "${{targets.destdir}}" -path '*/node_modules/semver/package.json' | while read -r pj; do
+        have=$(grep -o '"version": *"[^"]*"' "$pj" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+        case "$have" in 5.*) new=5.7.3 ;; 6.*) new=6.3.2 ;; 7.*) new=7.8.6 ;; *) continue ;; esac
+        [ "$have" != "$new" ] && [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | head -1)" = "$have" ] || continue
+        cp -a "/tmp/semver-$new/." "$(dirname "$pj")/"
+        grep -q "\"version\": *\"$new\"" "$pj"
+        echo "semver $have -> $new: ${pj#${{targets.destdir}}}"
+      done
+
 test:
   pipeline:
     - runs: |
