@@ -41,7 +41,7 @@ pipeline:
       # @sveltejs/kit 2.70.4 (CVE-2026-128117; it stays in the pruned tree) and fast-xml-parser 5.12.0
       # (and cookie 0.7.2 under kit only: CVE-2024-47764; other packages keep their own cookie major)
       # better-sqlite3 12.11.1: the lock's 12.6.2 declares engines up to Node 25 and npm refuses it on 26
-      jq '.dependencies["better-sqlite3"] = "12.11.1" | .devDependencies["@sveltejs/kit"] = "2.70.4" | (if .dependencies.glob then .dependencies.glob = "14.0.6" else . end) | (if .devDependencies.glob then .devDependencies.glob = "14.0.6" else . end) | .overrides = {"@sveltejs/kit": {".": "2.70.4", "cookie": "0.7.2"}, "fast-xml-parser": "5.12.1", "minimatch@>=11 <11.0.10": "11.0.10", "dompurify": "3.5.1", "npm-run-all": {"cross-spawn": "6.0.9"}, "css-what": "8.1.0"}' \
+      jq '.dependencies["better-sqlite3"] = "12.11.1" | .devDependencies["@sveltejs/kit"] = "2.70.4" | (if .dependencies.glob then .dependencies.glob = "14.0.6" else . end) | (if .devDependencies.glob then .devDependencies.glob = "14.0.6" else . end) | (if .devDependencies.vite then .devDependencies.vite = "7.3.8" else . end) | (if .dependencies.vite then .dependencies.vite = "7.3.8" else . end) | .overrides = {"@sveltejs/kit": {".": "2.70.4", "cookie": "0.7.2"}, "fast-xml-parser": "5.12.1", "minimatch@>=11 <11.0.10": "11.0.10", "dompurify": "3.5.1", "npm-run-all": {"cross-spawn": "6.0.9"}, "css-what": "8.1.0"}' \
         package.json > package.json.new && mv package.json.new package.json
       # cross-spawn 6.0.9 under npm-run-all (CVE-2026-137199, 2026-12-01; CommonJS, same deps): pinned exactly and
       # exempt from npm 12's 14-day cooldown on this one command (user decision 2026-10-11) until it is 14 days old;
@@ -79,6 +79,36 @@ pipeline:
       cp src/lib/allPerms.ts "$app/src/lib/"
       cp -a src/lib/server/templates/general "$app/src/lib/server/templates/"
       cp -a src/lib/locales "$app/src/lib/"
+
+  # semver below 5.7.3 / 6.3.2 / 7.8.6 carries CVE-2026-137201 (ReDoS, images#323). None of the three fixed
+  # releases has dependencies, so every bundled copy takes the fixed patch of its own major in place.
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/semver/-/semver-5.7.3.tgz
+      expected-sha256: cba8c16ba2e03c7b69204f9f89232001819606b1f621f80ee481c705fddb54bb
+      extract: false
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/semver/-/semver-6.3.2.tgz
+      expected-sha256: 3fafae919f99dd61e0c6f33a703fba8b8d7f242f5b6df6834645e5617e133fc1
+      extract: false
+  - uses: fetch
+    with:
+      uri: https://registry.npmjs.org/semver/-/semver-7.8.6.tgz
+      expected-sha256: c6584c324e8b1e5d0403c6c16ee2b25dd61567c13f0449a58820350c21cd71bf
+      extract: false
+  - name: Swap bundled semver copies to the fixed patch of their major
+    runs: |
+      set -eu
+      for v in 5.7.3 6.3.2 7.8.6; do rm -rf "/tmp/semver-$v"; mkdir -p "/tmp/semver-$v"; tar -xzf "semver-$v.tgz" -C "/tmp/semver-$v" --strip-components=1; done
+      find "${{targets.destdir}}" -path '*/node_modules/semver/package.json' | while read -r pj; do
+        have=$(grep -o '"version": *"[^"]*"' "$pj" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+        case "$have" in 5.*) new=5.7.3 ;; 6.*) new=6.3.2 ;; 7.*) new=7.8.6 ;; *) continue ;; esac
+        [ "$have" != "$new" ] && [ "$(printf '%s\n%s\n' "$have" "$new" | sort -V | head -1)" = "$have" ] || continue
+        cp -a "/tmp/semver-$new/." "$(dirname "$pj")/"
+        grep -q "\"version\": *\"$new\"" "$pj"
+        echo "semver $have -> $new: ${pj#${{targets.destdir}}}"
+      done
 
 test:
   pipeline:
