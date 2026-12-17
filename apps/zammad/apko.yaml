@@ -1,0 +1,69 @@
+# Assembles the Zammad image: Wolfi ruby-3.4, nginx and the packaged app, nonroot uid 1001.
+# The entrypoint wrapper creates the /tmp scratch paths, then runs upstream's
+# bin/docker-entrypoint, so the commands are upstream's: zammad-init, zammad-railsserver,
+# zammad-scheduler, zammad-websocket, zammad-nginx (port 8080).
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-ruby@local         # Ruby 3.4 without the stale default json/resolv gems; provides ruby-3.4
+    - libpq-18                  # before the app: libpq-19 (provider priority 19) would win so:libpq.so.5
+    - quench-zammad@local
+
+accounts:
+  groups:
+    - groupname: zammad
+      gid: 1001
+  users:
+    - username: zammad
+      uid: 1001
+      gid: 1001
+      homedir: /opt/zammad
+  run-as: 1001
+
+paths:
+  # file-based attachment storage; the chart mounts a volume here
+  - path: /opt/zammad/storage
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+# upstream's defaults (its Dockerfile), plus the bundle settings the vendored gems need
+environment:
+  RAILS_ENV: production
+  RAILS_LOG_TO_STDOUT: "true"
+  BUNDLE_APP_CONFIG: /opt/zammad/.bundle
+  BUNDLE_FROZEN: "true"
+  LD_PRELOAD: libjemalloc.so.2
+  ZAMMAD_DOCKER: "true"
+  POSTGRESQL_DB: zammad_production
+  POSTGRESQL_HOST: zammad-postgresql
+  POSTGRESQL_PORT: "5432"
+  POSTGRESQL_USER: zammad
+  POSTGRESQL_OPTIONS: "?pool=50"
+  RAILS_TRUSTED_PROXIES: "127.0.0.1,::1"
+  HOME: /opt/zammad
+
+work-dir: /opt/zammad
+
+entrypoint:
+  command: /usr/bin/zammad-entrypoint
+cmd: zammad-railsserver
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-zammad"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"

@@ -1,0 +1,170 @@
+# Packages Zammad into /opt/zammad with its gems vendored under vendor/bundle, built from
+# source against Wolfi's system libraries. The JS/CSS bundles are compiled here with Node,
+# then node_modules is dropped: like upstream's image, the runtime has no Node. Upstream's
+# bin/docker-entrypoint is kept, so the commands (zammad-init, zammad-railsserver,
+# zammad-scheduler, zammad-websocket, zammad-nginx) are the ones its own chart runs.
+package:
+  name: quench-zammad
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Zammad helpdesk, packaged on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - ruby-3.4                # satisfied by quench-ruby@local in the image (bundler included)
+      - libpq-18
+      - postgresql-18-client  # pg_isready, used by the entrypoint
+      - imlib2
+      - nginx
+      - bash
+      - busybox
+      # upstream's entrypoint is written for Debian's GNU tools: base64 rejecting its empty-value
+      # default, grep --max-count, sed \| alternation
+      - coreutils
+      - grep
+      - sed
+      - libxml2
+      - libxslt
+      - gmp
+      - yaml
+      - libffi
+      - jemalloc
+      - zlib
+      - libgcc
+      - libstdc++
+      - tzdata
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - ca-certificates-bundle
+      - build-base
+      - pkgconf
+      - git
+      - ruby-3.4
+      - ruby-3.4-dev
+      - ruby3.4-bundler
+      - postgresql-18-dev
+      - imlib2-dev
+      - libxml2-dev
+      - libxslt-dev
+      - yaml-dev
+      - gmp-dev
+      - openssl-4.0-dev  # ruby-3.4 and postgresql-18-dev are on OpenSSL 4
+      - libffi-dev
+      - zlib-dev
+      - nodejs-24
+      - corepack
+      - tzdata
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/zammad/zammad/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      extract: false
+  - runs: |
+      set -eu
+      APP="${{targets.destdir}}/opt/zammad"
+      install -d "$APP"
+      # unpack the release straight into the package: the workspace also holds the recipe dir
+      # (signing key, packages/, image tars), which must not ship
+      tar -xzf ${{package.version}}.tar.gz -C "$APP" --strip-components=1
+      cd "$APP"
+
+      export BUNDLE_APP_CONFIG="$APP/.bundle" RAILS_ENV=production
+      bundle config set --local path vendor/bundle
+      bundle config set --local without 'development:test'
+      # source gems only (the lock lists prebuilt linux and darwin platforms), nokogiri on the
+      # system libxml2 and libxslt
+      for p in aarch64-linux-gnu arm64-darwin x86_64-darwin x86_64-linux-gnu; do bundle lock --remove-platform "$p"; done
+      bundle config set --local force_ruby_platform true
+      bundle config set --local build.nokogiri '--use-system-libraries'
+      # fixed advisories (2026-12-17): addressable 2.9.2 (>= 2.10.0), rack 3.2.8 (>= 3.2.9),
+      # websocket-driver 0.9.1 (>= 0.9.2), webauthn 3.5.0 (GHSA-g35w-vq7x-8qcv, GHSA-97v8-p42x-qfhv,
+      # >= 3.5.2). Move only these, within the Gemfile.
+      bundle lock --update addressable rack websocket-driver webauthn --conservative
+      bundle install --jobs 4 --retry 3
+      ruby -e 'l = File.read("Gemfile.lock"); { "addressable" => "2.10.0", "rack" => "3.2.9", "websocket-driver" => "0.9.2", "webauthn" => "3.5.2" }.each { |g, f| v = l[/^    #{g} \(([\d.]+)\)/, 1]; abort("#{g} #{v} below #{f}") if v.nil? || Gem::Version.new(v) < Gem::Version.new(f); puts "#{g} #{v}" }'
+
+      # what the scan cannot see must not be there: nokogiri on the system libxml2, no
+      # precompiled platform in the lock, no bundled .libs directory
+      bundle exec ruby -e 'require "nokogiri"; v = Nokogiri::VERSION_INFO["libxml"]; abort("nokogiri libxml2 is #{v["source"]}, not system") unless v["source"] == "system"; puts "nokogiri #{Nokogiri::VERSION} on system libxml2 #{v["loaded"]}"'
+      test "$(sed -n '/^PLATFORMS/,/^$/p' Gemfile.lock | grep -c .)" = 2 || { grep -A6 '^PLATFORMS' Gemfile.lock; echo "Gemfile.lock lists a precompiled platform"; exit 1; }
+      if find vendor/bundle -type d -name '*.libs' | grep -q .; then echo "bundled native libs"; exit 1; fi
+
+      # assets, as upstream's Dockerfile: pnpm from packageManager, then precompile in safe mode
+      # with a placeholder database (nothing connects to it)
+      export COREPACK_HOME=/tmp/corepack COREPACK_ENABLE_DOWNLOAD_PROMPT=0 HOME=/tmp/home
+      mkdir -p /tmp/corepack-bin "$HOME" && corepack enable --install-directory /tmp/corepack-bin pnpm
+      export PATH="/tmp/corepack-bin:$PATH"
+      pnpm install --frozen-lockfile
+      touch db/schema.rb
+      ZAMMAD_SAFE_MODE=1 DATABASE_URL=postgresql://zammad:/zammad bundle exec rake assets:precompile
+      test -f public/assets/frontend/vite/.vite/manifest.json || test -f public/assets/frontend/vite/manifest.json
+      sh script/build/cleanup.sh
+      bundle exec bootsnap precompile --gemfile app/ lib/
+
+      # build leftovers
+      rm -rf node_modules .eslint-plugin-zammad/node_modules vendor/bundle/ruby/*/cache
+      find vendor/bundle \( -name '*.o' -o -name '*.la' -o -name '*.a' -o -name 'mkmf.log' -o -name 'gem_make.out' \) -delete
+
+      # writable paths go to /tmp (the entrypoint wrapper creates them); storage (file-based
+      # attachments) stays a directory the chart mounts a volume over
+      rm -rf tmp log && ln -s /tmp/zammad/tmp tmp && ln -s /tmp/zammad/log log
+      install -d storage
+
+      # upstream's entrypoint writes its nginx site into /etc/nginx and runs the packaged
+      # nginx.conf (root user, /run pid); point both at a nonroot config and /tmp
+      sed -i -e 's#/etc/nginx/conf.d/resolver.conf#/tmp/zammad/nginx/resolver.conf#' \
+             -e 's#/etc/nginx/sites-enabled/default#/tmp/zammad/nginx/site.conf#' \
+             -e "s#exec /usr/sbin/nginx -g 'daemon off;'#exec /usr/sbin/nginx -c /etc/zammad/nginx.conf -e /dev/stderr -g 'daemon off;'#" bin/docker-entrypoint
+      grep -q /tmp/zammad/nginx/site.conf bin/docker-entrypoint && grep -q /etc/zammad/nginx.conf bin/docker-entrypoint
+
+      install -d "${{targets.destdir}}/etc/zammad"
+      cat > "${{targets.destdir}}/etc/zammad/nginx.conf" <<'NGINX'
+      worker_processes auto;
+      pid /tmp/zammad/nginx/nginx.pid;
+      events { worker_connections 1024; }
+      http {
+          include /etc/nginx/mime.types;
+          default_type application/octet-stream;
+          access_log /dev/stdout;
+          client_body_temp_path /tmp/zammad/nginx/client-body;
+          proxy_temp_path       /tmp/zammad/nginx/proxy;
+          fastcgi_temp_path     /tmp/zammad/nginx/fastcgi;
+          uwsgi_temp_path       /tmp/zammad/nginx/uwsgi;
+          scgi_temp_path        /tmp/zammad/nginx/scgi;
+          include /tmp/zammad/nginx/*.conf;
+      }
+      NGINX
+
+      # Ruby's Dir.tmpdir rejects a world-writable /tmp without the sticky bit, which is what an
+      # emptyDir is, so TMPDIR gets a private 0700 directory
+      install -d "${{targets.destdir}}/usr/bin"
+      cat > "${{targets.destdir}}/usr/bin/zammad-entrypoint" <<'SH'
+      #!/bin/bash
+      set -e
+      mkdir -p /tmp/zammad/tmp/cache /tmp/zammad/tmp/pids /tmp/zammad/tmp/sockets /tmp/zammad/log /tmp/zammad/nginx
+      mkdir -p -m 0700 /tmp/zammad/run
+      export TMPDIR=/tmp/zammad/run
+      exec /opt/zammad/bin/docker-entrypoint "$@"
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/bin/zammad-entrypoint"
+      chmod -R a+rX,go-w "$APP"
+
+test:
+  pipeline:
+    - runs: |
+        test -x /usr/bin/zammad-entrypoint
+        test ! -e /opt/zammad/melange.rsa && test ! -e /opt/zammad/packages && test ! -e /opt/zammad/build.conf
+        test -d /opt/zammad/public/assets
+        cd /opt/zammad && BUNDLE_APP_CONFIG=/opt/zammad/.bundle bundle exec ruby -e 'require "rszr"; require "pg"; puts "rszr #{Rszr::VERSION}, pg #{PG::VERSION}"'

@@ -96,6 +96,7 @@ var table = map[string]check{
 	"it-tools-sharevb":                  {src: ghRel("sharevb/it-tools"), n: 1},
 	"langflow":                          {src: ghRel("langflow-ai/langflow"), n: 1},
 	"marimo":                            {src: ghRel("marimo-team/marimo"), n: 1},
+	"zammad":                            {src: ghRel("zammad/zammad"), n: 1},
 	"pairdrop":                          {src: ghRel("schlagmichdoch/PairDrop"), n: 1},
 	"glances":                           {src: pypiPkg("glances"), n: 1, f: filter{keep: numDots}},
 	"kestra":                            {src: ghRel("kestra-io/kestra"), n: 1},
