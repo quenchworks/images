@@ -60,7 +60,9 @@ pipeline:
           r = Requirement(raw)
           # prisma lives in "extra-proxy", but the proxy's auth error handler does
           # `import prisma` on every rejected request (500 instead of 401 without it)
-          if r.name.lower() == "prisma" and r.marker and r.marker.evaluate({"extra": "extra-proxy"}):
+          # a2a-sdk too: from 1.114.0 the proxy imports litellm.a2a_protocol while loading a config file, and its
+          # card resolver subclasses the SDK class, so the start dies with "NoneType takes no arguments" without it
+          if r.name.lower() in ("prisma", "a2a-sdk") and r.marker and r.marker.evaluate({"extra": "extra-proxy"}):
               print(f"{r.name}{r.specifier}")
               continue
           if r.marker is None or not r.marker.evaluate({"extra": "proxy"}):
@@ -193,6 +195,8 @@ pipeline:
         echo "litellm-enterprise got installed; the image must stay MIT"; exit 1
       fi
       "$VENV/bin/python" -c "import litellm.proxy.proxy_server as s; assert s.enterprise_proxy_config is None; print('proxy imports without enterprise')"
+      # loading a config file imports the A2A module (1.114.0+); the boot test runs without one, so check it here
+      "$VENV/bin/python" -c "import litellm.a2a_protocol; print('a2a_protocol imports')"
       "$VENV/bin/python" -c "import prisma; print('prisma importable')"
       "$VENV/bin/python" -c "import importlib.metadata as m, sys; v = m.version('litellm'); assert v == sys.argv[1], v" "${VER}"
 
