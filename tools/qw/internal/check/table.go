@@ -95,6 +95,7 @@ var table = map[string]check{
 	"it-tools":                          {src: ghRel("CorentinTh/it-tools"), n: 1, f: group(`^v?(\d{4}\.\d+\.\d+)-[0-9a-f]+$`)},
 	"it-tools-sharevb":                  {src: ghRel("sharevb/it-tools"), n: 1},
 	"langflow":                          {src: ghRel("langflow-ai/langflow"), n: 1},
+	"marimo":                            {src: ghRel("marimo-team/marimo"), n: 1},
 	"pairdrop":                          {src: ghRel("schlagmichdoch/PairDrop"), n: 1},
 	"glances":                           {src: pypiPkg("glances"), n: 1, f: filter{keep: numDots}},
 	"kestra":                            {src: ghRel("kestra-io/kestra"), n: 1},

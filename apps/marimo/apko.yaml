@@ -1,0 +1,62 @@
+# Assembles the marimo runtime image: the notebook server in a venv on Wolfi Python 3.13. Nonroot (1001),
+# multi-arch. Listens on 8080 and edits the notebooks in /notebooks (mount a volume there). Unlike upstream's
+# image (--no-token), access needs a token: a random one is printed at start, or pass --token-password-file.
+# For a read-only app instead: marimo run /notebooks/<file>.py --host 0.0.0.0 -p 8080.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - quench-marimo@local
+
+accounts:
+  groups:
+    - groupname: marimo
+      gid: 1001
+  users:
+    - username: marimo
+      uid: 1001
+      gid: 1001
+      homedir: /home/marimo
+  run-as: 1001
+
+paths:
+  - path: /home/marimo
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /notebooks
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+entrypoint:
+  command: /opt/marimo/venv/bin/marimo
+cmd: edit --headless --host 0.0.0.0 -p 8080 --skip-update-check /notebooks
+
+environment:
+  HOME: /home/marimo
+  MARIMO_SKIP_UPDATE_CHECK: "1"
+  PATH: /opt/marimo/venv/bin:/usr/bin:/bin
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+
+work-dir: /notebooks
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-marimo"
+  org.opencontainers.image.licenses: "Apache-2.0"
