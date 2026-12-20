@@ -53,7 +53,9 @@ func init() {
 			h, _ := pbkdf2.Key(sha256.New, string(k), []byte(pw), 1, 32)
 			return base64.StdEncoding.EncodeToString(h)
 		}
-		js := map[string]string{"Content-Type": "application/json", "Accept": "application/json"}
+		// 1.38 refuses a login without the client version header real Bitwarden clients send; older servers ignore it
+		const clientVer = "2026.11.5"
+		js := map[string]string{"Content-Type": "application/json", "Accept": "application/json", "Bitwarden-Client-Version": clientVer}
 		post := func(path string, v any, hdr map[string]string) (int, string) {
 			b, _ := json.Marshal(v)
 			return DoH("POST", base+path, string(b), hdr)
@@ -63,7 +65,7 @@ func init() {
 			rand.Read(dev)
 			f := url.Values{"grant_type": {"password"}, "username": {email}, "password": {mhash(pw)}, "scope": {"api offline_access"},
 				"client_id": {"web"}, "deviceType": {"9"}, "deviceIdentifier": {fmt.Sprintf("%x-%x-%x-%x-%x", dev[0:4], dev[4:6], dev[6:8], dev[8:10], dev[10:])}, "deviceName": {"smoke"}}
-			return DoH("POST", base+"/identity/connect/token", f.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"})
+			return DoH("POST", base+"/identity/connect/token", f.Encode(), map[string]string{"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json", "Bitwarden-Client-Version": clientVer})
 		}
 		const pw = "smoke-master-pass-2026"
 		token := func() string {

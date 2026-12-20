@@ -62,9 +62,11 @@ pipeline:
       sed -i '/^name = "vaultwarden"$/{n;s/^version = "1.0.0"$/version = "${{package.version}}"/}' Cargo.lock
       grep -A1 '^name = "vaultwarden"$' Cargo.lock | grep -qx 'version = "${{package.version}}"'
       export VW_VERSION="${{package.version}}"
-      # cookie 0.18.3: CVE-2026-140014 (2026-12-02 scan; same 0.18 line)
-      cargo update -p cookie --precise 0.18.3
-      grep -A1 '^name = "cookie"$' Cargo.lock | grep -qx 'version = "0.18.3"'
+      # cookie >= 0.18.3: CVE-2026-140014 (2026-12-02 scan; same 0.18 line). A floor: 1.38 already needs 0.18.4.
+      cv="$(grep -A1 '^name = "cookie"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+      if [ "$(printf '0.18.3\n%s\n' "$cv" | sort -V | head -1)" != 0.18.3 ]; then cargo update -p cookie --precise 0.18.3; fi
+      cv="$(grep -A1 '^name = "cookie"$' Cargo.lock | sed -n 's/^version = "\(.*\)"$/\1/p')"
+      [ "$(printf '0.18.3\n%s\n' "$cv" | sort -V | head -1)" = 0.18.3 ] || { echo "cookie $cv below 0.18.3"; exit 1; }
       # jsonwebtoken 12 signs session JWTs on rsa 0.10.0 (CVE-2023-49092); same change as upstream 4a0acc3314
       if grep -q '^jsonwebtoken = { version = "11.1.0"' Cargo.toml; then
         patch -p1 < jsonwebtoken-12.patch
