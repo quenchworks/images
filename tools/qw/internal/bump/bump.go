@@ -278,8 +278,10 @@ func chartLineDropped(app string, versions []string) string {
 		return false
 	}
 	charts := filepath.Join(core.ImagesRoot, "..", "charts", "quench")
+	appVerRe := regexp.MustCompile(`(?m)^appVersion:\s*"?v?([0-9][^"\s]*)"?\s*$`)
+	digestRe := regexp.MustCompile(`(?m)^\s*repository:\s*"?ghcr\.io/quenchworks/images/` + regexp.QuoteMeta(app) + `"?\s*\n\s*digest:`)
 	if b, err := os.ReadFile(filepath.Join(charts, app, "Chart.yaml")); err == nil {
-		if m := regexp.MustCompile(`(?m)^appVersion:\s*"?v?([0-9][^"\s]*)"?\s*$`).FindStringSubmatch(string(b)); m != nil && !onLine(m[1]) {
+		if m := appVerRe.FindStringSubmatch(string(b)); m != nil && !onLine(m[1]) {
 			return app + " " + m[1]
 		}
 	}
@@ -293,6 +295,13 @@ func chartLineDropped(app string, versions []string) string {
 		}
 		for _, m := range tagRe.FindAllStringSubmatch(string(b), -1) {
 			if !onLine(m[1]) {
+				return filepath.Base(filepath.Dir(f)) + " " + m[1]
+			}
+		}
+		// a digest-only pin runs the chart's appVersion (immich's machine-learning image, dropped 2026-12-20)
+		if digestRe.MatchString(string(b)) {
+			cb, _ := os.ReadFile(filepath.Join(filepath.Dir(f), "Chart.yaml"))
+			if m := appVerRe.FindStringSubmatch(string(cb)); m != nil && !onLine(m[1]) {
 				return filepath.Base(filepath.Dir(f)) + " " + m[1]
 			}
 		}
