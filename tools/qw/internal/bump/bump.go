@@ -266,6 +266,18 @@ func wolfiPin(pkg, v string) string {
 // as "<chart> <version>". It reads the app's own chart appVersion and every chart's repository/tag pair for the
 // image (rqlite, ollama and victorialogs were stranded by appVersion on 2026-10-04; on 2026-12-08 the
 // clickhouse-operator and victoriametrics-operator charts by a tag pinning another app's image).
+// onLineOf: pin shares a major.minor line with one of versions.
+func onLineOf(pin string, versions []string) bool {
+	p := strings.Split(strings.TrimLeft(pin, "v"), ".")
+	line := strings.Join(p[:min(2, len(p))], ".") + "."
+	for _, v := range versions {
+		if strings.HasPrefix(strings.TrimLeft(v, "v")+".", line) {
+			return true
+		}
+	}
+	return false
+}
+
 func chartLineDropped(app string, versions []string) string {
 	onLine := func(pin string) bool {
 		p := strings.Split(strings.TrimLeft(pin, "v"), ".")
@@ -301,7 +313,8 @@ func chartLineDropped(app string, versions []string) string {
 		// a digest-only pin runs the chart's appVersion (immich's machine-learning image, dropped 2026-12-20)
 		if digestRe.MatchString(string(b)) {
 			cb, _ := os.ReadFile(filepath.Join(filepath.Dir(f), "Chart.yaml"))
-			if m := appVerRe.FindStringSubmatch(string(cb)); m != nil && !onLine(m[1]) {
+			// only when appVersion is this image's version: on a line it ships now (neuvector's 5.7.0 is not a scanner version)
+			if m := appVerRe.FindStringSubmatch(string(cb)); m != nil && !onLine(m[1]) && onLineOf(m[1], core.Current(app)) {
 				return filepath.Base(filepath.Dir(f)) + " " + m[1]
 			}
 		}
