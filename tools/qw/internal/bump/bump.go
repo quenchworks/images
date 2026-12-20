@@ -515,7 +515,7 @@ func Run(args []string) int {
 		block := "declare -A " + m + "=(\n" + strings.Join(body, "\n") + "\n)"
 		// maps come in BOTH layouts; rewriting only one moves VERSIONS and leaves the map
 		// stale, which dies later on `PIN[$1]: unbound variable`
-		multi := regexp.MustCompile(`declare -A ` + m + `=\(\n(?:\s*\[[^\]]+\]=(?:"[^"\n]*"|\S*)\n)*\)`)
+		multi := regexp.MustCompile(`declare -A ` + m + `=\(\n(?:\s*\[[^\]]+\]=(?:"[^"\n]*"|\S*)[ \t]*(?:#[^\n]*)?\n)*\)`)
 		single := regexp.MustCompile(`declare -A ` + m + `=\((?:\s*\[[^\]]+\]=(?:"[^"\n]*"|\S*))+\s*\)`)
 		switch {
 		case multi.MatchString(text):
