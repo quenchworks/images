@@ -1,0 +1,35 @@
+--- a/encryption/encryption.go
++++ b/encryption/encryption.go
+@@ -52,8 +52,13 @@
+ 
+ // lowOrderBoxKey is the box key every low-order peer key produces: X25519 yields all
+ // zeros for any private key, so the key is a constant anyone can compute.
+-var lowOrderBoxKey = func() [32]byte {
+-	var key, zeroPeer, anyPriv [32]byte
++//
++// golang.org/x/crypto 0.60.0 and later make box.Precompute panic on a low-order peer key
++// instead, so the panic is recovered here and the key stays all zero, which no valid
++// shared key equals.
++var lowOrderBoxKey = func() (key [32]byte) {
++	defer func() { _ = recover() }()
++	var zeroPeer, anyPriv [32]byte
+ 	anyPriv[0] = 1
+ 	box.Precompute(&key, &zeroPeer, &anyPriv)
+ 	return key
+@@ -61,8 +66,14 @@
+ 
+ // precompute derives the box shared key with box.Precompute and refuses a low-order peer
+ // key, whose box key would be independent of our private key.
+-func precompute(peerPublicKey, privateKey wgtypes.Key) (*[32]byte, error) {
+-	shared := new([32]byte)
++func precompute(peerPublicKey, privateKey wgtypes.Key) (shared *[32]byte, err error) {
++	// x/crypto 0.60.0+ panics on a low-order peer key: return the same error instead.
++	defer func() {
++		if recover() != nil {
++			shared, err = nil, fmt.Errorf("derive shared key with peer %s: low-order public key", peerPublicKey.String())
++		}
++	}()
++	shared = new([32]byte)
+ 	box.Precompute(shared, (*[32]byte)(&peerPublicKey), (*[32]byte)(&privateKey))
+ 	if subtle.ConstantTimeCompare(shared[:], lowOrderBoxKey[:]) == 1 {
+ 		return nil, fmt.Errorf("derive shared key with peer %s: low-order public key", peerPublicKey.String())
