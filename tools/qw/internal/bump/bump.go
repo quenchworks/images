@@ -499,7 +499,7 @@ func Run(args []string) int {
 		keys := append([]string(nil), versions...)
 		if borrowed {
 			if old := regexp.MustCompile(`declare -A ` + m + `=\(([^)]*)\)`).FindStringSubmatch(text); old != nil {
-				for _, kv := range regexp.MustCompile(`\[([^\]]+)\]=(\S+)`).FindAllStringSubmatch(old[1], -1) {
+				for _, kv := range regexp.MustCompile(`\[([^\]]+)\]=("[^"\n]*"|\S+)`).FindAllStringSubmatch(old[1], -1) {
 					if _, ok := entries[m][kv[1]]; !ok {
 						entries[m][kv[1]] = kv[2]
 						keys = append(keys, kv[1])
@@ -515,8 +515,8 @@ func Run(args []string) int {
 		block := "declare -A " + m + "=(\n" + strings.Join(body, "\n") + "\n)"
 		// maps come in BOTH layouts; rewriting only one moves VERSIONS and leaves the map
 		// stale, which dies later on `PIN[$1]: unbound variable`
-		multi := regexp.MustCompile(`declare -A ` + m + `=\(\n(?:\s*\[[^\]]+\]=\S*\n)*\)`)
-		single := regexp.MustCompile(`declare -A ` + m + `=\((?:\s*\[[^\]]+\]=\S*)+\s*\)`)
+		multi := regexp.MustCompile(`declare -A ` + m + `=\(\n(?:\s*\[[^\]]+\]=(?:"[^"\n]*"|\S*)\n)*\)`)
+		single := regexp.MustCompile(`declare -A ` + m + `=\((?:\s*\[[^\]]+\]=(?:"[^"\n]*"|\S*))+\s*\)`)
 		switch {
 		case multi.MatchString(text):
 			text = replaceFirst(multi, text, block)
@@ -531,7 +531,7 @@ func Run(args []string) int {
 			shape := mapShapes[m]
 			if hand[m] {
 				// a hand-filled value was written by a person, not fetched: only refuse an empty one
-				shape = regexp.MustCompile(`^\S+$`)
+				shape = regexp.MustCompile(`^(?:"[^"\n]*"|\S+)$`)
 			}
 			if shape == nil {
 				shape = mapShapes["SHA256"]
@@ -603,7 +603,7 @@ func mapValue(text, m, v string) string {
 	if body == nil {
 		return ""
 	}
-	if e := regexp.MustCompile(`\[` + regexp.QuoteMeta(v) + `\]=(\S+)`).FindStringSubmatch(body[1]); e != nil {
+	if e := regexp.MustCompile(`\[` + regexp.QuoteMeta(v) + `\]=("[^"\n]*"|\S+)`).FindStringSubmatch(body[1]); e != nil {
 		return e[1]
 	}
 	return ""
