@@ -88,14 +88,33 @@ pipeline:
       printf '#!/bin/sh\nexec cargo auditable "$@"\n' > /tmp/cargo-wrap/cargo-a
       chmod +x /tmp/cargo-wrap/cargo-a
       export CARGO=/tmp/cargo-wrap/cargo-a
+      # omniauth 2.4.2 (GHSA-hrv3-7rwv-g99h, fixed 2.4.3, 2026-12-20), kept on its 2.4 line; a no-op when the lock
+      # already carries the fix
+      bundle lock --update omniauth --patch --conservative
+      ruby -e 'v = File.read("Gemfile.lock")[/^    omniauth \(([\d.]+)\)/, 1]; abort("omniauth #{v} below 2.4.3") if v && Gem::Version.new(v) < Gem::Version.new("2.4.3")'
       bundle install --jobs 4 --retry 3
       bundle exec ruby -e 'require "nokogiri"; v = Nokogiri::VERSION_INFO["libxml"]; abort("nokogiri libxml2 is #{v["source"]}, not system") unless v["source"] == "system"; puts "nokogiri #{Nokogiri::VERSION} on system libxml2 #{v["loaded"]}"'
       bundle exec ruby -e 'require "rgeo"; abort("rgeo without GEOS") unless RGeo::Geos.supported?; require "h3"; puts "rgeo GEOS ok, h3 #{H3.from_string("8928308280fffff")}"'
       if find vendor/bundle -type d -name '*.libs' | grep -q .; then echo "bundled native libs"; exit 1; fi
       # The seeds create demo@dawarich.app with the password 'safepassword', an admin anyone can sign in as. The
       # first admin comes from ADMIN_EMAIL and ADMIN_PASSWORD instead, and none is made without a password.
+      # 1.26.0 seeds the demo user only in development, so there the env admin is appended instead.
       ruby -e '
         s = File.read("db/seeds.rb")
+        if s.include?("if Rails.env.development? && User.none?\n")
+          # 1.26: outside development the first admin registers at /setup; ADMIN_PASSWORD (as the chart and
+          # earlier lines take it) still makes that admin on the first boot, and nothing is made without it
+          s << <<~ADMIN
+
+            if User.none? && !ENV["ADMIN_PASSWORD"].to_s.empty?
+              User.create!(email: ENV.fetch("ADMIN_EMAIL", "admin@dawarich.local"), password: ENV["ADMIN_PASSWORD"],
+                           password_confirmation: ENV["ADMIN_PASSWORD"], admin: true, status: :active,
+                           active_until: 100.years.from_now)
+            end
+          ADMIN
+          File.write("db/seeds.rb", s)
+          exit
+        end
         { "if User.none?\n" => "if User.none? && !ENV[\"ADMIN_PASSWORD\"].to_s.empty?\n",
           "email = '"'"'demo@dawarich.app'"'"'" => "email = ENV.fetch(\"ADMIN_EMAIL\", \"admin@dawarich.local\")",
           "password: '"'"'safepassword'"'"',\n" => "password: ENV[\"ADMIN_PASSWORD\"],\n",

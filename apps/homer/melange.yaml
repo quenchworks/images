@@ -31,10 +31,13 @@ pipeline:
   - runs: |
       set -eu
       export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
-      # package.json pins pnpm@11.9.0 (packageManager)
-      grep -q '"packageManager": "pnpm@11.9.0' package.json
-      npm install -g --prefix "$HOME/.g" pnpm@11.9.0
+      # pnpm as package.json pins it (packageManager: 11.9.0 to 26.11, 12.26.0 from 26.12.2); only the built
+      # static site ships, so pnpm 12's lockfile format is not a scan blind spot here
+      pv=$(sed -n 's/.*"packageManager": "pnpm@\([0-9.]*\).*/\1/p' package.json)
+      [ -n "$pv" ]
+      npm install -g --prefix "$HOME/.g" "pnpm@$pv"
       export PATH="$HOME/.g/bin:$PATH"
+      pnpm --version | grep -qx "$pv"
       pnpm install --frozen-lockfile
       NODE_ENV=production pnpm run build
       test -f dist/index.html
