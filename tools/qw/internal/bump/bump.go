@@ -126,12 +126,19 @@ func melangeURIs(app, v, arch string) []string {
 		return nil
 	}
 	amap := archVars(text)[arch]
+	conf := readApp(app, "build.conf")
 	var out []string
 	for _, m := range regexp.MustCompile(`(?:(?:uri|url|binurl|srvurl)[:=]\s*"?|curl [^\n]*?")(https://[^\s"']+)`).FindAllStringSubmatch(text, -1) {
 		u := subVer(m[1], v)
 		u = regexp.MustCompile(`\$\{VER\}|\$VER\b`).ReplaceAllString(u, v)
 		for k, val := range amap {
 			u = strings.ReplaceAll(strings.ReplaceAll(u, "${"+k+"}", val), "$"+k, val)
+		}
+		// a placeholder whose build.conf map already holds this version's value (a tag spelling)
+		for _, ph := range regexp.MustCompile(`__([A-Z0-9_]+)__`).FindAllStringSubmatch(u, -1) {
+			if val := mapValue(conf, ph[1], v); val != "" {
+				u = strings.ReplaceAll(u, ph[0], val)
+			}
 		}
 		if strings.Contains(u, "${") || strings.Contains(u, "__") {
 			continue
@@ -319,6 +326,7 @@ func Run(args []string) int {
 	// any other map render() puts in a placeholder the recipe pairs with a fetch uri
 	phs := placeholders(text)
 	generic := map[string]string{}
+	hand := map[string]bool{}
 	var unknown []string
 	for _, m := range maps {
 		if known[m] {
@@ -329,6 +337,11 @@ func Run(args []string) int {
 				generic[m] = ph
 				continue
 			}
+		}
+		// a map filled by hand for every requested version (a toolchain, a tag spelling) is carried as is
+		if mapCovers(text, m, versions) {
+			hand[m] = true
+			continue
 		}
 		unknown = append(unknown, m)
 	}
@@ -399,6 +412,8 @@ func Run(args []string) int {
 				if val, err = fetchSha(picked, shaAlgo); err != nil {
 					return fail("%v", err)
 				}
+			case hand[m]:
+				val = mapValue(text, m, v)
 			case generic[m] != "":
 				u, algo := uriFor(app, v, generic[m])
 				if u == "" {
@@ -489,6 +504,10 @@ func Run(args []string) int {
 	for _, m := range maps {
 		for v, val := range entries[m] {
 			shape := mapShapes[m]
+			if hand[m] {
+				// a hand-filled value was written by a person, not fetched: only refuse an empty one
+				shape = regexp.MustCompile(`^\S+$`)
+			}
 			if shape == nil {
 				shape = mapShapes["SHA256"]
 				if _, algo := uriFor(app, "0", generic[m]); algo == "sha512" {
@@ -536,4 +555,31 @@ func lessMixed(a, b string) bool {
 		}
 	}
 	return len(pa) < len(pb)
+}
+
+// mapCovers reports whether the build.conf map m has an entry for every version, in either layout
+// (one [v]=x per line, or all on the declare line).
+func mapCovers(text, m string, versions []string) bool {
+	body := regexp.MustCompile(`(?s)declare -A ` + regexp.QuoteMeta(m) + `=\((.*?)\)`).FindStringSubmatch(text)
+	if body == nil {
+		return false
+	}
+	for _, v := range versions {
+		if !strings.Contains(body[1], "["+v+"]=") {
+			return false
+		}
+	}
+	return true
+}
+
+// mapValue is the value build.conf map m holds for version v.
+func mapValue(text, m, v string) string {
+	body := regexp.MustCompile(`(?s)declare -A ` + regexp.QuoteMeta(m) + `=\((.*?)\)`).FindStringSubmatch(text)
+	if body == nil {
+		return ""
+	}
+	if e := regexp.MustCompile(`\[` + regexp.QuoteMeta(v) + `\]=(\S+)`).FindStringSubmatch(body[1]); e != nil {
+		return e[1]
+	}
+	return ""
 }
