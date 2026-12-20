@@ -56,6 +56,8 @@ pipeline:
         echo "$2  $new" | sha256sum -c -
         rm -f "$old"
       }
+      # 2.4 ships log4j 2.26.1 already: swap only a dist on 2.25.3, and hold every other at the floor
+      if [ -f "$dest/lib/log4j-core-2.25.3.jar" ]; then
       swap log4j-1.2-api              4dd812dc5a6343f542a9e0046b1ec78ecf10bdd5a8c15745101cdd8b9aa24974
       swap log4j-api                  64777f73ea0b3104c04eb82befbdccc30a425a19e83ad06cb2f93aa303511863
       swap log4j-core                 050c4f85deb48b055e9c041ac39043fbb79ce477841a11a1eb2969c86c6a0072
@@ -63,6 +65,12 @@ pipeline:
       swap log4j-slf4j-impl           3d25b926bc6025c47ec010459749c12aa66b9d5537ba1922d67d89a098a66607
       n="$(ls "$dest"/lib/log4j-*.jar | grep -vc -- '-2.25.5.jar' || true)"
       [ "$n" = 0 ] || { echo "FATAL: a log4j jar is still on another version"; ls "$dest"/lib/log4j-*; exit 1; }
+      else
+        for j in "$dest"/lib/log4j-*.jar; do
+          v="$(basename "$j" .jar | sed 's/.*-//')"
+          [ "$(printf '2.25.5\n%s\n' "$v" | sort -V | head -1)" = 2.25.5 ] || { echo "FATAL: $j below 2.25.5"; exit 1; }
+        done
+      fi
       chmod -R a+rX "$dest"
 
       # Container entrypoint. Mirrors apache/flink-docker's: config lives in a writable
