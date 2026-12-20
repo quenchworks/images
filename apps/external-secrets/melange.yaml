@@ -84,8 +84,12 @@ pipeline:
       test "$(grep -c '^\[\[package' "$LOCK")" -gt 30 || { echo "too few crates read from core.wasm"; exit 1; }
       # time 0.3.46 (CVE-2026-25727, RFC 2822 parser) is VEXed on the wasm name section:
       # fail if the names go away or an RFC 2822 symbol appears.
-      LC_ALL=C grep -aq '_ZN4time7parsing' "$W" || { echo "core.wasm has no time symbol names; re-check the time VEX"; exit 1; }
-      if LC_ALL=C grep -aqi 'rfc2822' "$W"; then echo "core.wasm now has the time RFC 2822 parser; re-check the time VEX"; exit 1; fi
+      # Only while the wasm still carries time 0.3.46: SDK 0.5.0 (external-secrets 3.0) moved to 0.3.55 and
+      # stripped its names, so the VEX no longer applies and the scan judges that version on its own.
+      if awk 'p && /^version = "0.3.46"$/ {f=1} {p = ($0 == "name = \"time\"")} END {exit !f}' "$LOCK"; then
+        LC_ALL=C grep -aq '_ZN4time7parsing' "$W" || { echo "core.wasm has no time symbol names; re-check the time VEX"; exit 1; }
+        if LC_ALL=C grep -aqi 'rfc2822' "$W"; then echo "core.wasm now has the time RFC 2822 parser; re-check the time VEX"; exit 1; fi
+      fi
       # Every Rust artifact must carry .dep-v0 or ship beside a Cargo.lock.
       D="${{targets.destdir}}"
       find "$D" -type f -size +100k | while read -r f; do
