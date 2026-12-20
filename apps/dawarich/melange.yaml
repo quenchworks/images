@@ -90,8 +90,10 @@ pipeline:
       export CARGO=/tmp/cargo-wrap/cargo-a
       # omniauth 2.4.2 (GHSA-hrv3-7rwv-g99h, fixed 2.4.3, 2026-12-20), kept on its 2.4 line; a no-op when the lock
       # already carries the fix
-      bundle lock --update omniauth --patch --conservative
-      ruby -e 'v = File.read("Gemfile.lock")[/^    omniauth \(([\d.]+)\)/, 1]; abort("omniauth #{v} below 2.4.3") if v && Gem::Version.new(v) < Gem::Version.new("2.4.3")'
+      # action_text-trix 2.1.19 (GHSA-gvfx-pgvh-w672, -9r93-g3mq-3hqw, >= 2.1.20) and jwt 3.3.0 (GHSA-gp6v-qjfx-hrxc,
+      # >= 3.3.1) on the 1.25 line, same treatment
+      bundle lock --update omniauth action_text-trix jwt --patch --conservative
+      ruby -e 'l = File.read("Gemfile.lock"); { "omniauth" => "2.4.3", "action_text-trix" => "2.1.20", "jwt" => "3.3.1" }.each { |g, f| v = l[/^    #{g} \(([\d.]+)\)/, 1]; abort("#{g} #{v} below #{f}") if v && Gem::Version.new(v) < Gem::Version.new(f) }'
       bundle install --jobs 4 --retry 3
       bundle exec ruby -e 'require "nokogiri"; v = Nokogiri::VERSION_INFO["libxml"]; abort("nokogiri libxml2 is #{v["source"]}, not system") unless v["source"] == "system"; puts "nokogiri #{Nokogiri::VERSION} on system libxml2 #{v["loaded"]}"'
       bundle exec ruby -e 'require "rgeo"; abort("rgeo without GEOS") unless RGeo::Geos.supported?; require "h3"; puts "rgeo GEOS ok, h3 #{H3.from_string("8928308280fffff")}"'

@@ -126,7 +126,11 @@ pipeline:
       # symfony 6.4.48..6.4.50 (2026-11-26 Symfony release, CVE-2026-133743 and the rest of that set): 6.4.51 on the same
       # line. -W keeps the 6.4.* extra.symfony.require; then every listed package at or above 6.4.51.
       S="http-kernel framework-bundle routing serializer security-core http-client doctrine-bridge expression-language security-http"
-      composer update --no-install --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies $(printf 'symfony/%s ' $S)
+      # extra.symfony.require is enforced by the Flex plugin, which is not installed yet under --no-install, so -W
+      # moved security-http to 7.4 on 2.76 (a fatal at boot). Hold every symfony/* package the release locks on 6.4.
+      L64=$(php -r 'foreach(json_decode(file_get_contents("composer.lock"),true)["packages"] as $p) if(str_starts_with($p["name"],"symfony/") && str_starts_with(ltrim($p["version"],"v"),"6.4.")) echo $p["name"],":6.4.* ";')
+      [ -n "$L64" ]; export L64
+      composer update --no-install --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies $(printf 'symfony/%s ' $S) $L64
       for n in $S; do
         php -r '$l=json_decode(file_get_contents("composer.lock"),true);
           foreach($l["packages"] as $p) if($p["name"]===$argv[1]){ $v=ltrim($p["version"],"v");
@@ -135,7 +139,9 @@ pipeline:
       done
       # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
       # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
-      composer update --no-install --no-dev --no-interaction --no-progress --no-scripts --with-dependencies 'symfony/*'
+      composer update --no-install --no-dev --no-interaction --no-progress --no-scripts --with-dependencies 'symfony/*' $L64
+      # nothing the release locked on 6.4 may leave that line
+      php -r '$bad=0; foreach(json_decode(file_get_contents("composer.lock"),true)["packages"] as $p) if(str_starts_with($p["name"],"symfony/") && preg_match("/^v?[78]\\./",$p["version"]) && str_contains(" ".getenv("L64")," ".$p["name"].":")) { fwrite(STDERR,$p["name"]." moved to ".$p["version"]."\n"); $bad=1; } exit($bad);'
       php -r '$min=["5.4"=>"5.4.59","6.4"=>"6.4.53","7.4"=>"7.4.27","8.1"=>"8.1.15","8.2"=>"8.2.2"]; $bad=0;
         foreach(json_decode(file_get_contents("composer.lock"),true)["packages"] as $p){ if(!in_array($p["name"],array_map(fn($n)=>"symfony/".$n,explode(" ","browser-kit cache dom-crawler error-handler expression-language form framework-bundle http-client http-foundation http-kernel mailer mime monolog-bridge psr-http-message-bridge routing security-bundle security-core security-http serializer validator")))) continue;
           $v=ltrim($p["version"],"v"); $l=implode(".",array_slice(explode(".",$v),0,2));
@@ -168,8 +174,8 @@ pipeline:
       cd /opt/kimai
       # wait for the database (up to 2 minutes): kimai:install fails hard when it cannot connect
       i=0
-      until php bin/console doctrine:query:sql 'SELECT 1' >/dev/null 2>&1; do
-        i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database at DATABASE_URL did not answer" >&2; exit 1; }
+      until out=$(php bin/console doctrine:query:sql 'SELECT 1' 2>&1); do
+        i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database at DATABASE_URL did not answer:" >&2; printf '%s\n' "$out" | head -n 25 >&2; exit 1; }
         sleep 2
       done
       rm -rf /var/lib/kimai/var/cache/prod
