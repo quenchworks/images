@@ -279,7 +279,10 @@ exec longhorn controller smoke --frontend "" --size 64m --current-size 64m --rep
 		if get("other.sish.test") == "quench-tunneled" {
 			t.Fatalf("an unknown subdomain reached the tunnel")
 		}
-		if regexp.MustCompile(`panic|read-only file system`).MatchString(t.Logs(name)) {
+		// 4.2 tries to add a post-quantum host key beside the mounted one and continues without it on a
+		// read-only keys directory (a mounted Secret in the chart): that one warning is expected
+		logs := regexp.MustCompile(`(?m)^.*unable to create post-quantum host key.*$`).ReplaceAllString(t.Logs(name), "")
+		if regexp.MustCompile(`panic|read-only file system`).MatchString(logs) {
 			t.Fatalf("crashed or wrote to the root\n%s", t.Logs(name))
 		}
 		t.Logf("smoke test passed: HTTP tunnel over ssh -R, unknown subdomain refused, user %s", u)
