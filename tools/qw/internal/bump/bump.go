@@ -189,6 +189,15 @@ func bareTag(mel string) string {
 
 func tagCommit(app, v string) string {
 	mel := readApp(app, "melange.yaml")
+	// a recipe cloning several repos (documentdb: pg_cron, rum, mongo-c-driver) gives no way to tell which
+	// one the app's tag is in; guessing the first wrote pg_cron commits for documentdb (2026-12-20)
+	repos := map[string]bool{}
+	for _, r := range regexp.MustCompile(`repository:\s*https://github\.com/([^\s/]+/[^\s/.]+)`).FindAllStringSubmatch(mel, -1) {
+		repos[r[1]] = true
+	}
+	if len(repos) > 1 {
+		return ""
+	}
 	m := regexp.MustCompile(`repository:\s*https://github\.com/([^\s/]+/[^\s/.]+)`).FindStringSubmatch(mel)
 	if m == nil {
 		m = regexp.MustCompile(`uri:\s*https://github\.com/([^\s/]+/[^\s/.]+)/archive/`).FindStringSubmatch(mel)
@@ -417,6 +426,10 @@ func Run(args []string) int {
 			case generic[m] != "":
 				u, algo := uriFor(app, v, generic[m])
 				if u == "" {
+					// the uri needs another map's value: a hash already written for this version is kept
+					if val = mapValue(text, m, v); val != "" {
+						break
+					}
 					return fail("no resolvable uri for __%s__ at %s (it needs another map's value) -- bump by hand", generic[m], v)
 				}
 				if val, err = fetchSha(u, algo); err != nil {
@@ -424,6 +437,9 @@ func Run(args []string) int {
 				}
 			case m == "COMMIT" || m == "COMMITS":
 				if val = tagCommit(app, v); val == "" {
+					val = mapValue(text, m, v) // a tag spelled differently (documentdb v1.3-0): keep the written commit
+				}
+				if val == "" {
 					return fail("could not resolve tag->commit for %s", v)
 				}
 			case m == "PIN":
