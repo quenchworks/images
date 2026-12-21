@@ -228,8 +228,11 @@ pipeline:
       mkdir -p "$(dirname "$INFLUXD_BOLT_PATH")" "$INFLUXD_ENGINE_PATH" \
                "$INFLUXD_CONFIG_PATH" "$(dirname "$INFLUX_CONFIGS_PATH")" /tmp
 
-      # First-run setup: only when the bolt is uninitialized AND init env is provided.
-      if [ "${DOCKER_INFLUXDB_INIT_MODE:-}" = "setup" ] && [ ! -s "$INFLUXD_BOLT_PATH" ]; then
+      # First-run setup, when init env is provided and setup has not completed. The marker, not the
+      # bolt file, decides: influxd writes the bolt as it starts, so a pod killed mid-setup used to
+      # restart with a bolt, skip setup and never create the admin token (every request 401).
+      marker="$(dirname "$INFLUXD_BOLT_PATH")/.quench-setup-done"
+      if [ "${DOCKER_INFLUXDB_INIT_MODE:-}" = "setup" ] && [ ! -e "$marker" ]; then
         : "${DOCKER_INFLUXDB_INIT_USERNAME:?DOCKER_INFLUXDB_INIT_USERNAME is required for setup mode}"
         : "${DOCKER_INFLUXDB_INIT_PASSWORD:?DOCKER_INFLUXDB_INIT_PASSWORD is required for setup mode}"
         : "${DOCKER_INFLUXDB_INIT_ORG:?DOCKER_INFLUXDB_INIT_ORG is required for setup mode}"
@@ -253,10 +256,15 @@ pipeline:
           --bucket "$DOCKER_INFLUXDB_INIT_BUCKET")
         [ -n "${DOCKER_INFLUXDB_INIT_RETENTION:-}" ] && setup_args+=(--retention "$DOCKER_INFLUXDB_INIT_RETENTION")
         [ -n "${DOCKER_INFLUXDB_INIT_ADMIN_TOKEN:-}" ] && setup_args+=(--token "$DOCKER_INFLUXDB_INIT_ADMIN_TOKEN")
-        influx "${setup_args[@]}"
+        # an instance set up before the marker existed answers ErrAlreadySetUp: that is done, not a failure
+        if ! out="$(influx "${setup_args[@]}" 2>&1)"; then
+          grep -qF 'instance has already been set up' <<<"$out" || { echo "$out"; kill "$IPID" 2>/dev/null || true; exit 1; }
+        fi
+        echo "$out"
 
         kill "$IPID" 2>/dev/null || true
         wait "$IPID" 2>/dev/null || true
+        touch "$marker"
         echo "influxdb: first-run setup complete."
       fi
 

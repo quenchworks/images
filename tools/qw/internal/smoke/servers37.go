@@ -53,7 +53,43 @@ func init() {
 		auth["Content-Type"] = "application/vnd.flux"
 		_, res := DoH("POST", "http://127.0.0.1:8086/api/v2/query?org="+org, `from(bucket:"`+bucket+`") |> range(start:-1h) |> filter(fn:(r)=>r._measurement=="smoke")`, auth)
 		t.Contains(res, ",42", "point returned by query")
-		t.Logf("smoke test passed (nonroot user: %s; write+query)", t.User("1001"))
+
+		// A pod killed mid-setup restarts with a bolt file and no admin token. Reproduce it: run once without
+		// setup (influxd writes the bolt, nothing is onboarded), then start in setup mode on the same volume.
+		vol := t.Name("vol")
+		t.Docker("volume", "create", vol)
+		t.Cleanup(func() { docker("volume", "rm", "-f", vol) })
+		run := func(n string, setup bool) {
+			f := []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-v", vol + ":/var/lib/influxdb2",
+				"--tmpfs", "/etc/influxdb2:rw,mode=0700,uid=1001,gid=1001", "-p", "127.0.0.1:18086:8086"}
+			if setup {
+				f = append(f, "-e", "DOCKER_INFLUXDB_INIT_MODE=setup", "-e", "DOCKER_INFLUXDB_INIT_USERNAME=admin",
+					"-e", "DOCKER_INFLUXDB_INIT_PASSWORD=quenchworks-smoke-pw", "-e", "DOCKER_INFLUXDB_INIT_ORG="+org,
+					"-e", "DOCKER_INFLUXDB_INIT_BUCKET="+bucket, "-e", "DOCKER_INFLUXDB_INIT_ADMIN_TOKEN="+token)
+			}
+			t.Start(n, f)
+			t.waitFor(90, 2*time.Second, n, "influxd did not become healthy on the volume", func() bool {
+				_, h := Get("http://127.0.0.1:18086/health")
+				return strings.Contains(h, `"status":"pass"`)
+			})
+		}
+		write := func(n string) {
+			if c, r := DoH("POST", "http://127.0.0.1:18086/api/v2/write?org="+org+"&bucket="+bucket+"&precision=s",
+				"smoke,host=resume value=7 "+strconv.FormatInt(time.Now().Unix(), 10), map[string]string{"Authorization": "Token " + token}); c/100 != 2 {
+				t.Fatalf("write after an interrupted setup: %d %s\n%s", c, r, t.Logs(n))
+			}
+		}
+		bare := t.Name("bare")
+		run(bare, false)
+		t.Docker("rm", "-f", bare)
+		resumed := t.Name("resumed")
+		run(resumed, true)
+		write(resumed)
+		t.Docker("rm", "-f", resumed)
+		again := t.Name("again")
+		run(again, true) // set up and marked: the restart must not try setup again
+		write(again)
+		t.Logf("smoke test passed (nonroot user: %s; write+query; setup resumes after an interrupted first run)", t.User("1001"))
 	})
 	register("netdata", func(t *T) {
 		const b = "http://127.0.0.1:19999/api/v1"
