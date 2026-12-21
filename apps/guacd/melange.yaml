@@ -15,7 +15,7 @@ package:
     runtime:
       - ca-certificates-bundle
       # the RDP plugin loads FreeRDP's channel and codec plugins at run time
-      - freerdp-libs
+      - freerdp-3-libs
       # fonts for SSH/telnet terminal rendering through pango
       - ttf-dejavu
 
@@ -32,7 +32,7 @@ environment:
       - busybox
       - ca-certificates-bundle
       - cairo-dev
-      - freerdp-dev
+      - freerdp-3-dev
       - libjpeg-turbo-dev
       - libpng-dev
       - libssh2-dev
@@ -59,10 +59,15 @@ pipeline:
       # upstream builds with -Werror; GCC 16 warns on a redefined _XOPEN_SOURCE in
       # config.h. CFLAGS follows AM_CFLAGS on the compile line, so this wins.
       export CFLAGS="${CFLAGS:-} -Wno-error"
+      # configure puts -Werror into CPPFLAGS (after CFLAGS) once it finds FreeRDP 3, and
+      # FreeRDP 3.35's own headers warn deprecated (codecs_free): every FreeRDP probe then
+      # failed, FREERDP_HAS_CONTEXT went undefined and the build used freerdp->input
+      export CPPFLAGS="${CPPFLAGS:-} -Wno-error=deprecated-declarations"
       ./configure --prefix=/usr --sbindir=/usr/bin --sysconfdir=/etc --disable-static \
         --disable-guaclog --disable-guacenc --without-libwebsockets \
         | tee configure.out
       # Every protocol this image advertises must actually be enabled.
+      grep -F 'whether freerdp structs have a context... yes' configure.out || { echo "FreeRDP context probe failed"; exit 1; }
       for p in RDP VNC SSH Telnet; do
         grep -E "^ +${p} +\.+ yes" configure.out || { echo "protocol ${p} not enabled"; exit 1; }
       done
