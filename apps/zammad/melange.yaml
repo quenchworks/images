@@ -92,6 +92,16 @@ pipeline:
       # websocket-driver 0.9.1 (>= 0.9.2), webauthn 3.5.0 (GHSA-g35w-vq7x-8qcv, GHSA-97v8-p42x-qfhv,
       # >= 3.5.2). Move only these, within the Gemfile.
       bundle lock --update addressable rack websocket-driver webauthn --conservative
+      # gf NAME MIN: move a locked gem within its Gemfile constraint, then fail unless it reached MIN (2026-12-21 scan;
+      # crass and sanitize findings are UNKNOWN severity, which the CHML gate ignores and the nightly scan counts)
+      gf() { grep -q "^    $1 (" Gemfile.lock || return 0; bundle lock --update "$1" --conservative
+        v="$(sed -n "s/^    $1 (\([^)]*\)).*/\1/p" Gemfile.lock | head -1)"
+        ruby -e 'exit(Gem::Version.new(ARGV[0]) >= Gem::Version.new(ARGV[1]))' "$v" "$2" || { echo "$1 $v below $2"; exit 1; }; }
+      gf action_text-trix 2.1.20
+      gf graphql-fragment_cache 1.22.4
+      gf omniauth 2.4.3
+      gf jwt 3.3.1
+      gf crass 1.0.10
       bundle install --jobs 4 --retry 3
       ruby -e 'l = File.read("Gemfile.lock"); { "addressable" => "2.10.0", "rack" => "3.2.9", "websocket-driver" => "0.9.2", "webauthn" => "3.5.2" }.each { |g, f| v = l[/^    #{g} \(([\d.]+)\)/, 1]; abort("#{g} #{v} below #{f}") if v.nil? || Gem::Version.new(v) < Gem::Version.new(f); puts "#{g} #{v}" }'
 
