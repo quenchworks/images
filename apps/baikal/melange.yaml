@@ -95,6 +95,12 @@ pipeline:
       expected-sha256: __SHA256__
       extract: false
 
+  - uses: fetch
+    with:
+      uri: https://github.com/twigphp/Twig/archive/refs/tags/v3.32.1.tar.gz
+      expected-sha256: 7dcb1f5f40cb713c131e553b99f87aa3e70db730127be88f64309f5dd56e3c6a
+      extract: false
+
   - name: Lay out /var/www/baikal and the setup step
     runs: |
       set -eu
@@ -104,6 +110,16 @@ pipeline:
       d="${{targets.destdir}}/var/www/baikal"
       install -d "$d"
       # config/ and Specific/ (the SQLite database) live on the volume through BAIKAL_PATH_CONFIG/_SPECIFIC
+      # the release zip vendors twig/twig 3.31.1 (CVE-2026-156285..156288, fixed in 3.32.1) and has no root composer.json
+      # to update from: swap the package in place. 3.32.1 has the same requires and autoload entries, and the autoloader
+      # resolves Twig\ by PSR-4 (no classmap), so the files are all that changes; installed.json/.php carry the version.
+      grep -q '"version": "v3.31.1"' vendor/composer/installed.json
+      rm -rf vendor/twig/twig && mkdir vendor/twig/twig && tar -xzf ../v3.32.1.tar.gz -C vendor/twig/twig --strip-components 1
+      php -r '$f="vendor/composer/installed.json"; $j=json_decode(file_get_contents($f),true); $n=0;
+        foreach($j["packages"] as &$p) if($p["name"]==="twig/twig"){ $p["version"]="v3.32.1"; $p["version_normalized"]="3.32.1.0"; $n++; }
+        if($n!==1) exit(1); file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");'
+      sed -i "/'twig\/twig' => array(/,/),/{s/'pretty_version' => 'v3.31.1'/'pretty_version' => 'v3.32.1'/;s/'version' => '3.31.1.0'/'version' => '3.32.1.0'/}" vendor/composer/installed.php
+      grep -A3 "'twig/twig' => array(" vendor/composer/installed.php | grep -q "v3.32.1"
       cp -a Core html vendor LICENSE "$d/"
       install -d "${{targets.destdir}}/usr/libexec"
       cat > "${{targets.destdir}}/usr/libexec/baikal-init" <<'SH'
