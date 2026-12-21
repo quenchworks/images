@@ -27,6 +27,8 @@ func init() {
 				"-e", "DB_HOST=" + pg, "-e", "DB_USER=postgres", "-e", "DB_PASS=" + dbpw, "-e", "DB_NAME=wiki",
 				"-p", "127.0.0.1:18111:3000"})
 			t.WaitHTTP(base+"/_live", 150, name)
+			// /_live answers before the UI routes mount (3.11 on arm64 served / a 404 for ~1s): wait for / too
+			t.WaitHTTP(base+"/", 60, name)
 		}
 		name := t.Name("")
 		start(name)
