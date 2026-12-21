@@ -239,7 +239,8 @@ func init() {
 			t.Fatalf("publish: %s", out)
 		}
 		t.Docker("wait", sub)
-		if got := t.Logs(sub); got != "hello-quench" {
+		// raw docker logs: t.Logs appends the container state line, which an exact match cannot carry
+		if got, _ := docker("logs", sub); strings.TrimSpace(got) != "hello-quench" {
 			t.Fatalf("pub/sub round-trip failed (got '%s')\n%s", got, t.Logs(name))
 		}
 		t.Logf("smoke test passed (nonroot user: %s, MQTT pub/sub OK)", u)
