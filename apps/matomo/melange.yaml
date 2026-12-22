@@ -73,8 +73,8 @@ pipeline:
       # Matomo REQUIRES config/ to be writable at boot (it fatals otherwise), so config/
       # is a writable volume at runtime -- but an empty volume would hide the shipped
       # defaults (global.ini.php, global.php, ...) Matomo reads. Keep a pristine, read-only
-      # copy of those defaults at config-default/ so the entrypoint can seed a fresh
-      # config volume from it (the same seed-if-empty pattern the chart relies on).
+      # copy of those defaults at config-default/ so the entrypoint can copy them onto the
+      # config volume at every boot.
       cp -a "$app/config" "$app/config-default"
 
   - name: Replace the vendored twig/twig with 3.28.0 (0-CVE gate)
@@ -545,12 +545,11 @@ pipeline:
       # Recreate Matomo's writable cache subdirs (tmp/ is an emptyDir/tmpfs at runtime).
       mkdir -p tmp/assets tmp/cache/tracker tmp/climulti tmp/latest tmp/logs \
                tmp/sessions tmp/templates_c tmp/tcpdf 2>/dev/null || true
-      # config/ is a writable volume; seed it from the baked defaults if it's empty (a
-      # fresh PVC/emptyDir). Matomo needs global.ini.php present AND config/ writable to
-      # boot; if the chart mounts a config.ini.php Secret this simply leaves it in place.
-      if [ ! -f config/global.ini.php ]; then
-          cp -a config-default/. config/ 2>/dev/null || true
-      fi
+      # config/ is a writable volume. Copy the release's own files (global.ini.php, global.php,
+      # manifest.inc.php) over it on every boot: seeding only an empty volume left an upgraded
+      # install on the old release's defaults. config.ini.php is not among them, so it stays.
+      # A read-only config/ mount keeps what it has.
+      cp -a config-default/. config/ 2>/dev/null || true
       exec supervisord -c /etc/matomo/supervisord.conf
       EOF
       chmod 0755 "$destdir/usr/bin/matomo-entrypoint.sh"
