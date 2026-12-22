@@ -5,10 +5,22 @@
 > its pod never starts ([#337](https://github.com/quenchworks/images/issues/337)). Pull the tags again,
 > or move to the new digests, and restart the Longhorn pods.
 
-QuenchWorks has no Longhorn chart. Install upstream's chart (`longhorn/longhorn` from
-https://charts.longhorn.io) and point every image at ours. The images are built from source on
-Wolfi for the 1.11, 1.12 and 1.13 release lines and keep upstream's layout: paths, users,
-ENTRYPOINT and CMD. Upstream's chart and longhorn-manager can therefore run them unchanged.
+## Use the QuenchWorks chart
+
+```sh
+helm install longhorn oci://ghcr.io/quenchworks/charts/longhorn -n longhorn-system --create-namespace
+```
+
+The [chart](https://github.com/quenchworks/charts/tree/main/quench/longhorn) installs Longhorn 1.13.0
+with every image below pinned by digest. Its release gate runs on k3s and writes real volumes:
+ReadWriteOnce and ReadWriteMany, read back after a re-attach, one grown while mounted, then a support
+bundle, an upgrade and an uninstall.
+
+## Use upstream's chart
+
+To keep `longhorn/longhorn` from https://charts.longhorn.io, or to stay on 1.11 or 1.12, point every
+image at ours. The images are built from source on Wolfi and keep upstream's layout: paths, users,
+ENTRYPOINT and CMD, so upstream's chart and longhorn-manager run them unchanged.
 
 | Upstream image | QuenchWorks image | Lines |
 |---|---|---|
@@ -26,7 +38,7 @@ ENTRYPOINT and CMD. Upstream's chart and longhorn-manager can therefore run them
 | longhornio/csi-node-driver-registrar | ghcr.io/quenchworks/images/csi-node-driver-registrar | 2.16.0, 2.17.0, 2.18.0 |
 | longhornio/livenessprobe | ghcr.io/quenchworks/images/csi-livenessprobe | 2.18.0, 2.19.0, 2.20.0 |
 
-## Values for chart 1.13.0
+### Values for upstream chart 1.13.0
 
 Our tags have no `v` prefix. Set `registry` separately: the chart prefixes `docker.io` to a
 repository when `registry` is empty.
@@ -70,24 +82,10 @@ For the older charts, change the Longhorn tags to that line, and support-bundle-
   - The scanner does not see either package (only the bundle ships). The reasons are recorded
     in `apps/longhorn-ui/melange.yaml`.
 
-## What was verified, 2026-10-05
+## What was verified
 
-Upstream's 1.13.0 chart ran in kind with all 13 images above.
-
-**Verified:**
-
-- The manager, UI, driver deployer and CSI sidecars ran.
-- The CSI plugin registered.
-- A PVC was provisioned.
-- The engine and replica processes ran under the instance-manager.
-- tgtd served the iSCSI target, and discovery from the node succeeded.
-
-**Not verified:** the iSCSI login and block device. In a kind node, iscsid cannot open the
-kernel's iSCSI netlink socket outside the host's initial network namespace. A real node or VM
-is needed for an end-to-end write test. Run on k3s on 2026-12-22, that test found the missing
-filesystem tools described at the top.
-
-That kind run found two faults, both fixed:
-
-- The manager image must have no ENTRYPOINT, because the CSI plugin passes arguments only.
-- The instance-manager needs `/usr/local/bin/grpc_health_probe` at that exact path.
+- **2026-12-22, k3s, our chart, 1.13.0:** everything listed under "Use the QuenchWorks chart".
+- **2026-10-05, kind, upstream's chart, 1.13.0:** all pods ran, the CSI plugin registered, a claim was
+  provisioned and tgtd served its iSCSI target. kind cannot go further, because iscsid needs the host's
+  own network namespace.
+- **Not run end to end:** the 1.11 and 1.12 lines, and backups to S3 or NFS.
