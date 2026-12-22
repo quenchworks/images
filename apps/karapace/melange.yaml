@@ -122,13 +122,27 @@ pipeline:
       F=$(sdist fastar)
       (cd "$F" && cargo update -p tar --precise 0.4.46)
       PATH="$CW:$PATH" "$VENV/bin/pip" install --no-cache-dir --no-deps --force-reinstall "$F"
+      # orjson: CVE-2026-120506 (critical), CVE-2026-111182, -111186, -111189, and no fixed release (images#339).
+      # meteorjson is the reporters' fork of 3.13.0 with the fixes; meteorjson-orjson keeps `import orjson` working.
+      "$VENV/bin/pip" uninstall -y orjson
+      "$VENV/bin/pip" install --no-cache-dir --no-deps "meteorjson==3.13.0" "meteorjson-orjson==0.1.0"
+      "$VENV/bin/python" -c "
+      import orjson, meteorjson
+      assert orjson is meteorjson, orjson.__file__
+      b = bytearray(b'[1]'); m = memoryview(b); m.release()
+      try: r = orjson.loads(m)
+      except orjson.JSONDecodeError: r = None
+      assert r is None, 'orjson still reads a released view'
+      print('orjson is meteorjson', meteorjson.__version__)"
       for spec in $("$VENV/bin/python" -c "$RUSTSO" "$SITE" blind); do
         PATH="$CW:$PATH" "$VENV/bin/pip" install --no-cache-dir --no-deps --force-reinstall --no-binary "${spec%%==*}" "$spec"
       done
       BLIND=$("$VENV/bin/python" -c "$RUSTSO" "$SITE" blind)
       test -z "$BLIND" || { echo "Rust extensions without .dep-v0: $BLIND"; exit 1; }
       echo "Rust extensions, all auditable:" $("$VENV/bin/python" -c "$RUSTSO" "$SITE" all)
-      "$VENV/bin/pip" check
+      # the one gap pip may report is the orjson name that meteorjson-orjson serves
+      bad=$("$VENV/bin/pip" check | grep -vE 'requires orjson, which is not installed|^No broken requirements' || true)
+      test -z "$bad" || { echo "$bad"; exit 1; }
       "$VENV/bin/pip" uninstall -y pip
       install -d "$dest/opt/karapace"
       cp -a "$VENV" "$dest/opt/karapace/venv"
