@@ -90,8 +90,9 @@ func (t *T) startMongo(net string) string {
 
 // Upstream 4.12.41 ships gravitee-expression-language 4.6.3, whose EL whitelist names
 // SecretFieldReferenceMethods, next to gravitee-secret-api 3.0.0, which lacks the class (checked
-// in the official image's jars). Only that exact line is tolerated.
-var gravUpstreamELGap = regexp.MustCompile(`(?m)^.*ClassNotFoundException: io\.gravitee\.secrets\.api\.el\.SecretFieldReferenceMethods\b.*$`)
+// in the official image's jars). 4.14.16's whitelist names three risk-assessment classes that no
+// archive in the official image has either (checked 2026-12-22). Only those exact lines are tolerated.
+var gravUpstreamELGap = regexp.MustCompile(`(?m)^.*ClassNotFoundException: io\.gravitee\.(?:secrets\.api\.el\.SecretFieldReferenceMethods|risk\.assessment\.api\.assessment\.Assessment(?:Message)?(?:Result)?)\b.*$`)
 
 // gravLinkErr matches a class from a swapped jar failing to link.
 var gravLinkErr = regexp.MustCompile(`NoClassDefFoundError|ClassNotFoundException|NoSuchMethodError|NoSuchFieldError|AbstractMethodError|IncompatibleClassChangeError|UnsupportedClassVersionError|Read-only file system`)
