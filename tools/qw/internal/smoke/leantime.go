@@ -84,10 +84,13 @@ func init() {
 			t.Fatalf("admin sign-in failed: %q\n%s", got, t.Logs(name))
 		}
 		docker("rm", "-f", name)
+		// what a volume from an older release holds: a cached provider list that names a class this one does not have
+		t.Docker("run", "--rm", "-v", vol+":/var/lib/leantime", "--entrypoint", "/bin/sh", t.Image, "-c",
+			`echo '<?php return ["providers"=>["Gone\\Provider"],"eager"=>["Gone\\Provider"],"deferred"=>[],"when"=>[]];' > /var/lib/leantime/bootstrap-cache/services.php`)
 		start(t.Name("again"))
 		if got := leantimeLogin(base, email, pw); got == "" || strings.Contains(got, "/auth/login") {
 			t.Fatalf("admin sign-in after a restart failed: %q", got)
 		}
-		t.Logf("smoke test passed (leantime %s: read-only boot against PostgreSQL, schema installed and admin created by db:migrate, admin signs in, wrong password refused, account kept across a restart; user %s)", t.Want, u)
+		t.Logf("smoke test passed (leantime %s: read-only boot against PostgreSQL, schema installed and admin created by db:migrate, admin signs in, wrong password refused, account kept across a restart on an older release's cache; user %s)", t.Want, u)
 	})
 }

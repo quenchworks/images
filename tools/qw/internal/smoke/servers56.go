@@ -44,6 +44,7 @@ func init() {
 			t.Fatalf("expected %s", t.Want)
 		}
 		t.Contains(t.RunEntry("/opt/jupyterhub/venv/bin/python", "-c", "import kubespawner, oauthenticator; print('plugins import')"), "plugins import", "KubeSpawner and OAuthenticator import")
+		t.Contains(t.RunEntry("alembic", "--version"), "alembic", "the hub finds alembic on PATH for a database upgrade")
 		dir := t.TempDir()
 		os.WriteFile(filepath.Join(dir, "jupyterhub_config.py"), []byte(jupyterhubConfig), 0o644)
 		os.Chmod(dir, 0o755)
