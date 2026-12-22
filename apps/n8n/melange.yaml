@@ -127,6 +127,8 @@ pipeline:
         // transitive copies (+ direct deps already AT the fix: langsmith/uuid/@azure/identity/tar)
         p.overrides=Object.assign(p.overrides||{},{
           "xlsx":"npm:@e965/xlsx@0.20.3",
+          "@n8n/scheduler":{"cron-parser":"5.10.7"}, // CVE-2026-137058; it pins 5.6.1 (same 5.x API). The 4.x copy is patched below
+          "parse5":"8.1.1",               // CVE-2026-133245 and 18 more fixes; ESM-only, same API
           "css-what":"8.1.0",             // CVE-2026-141399/141400/141401 (2026-12-02); ESM-only, same API
           "@confluentinc/kafka-javascript":"1.11.1", // 2026-12-13: 1.9.1 has no prebuilt for Node 26 (ABI 147) and its source build fails; 1.11.1 ships node-v147 for glibc x64 and arm64
           "@opentelemetry/instrumentation-http":"0.222.0", // CVE-2026-128080 on 0.221.0 (2026-11-14 scan)
@@ -181,6 +183,7 @@ pipeline:
                                           // so this moves the tree TOWARD its own peer set, not
                                           // away from it. Same 3.x major throughout.
           "@tootallnate/once":"2.0.1",
+          "vue-i18n":"11.4.22",           // CVE-2026-144406/144407/144408; pins its @intlify/* copies to the same release
           "ajv@7":"8.18.0",               // only the 7.x copy
           "axios":"1.20.0",               // transitive 1.16.0; 1.18.0 was the GHSA-gcfj-64vw-6mp9 floor, 1.20.0 the 2026-10-01 one
           "fast-xml-parser":"5.12.1",      // CVE-2026-126066 (2026-11-11), CVE-2026-141469 (2026-12-02)
@@ -281,6 +284,7 @@ pipeline:
         --min-release-age-exclude=cross-spawn --min-release-age-exclude=css-what
       # css-what 8.1.0 (ESM-only, no top-level await) fixes CVE-2026-141399/141400/141401: every copy must be it
       find node_modules -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep . && { echo "css-what override did not reach every copy"; exit 1; } || true
+      find node_modules -path '*/parse5/package.json' -exec grep -L '"version": "8.1.1"' {} + | grep . && { echo "parse5 override did not reach every copy"; exit 1; } || true
 
       # --- tar: CVE-2026-140234 to 140252 (2026-12-01) ---------------------------------------
       # Fixed in tar 8 (a new API that npm, cacache and node-gyp in this tree do not use) and, untagged,
@@ -442,7 +446,7 @@ pipeline:
         "@langchain/mongodb": "1.3.1", "@langchain/redis": "1.1.1", "vm2": "3.12.2",
         "@azure/identity": { 3: "4.2.1" }, "@opentelemetry/core": { 1: "2.8.0", 2: "2.8.0" },
         "@opentelemetry/exporter-prometheus": "0.217.0", "@opentelemetry/sdk-node": "0.217.0",
-        "@tiptap/core": "3.31.3", "@tootallnate/once": "2.0.1", "ajv": { 7: "8.18.0" },
+        "@tiptap/core": "3.31.3", "@tootallnate/once": "2.0.1", "vue-i18n": "11.4.22", "@intlify/core-base": "11.4.22", "@intlify/shared": "11.4.22", "ajv": { 7: "8.18.0" },
         "axios": "1.20.0", "fast-xml-parser": "5.12.1", "form-data": "4.0.6",
         "@hono/node-server": "2.1.6", "js-yaml": "4.3.2", "langsmith": "0.6.0",
         "linkify-it": "5.0.2", "markdown-it": "14.3.3", "mysql2": "3.23.1",
@@ -744,6 +748,23 @@ pipeline:
         grep -q "\"version\": *\"$new\"" "$pj"
         echo "semver $have -> $new: ${pj#${{targets.destdir}}}"
       done
+
+  - name: cron-parser 4.x CVE-2026-137058 backport
+    runs: |
+      # Unbounded field expansion, fixed only in 5.10.1, whose API the consumers here (bull, bullmq 5, node-schedule) do
+      # not use. Same limit as upstream's fix: at most 256 values per field. The version stays, so vex.openvex.json
+      # carries the evidence.
+      n=0
+      for f in $(find "${{targets.destdir}}" -path '*/cron-parser/lib/expression.js'); do
+        sed -i 's|^      for (var i = 0, c = atoms.length; i < c; i++) {$|&\n        if (stack.length > 256) throw new Error("Constraint error, too many values in " + field + " field"); // CVE-2026-137058|' "$f"
+        node -e '
+          const p = require(process.argv[1]);
+          p.parseExpression("0,15,30,45 9-17 * * 1-5").next();
+          try { p.parseExpression("*,".repeat(1000) + "* * * * *"); } catch (e) { if (/too many values/.test(e.message)) process.exit(0); }
+          console.error("backport missing in " + process.argv[1]); process.exit(1)' "$(dirname "$f")/.."
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no cron-parser 4.x left: drop this step and its VEX"; exit 1; }
 
 test:
   pipeline:
