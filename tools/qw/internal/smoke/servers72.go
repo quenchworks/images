@@ -100,6 +100,11 @@ func init() {
 		if t.Want != "" {
 			t.Contains(v, t.Want, "matomo console version")
 		}
+		// An upgrade reuses the config volume: the release's own files must be replaced, config.ini.php kept.
+		t.Contains(t.Docker("run", "--rm", "--tmpfs", "/var/www/html/tmp:rw,uid=1001,gid=1001", "--entrypoint", "/bin/sh", t.Image, "-c",
+			`cd /var/www/html && echo old > config/global.ini.php && echo mine > config/config.ini.php &&
+			sed 's/^exec .*//' /usr/bin/matomo-entrypoint.sh > /tmp/e && sh /tmp/e &&
+			cmp config/global.ini.php config-default/global.ini.php && cat config/config.ini.php || echo stale`), "mine", "config volume refresh")
 		// the recipe swaps the vendored Twig and drops its classmap rows: the version alone would
 		// not catch broken autoloading, so render loops, escaping and filters too
 		out, err := docker("exec", "-w", "/var/www/html", name, "php", "-r", `
