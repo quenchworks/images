@@ -56,6 +56,8 @@ pipeline:
       # 0.98.2 carries its own css-what@<8.1.0 entry; a second one is a duplicate YAML key
       grep -qE "^  '?css-what@<8\.1\.0'?: 8\.1\.0$" pnpm-workspace.yaml || sed -i "/^overrides:$/a \  'css-what@<8.1.0': 8.1.0" pnpm-workspace.yaml
       [ "$(grep -cE "^  '?css-what@" pnpm-workspace.yaml)" = 1 ]
+      ! grep -qE "^  '?parse5[@']" pnpm-workspace.yaml || { echo "docmost now carries its own parse5 override: re-check"; exit 1; }
+      sed -i "/^overrides:$/a \  'parse5@<8.1.1': 8.1.1" pnpm-workspace.yaml  # CVE-2026-133245; ESM-only, same API
       grep -qx '  dompurify: 3.5.1' pnpm-workspace.yaml
       pnpm install --no-frozen-lockfile
       pnpm build
@@ -72,6 +74,7 @@ pipeline:
       find "$o/node_modules/.pnpm" -type f \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.d.ts.map' -o -name '*.d.mts.map' -o -name '*.d.cts.map' \) -delete
       # every css-what copy is 8.1.0, and cheerio's require() path loads it
       ! find "$o/node_modules" -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep .
+      ! find "$o/node_modules" -path '*/parse5/package.json' -exec grep -L '"version": "8.1.1"' {} + | grep .
       ( cd "$o/apps/server" && node -e "const c=require('cheerio'); if (c.load('<p class=a>x</p>')('p.a').text()!=='x') process.exit(1)" )
       ( cd "$o/apps/server" && node -e "require('bcrypt').hashSync('x', 4)" )
       # The server rewrites client/dist/index.html with its runtime config at every start. On a read-only rootfs that
@@ -136,6 +139,23 @@ pipeline:
         grep -q "\"version\": *\"$new\"" "$pj"
         echo "semver $have -> $new: ${pj#${{targets.destdir}}}"
       done
+
+  - name: cron-parser 4.x CVE-2026-137058 backport
+    runs: |
+      # Unbounded field expansion, fixed only in 5.10.1, whose API the consumers here (bull, bullmq 5, node-schedule) do
+      # not use. Same limit as upstream's fix: at most 256 values per field. The version stays, so vex.openvex.json
+      # carries the evidence.
+      n=0
+      for f in $(find "${{targets.destdir}}" -path '*/cron-parser/lib/expression.js'); do
+        sed -i 's|^      for (var i = 0, c = atoms.length; i < c; i++) {$|&\n        if (stack.length > 256) throw new Error("Constraint error, too many values in " + field + " field"); // CVE-2026-137058|' "$f"
+        node -e '
+          const p = require(process.argv[1]);
+          p.parseExpression("0,15,30,45 9-17 * * 1-5").next();
+          try { p.parseExpression("*,".repeat(1000) + "* * * * *"); } catch (e) { if (/too many values/.test(e.message)) process.exit(0); }
+          console.error("backport missing in " + process.argv[1]); process.exit(1)' "$(dirname "$f")/.."
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no cron-parser 4.x left: drop this step and its VEX"; exit 1; }
 
 test:
   pipeline:
