@@ -39,6 +39,10 @@ func report(w io.Writer, app string, cands []string, n int, f filter) []string {
 	// Oldest first: bump puts a new version FIRST and the chart-pinned one stays last, so
 	// "last entry" read opa as behind on the 1.22.4 it already shipped (2026-11-13).
 	cur := sortedAsc(core.Current(app))
+	if len(cur) == 0 {
+		fmt.Fprintf(w, "%-20s ERROR: no VERSIONS in apps/%s/build.conf (run qw inside the images repo)\n", app, app)
+		return nil
+	}
 	if n == 0 {
 		n = len(cur)
 		if n == 0 {
