@@ -108,6 +108,23 @@ pipeline:
       install -d "$app"
       cp -a node_modules package.json package-lock.json "$app/"
 
+  - name: cron-parser 4.x CVE-2026-137058 backport
+    runs: |
+      # Unbounded field expansion, fixed only in 5.10.1, whose API the consumers here (bull, bullmq 5, node-schedule) do
+      # not use. Same limit as upstream's fix: at most 256 values per field. The version stays, so vex.openvex.json
+      # carries the evidence.
+      n=0
+      for f in $(find "${{targets.destdir}}" -path '*/cron-parser/lib/expression.js'); do
+        sed -i 's|^      for (var i = 0, c = atoms.length; i < c; i++) {$|&\n        if (stack.length > 256) throw new Error("Constraint error, too many values in " + field + " field"); // CVE-2026-137058|' "$f"
+        node -e '
+          const p = require(process.argv[1]);
+          p.parseExpression("0,15,30,45 9-17 * * 1-5").next();
+          try { p.parseExpression("*,".repeat(1000) + "* * * * *"); } catch (e) { if (/too many values/.test(e.message)) process.exit(0); }
+          console.error("backport missing in " + process.argv[1]); process.exit(1)' "$(dirname "$f")/.."
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no cron-parser 4.x left: drop this step and its VEX"; exit 1; }
+
 test:
   pipeline:
     - runs: |

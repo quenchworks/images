@@ -115,6 +115,20 @@ pipeline:
       swap node-forge           1.4.4  $R/node-forge/-/node-forge-1.4.4.tgz                      937c17038c0a56146b282bbd8e0790579f454718b27251ce34ba0832b6bec273 1.
       swap strnum               2.5.1  $R/strnum/-/strnum-2.5.1.tgz                              ced67dded4b9d8122292bc5f41e0c5e65fee378c4fb902e3680790abcb1b90bd 2.
       swap is-unsafe            2.0.3  $R/is-unsafe/-/is-unsafe-2.0.3.tgz                        e3e2374d34a8999f03f2ed9aa85c143ef143b259fe130032812ad15583f28a35 2.
+      # CVE-2026-133245 (2026-12-22): parse5 7.3.0 and 8.0.1 -> 8.1.1, ESM-only with the same API (Node 22 loads it
+      # through require()). It needs entities ^9, so nest 9.0.0 under each swapped copy.
+      for pre in 7. 8.; do
+        swap parse5             8.1.1  $R/parse5/-/parse5-8.1.1.tgz                              d5de6c6b89fb1bd6574cb236d19a19f6635a6630e41f127a88b72c177f6ca321 $pre
+      done
+      fetchpkg $R/entities/-/entities-9.0.0.tgz f93f36ae30dbc07243b5ca8e060dee3713fc60968a9475715606c54fa48b48d9
+      for d in $(find "$dest" -type d -path '*/node_modules/parse5'); do
+        [ "$(node -p 'require(process.argv[1]).version' "$d/package.json")" = 8.1.1 ] || continue
+        rm -rf "$d/node_modules/entities" && mkdir -p "$d/node_modules/entities"
+        cp -a npmpkg/package/. "$d/node_modules/entities/"
+        ( cd "$d/.." && node -e 'const p = require("parse5"); if (!p.serialize(p.parse("<b>\udc00\udc00</b>")).includes("<b>")) process.exit(1)' )
+      done
+      # CVE-2026-127056
+      swap papaparse            5.7.1  $R/papaparse/-/papaparse-5.7.1.tgz                        c78b4aa4a792378059ebcfc71b91601a310e0456f431999c8e95b6f4b614b85c 5.
       # --- tar: nothing in OpenSearch Dashboards requires it (no require or import of "tar" anywhere in the
       # installed tree, 2026-12-03); it is a leftover of dev dependencies (archiver, oui, readable-stream). Remove
       # every copy rather than patch it (CVE-2026-140230/140231 have no 7.x release), and stop if that changes.

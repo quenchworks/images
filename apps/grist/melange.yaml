@@ -140,13 +140,14 @@ pipeline:
           "decode-uri-component": "0.5.1", "js-yaml": "4.3.2", "on-headers": "1.1.0", "qs": "6.16.1",
           "ws": "8.23.0", "uuid": "11.1.1", "moment": "2.31.0", "follow-redirects": "1.16.2",
           "fast-xml-parser": "5.12.1",  // CVE-2026-126066 (2026-11-12), CVE-2026-141469 (2026-12-02)
+          "parse5": "8.1.1",            // CVE-2026-133245 and 18 more fixes; ESM-only. The 6.x copies it also moves are dev tools (storybook, i18next-scanner)
           "cross-spawn": "7.1.2",       // CVE-2026-137199 (2026-12-01); only 7.x copies in the tree, CommonJS, same deps
           "unzipper": "0.12.5",         // CVE-2026-59972, fixed in 0.12.5 (the advisory first named 0.12.4); exceljs 4.2.1 calls only unzip.Parse({forceStream}), unchanged in 0.12
         });
         fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
         const refresh = new Set(["bn.js", "body-parser", "brace-expansion", "diff", "fast-uri", "form-data",
           "jws", "path-to-regexp", "follow-redirects", "pbkdf2", "proxy-addr", "shell-quote", "undici", "on-headers", "qs",
-          "dompurify", "js-yaml", "uuid", "moment", "fast-xml-parser", "cross-spawn", "ws", "engine.io"]);
+          "dompurify", "js-yaml", "uuid", "moment", "fast-xml-parser", "cross-spawn", "ws", "engine.io", "parse5"]);
         const blocks = fs.readFileSync("yarn.lock", "utf8").split(/\n\n/);
         fs.writeFileSync("yarn.lock", blocks.filter(b => {
           const h = b.split("\n").find(l => l && !l.startsWith("#"));
@@ -174,6 +175,7 @@ pipeline:
         test "$(grep -c '})!;' "$f")" -eq 2 || { echo "sanitizeHTML.ts non-null patch did not land"; exit 1; }
       fi
       yarn install --network-timeout 600000
+      if find node_modules -path '*/parse5/package.json' -exec grep -hE '"version": "(7|8\.0|8\.1\.0)' {} + | grep .; then echo "a parse5 7.x copy is left"; exit 1; fi
       yarn run build:prod
       yarn install --production --frozen-lockfile --ignore-scripts --network-timeout 600000
       # query-string 7 (minio) requires decode-uri-component as CommonJS; 0.5.0 (CVE-2026-45822) is
@@ -279,6 +281,23 @@ pipeline:
         grep -q "\"version\": *\"$new\"" "$pj"
         echo "semver $have -> $new: ${pj#${{targets.destdir}}}"
       done
+
+  - name: cron-parser 4.x CVE-2026-137058 backport
+    runs: |
+      # Unbounded field expansion, fixed only in 5.10.1, whose API the consumers here (bull, bullmq 5, node-schedule) do
+      # not use. Same limit as upstream's fix: at most 256 values per field. The version stays, so vex.openvex.json
+      # carries the evidence.
+      n=0
+      for f in $(find "${{targets.destdir}}" -path '*/cron-parser/lib/expression.js'); do
+        sed -i 's|^      for (var i = 0, c = atoms.length; i < c; i++) {$|&\n        if (stack.length > 256) throw new Error("Constraint error, too many values in " + field + " field"); // CVE-2026-137058|' "$f"
+        node -e '
+          const p = require(process.argv[1]);
+          p.parseExpression("0,15,30,45 9-17 * * 1-5").next();
+          try { p.parseExpression("*,".repeat(1000) + "* * * * *"); } catch (e) { if (/too many values/.test(e.message)) process.exit(0); }
+          console.error("backport missing in " + process.argv[1]); process.exit(1)' "$(dirname "$f")/.."
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no cron-parser 4.x left: drop this step and its VEX"; exit 1; }
 
 test:
   pipeline:

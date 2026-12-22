@@ -76,7 +76,14 @@ pipeline:
       npm install -g --prefix "$HOME/.g" yarn@1.22.22
       export PATH="$HOME/.g/bin:$PATH"
       cd components
-      yarn install --frozen-lockfile --non-interactive
+      # parse5 8.1.1 (CVE-2026-133245 and 18 more fixes) for the API reference page; ESM-only, same API
+      node -e '
+        const fs = require("fs"), p = JSON.parse(fs.readFileSync("package.json"));
+        p.resolutions = Object.assign(p.resolutions || {}, { parse5: "8.1.1" });
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2) + "\n");
+        fs.writeFileSync("yarn.lock", fs.readFileSync("yarn.lock", "utf8").split(/\n\n/).filter(b => !/^\n?"?parse5@/.test(b)).join("\n\n"));'
+      yarn install --non-interactive
+      if find node_modules -path '*/parse5/package.json' -exec grep -L '"version": "8.1.1"' {} + | grep .; then echo "parse5 resolution did not reach every copy"; exit 1; fi
       yarn build:css
       rm -rf node_modules
       yarn install --production --ignore-scripts --frozen-lockfile --non-interactive
