@@ -63,12 +63,15 @@ pipeline:
         // a ranged upstream key ("dompurify@<3.4.17", the "dompurify@<3.5.1" of 2.17) outranks a bare one: drop them all
         for (const k of Object.keys(j.overrides)) if (k.startsWith("dompurify@")) delete j.overrides[k];
         Object.assign(j.overrides, floors);
+        // parse5 CVE-2026-133245 affects 7.0.0 to 8.1.0; the 5.x and 6.x copies stay on their API
+        j.overrides["parse5@>=7.0.0 <8.1.1"] = "8.1.1";
         fs.writeFileSync(p, JSON.stringify(j, null, 2) + "\n");
       '
       sed -i '/^minimumReleaseAge/d' bunfig.toml
       bun install --concurrent-scripts=1
       ws=$(node -p 'require("./package.json").overrides.ws')
       for f in dompurify@3.5.1 "ws@$ws" terser@5.51.3; do grep -q "\"$f\"" bun.lock || { echo "bun.lock lacks $f"; exit 1; }; done
+      if grep -oE '"parse5@(7|8)[^"]*"' bun.lock | grep -vxF '"parse5@8.1.1"'; then exit 1; fi
       # one copy each: any other dompurify, ws or terser version in the lock fails
       if grep -oE '"(dompurify|ws|terser)@[0-9][^"]*"' bun.lock | grep -vxF -e '"dompurify@3.5.1"' -e "\"ws@$ws\"" -e '"terser@5.51.3"'; then exit 1; fi
       # no NODE_OPTIONS heap: upstream's build-next.mjs picks 6 GB when the runner has 12 GB+ and an explicit flag
