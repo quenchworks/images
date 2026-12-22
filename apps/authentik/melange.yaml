@@ -2,7 +2,7 @@
 # Wolfi. This is a four-language build that mirrors upstream's multi-stage Dockerfile:
 #
 #   1. web UI       nodejs-26 + pnpm     -> web/dist + web/authentik (static assets)
-#   2. Go server    go-1.27 (CGO)        -> /usr/bin/authentik-server  (server, healthcheck)
+#   2. Go server    go-1.27 (CGO)        -> /usr/bin/authentik-server  (server, healthcheck; 2026.8 only)
 #   3. Rust core    rust + cmake/clang   -> /usr/bin/authentik         (worker, allinone)
 #   4. Python core  python-3.14 + uv     -> /ak-root/.venv             (Django, `manage`)
 #
@@ -135,6 +135,8 @@ pipeline:
   - runs: |
       cd src
       mkdir -p /usr/bin-stage
+      # 2026.11 dropped the Go server: the Rust binary runs server and healthcheck too
+      if [ ! -d cmd/server ]; then echo "no Go server at this version"; exit 0; fi
       export GOFLAGS="-buildvcs=false"
       export CGO_ENABLED=1
       export GOTOOLCHAIN=local
@@ -264,7 +266,7 @@ pipeline:
       #      pydantic keeps its [email] extra: an override replaces the whole requirement, and
       #      pydantic-scim imports email-validator through it (chart gate 38400131981).
       #      certifi 2026.6.17 -> 2026.10.19  GHSA-6q48-6c7w-9gw2 (CRITICAL, emSign roots,
-      #                     2026-10-22); asserted EXACT at the end of the build.
+      #                     2026-10-22); asserted as a floor at the end of the build.
       #      The two python-3.14 / python-3.14-base rows (CVE-2026-15308, fixed in
       #      3.14.6-r4) need NO edit: apko.yaml lists `python-3.14` UNPINNED, so a
       #      plain rebuild resolves Wolfi's newest (r4 is published on both arches).
@@ -307,6 +309,18 @@ pipeline:
           '  "opentelemetry-semantic-conventions==0.66b2",\n'
           ']\n'
       )
+      # a pin is a floor: drop it when upstream's uv.lock already has that version or newer
+      import tomllib
+      lock = {q['name']: q['version'] for q in tomllib.loads(pathlib.Path('uv.lock').read_text())['package'] if 'version' in q}
+      num = lambda v: [int(x) for x in re.findall(r'\d+', v)]
+      def keep(line):
+          m = re.match(r'\s*"([a-z0-9-]+)(?:\[\w+\])?==([^"]+)"', line)
+          if not m: return True
+          have = lock.get(m[1])
+          newer = have is not None and num(have) >= num(m[2])
+          print(f"{'lock has' if newer else 'override'} {m[1]} {have} -> {have if newer else m[2]}")
+          return not newer
+      overrides = ''.join(l for l in overrides.splitlines(True) if keep(l))
       t, n = re.subn(r'(?m)^\[tool\.uv\]\s*$', overrides, t, count=1)
       assert n == 1, "did not find a [tool.uv] table to extend with override-dependencies"
       p.write_text(t)
@@ -367,7 +381,9 @@ pipeline:
       # pyroscope-io is a Rust wheel with OpenSSL 3.5.7 linked in, which the scan cannot
       # see, and Wolfi has no build. authentik imports it only when AUTHENTIK_PYROSCOPE_HOST
       # is set (authentik/lib/debug.py), so continuous profiling is unavailable here.
-      uv pip uninstall --python "$VENV_PATH/bin/python" pyroscope-io
+      # 2026.11 adds pyroscope-otel, in the same namespace and behind the same variable
+      # (authentik/lib/tracing/otel.py); uv only warns when it is not installed.
+      uv pip uninstall --python "$VENV_PATH/bin/python" pyroscope-io pyroscope-otel
       test ! -e "$sp_chk/pyroscope" || { echo "pyroscope still in the venv"; exit 1; }
       # Assert the editable stubs are gone and the real workspace packages landed in
       # site-packages (fail the build here rather than ship a dangling venv).
@@ -407,7 +423,9 @@ pipeline:
       dest="${{targets.destdir}}"
 
       # Binaries
-      install -Dm0755 /usr/bin-stage/authentik-server "${dest}/usr/bin/authentik-server"
+      if [ -f /usr/bin-stage/authentik-server ]; then
+        install -Dm0755 /usr/bin-stage/authentik-server "${dest}/usr/bin/authentik-server"
+      fi
       if [ -f /usr/bin-stage/authentik ]; then
         install -Dm0755 /usr/bin-stage/authentik "${dest}/usr/bin/authentik"
       fi
@@ -416,6 +434,8 @@ pipeline:
       install -d "${dest}/lifecycle"
       cp -a authentik "${dest}/authentik"
       cp -a lifecycle/. "${dest}/lifecycle/"
+      # 2026.11: the launcher is ak.py, linked as upstream's Dockerfile does
+      [ -e "${dest}/lifecycle/ak" ] || ln -s ak.py "${dest}/lifecycle/ak"
       cp -a blueprints "${dest}/blueprints"
       cp -a schemas "${dest}/schemas" 2>/dev/null || true
       cp -a locale "${dest}/locale" 2>/dev/null || true
@@ -484,10 +504,11 @@ pipeline:
       test "$(cat src/internal/constants/VERSION)" = "__VER__" \
         || { echo "VERSION file != __VER__"; exit 1; }
       # Sanity: the four build outputs landed in the package tree.
-      test -x "${dest}/usr/bin/authentik-server"
+      if [ -d src/cmd/server ]; then test -x "${dest}/usr/bin/authentik-server"; else test ! -e "${dest}/usr/bin/authentik-server"; fi
+      test -x "${dest}/usr/bin/authentik"
       test -f "${dest}/ak-root/.venv/bin/python"
       test -d "${dest}/web/dist"
-      test -f "${dest}/lifecycle/ak"
+      test -x "${dest}/lifecycle/ak"
       # 0-CVE GATE assertion (CVE-2026-73228 / CVE-2026-73229, fixed in 3.17.2):
       # the override-dependencies pin in step 4 is the fix; this proves it APPLIED
       # rather than trusting that it did. Walks the WHOLE package tree and checks
@@ -509,10 +530,9 @@ pipeline:
                   num += ch
               out.append(int(num) if num else 0)
           return tuple(out + [0, 0, 0])[:3]
-      # (dist, wanted, exact): certifi is forced by override-dependencies, so it must be
-      # exactly the pinned version; djangorestframework only needs the floor.
+      # (dist, wanted, exact): both are floors, upstream may lock something newer.
       for name, want, exact in (('djangorestframework', (3, 17, 2), False),
-                                ('certifi', (2026, 10, 19), True)):
+                                ('certifi', (2026, 10, 19), False)):
           found = []
           for dirpath, dirnames, _ in os.walk(root):
               for d in dirnames:
@@ -536,6 +556,5 @@ pipeline:
 test:
   pipeline:
     - runs: |
-        test -x /usr/bin/authentik-server
         test -d /ak-root/.venv
-        /usr/bin/authentik-server --version
+        if [ -x /usr/bin/authentik-server ]; then /usr/bin/authentik-server --version; else /usr/bin/authentik server --help; fi
