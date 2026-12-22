@@ -41,7 +41,7 @@ pipeline:
       # @sveltejs/kit 2.70.4 (CVE-2026-128117; it stays in the pruned tree) and fast-xml-parser 5.12.0
       # (and cookie 0.7.2 under kit only: CVE-2024-47764; other packages keep their own cookie major)
       # better-sqlite3 12.11.1: the lock's 12.6.2 declares engines up to Node 25 and npm refuses it on 26
-      jq '.dependencies["better-sqlite3"] = "12.11.1" | .devDependencies["@sveltejs/kit"] = "2.70.4" | (if .dependencies.glob then .dependencies.glob = "14.0.6" else . end) | (if .devDependencies.glob then .devDependencies.glob = "14.0.6" else . end) | (if .devDependencies.vite then .devDependencies.vite = "7.3.8" else . end) | (if .dependencies.vite then .dependencies.vite = "7.3.8" else . end) | .overrides = {"@sveltejs/kit": {".": "2.70.4", "cookie": "0.7.2"}, "fast-xml-parser": "5.12.1", "minimatch@>=11 <11.0.10": "11.0.10", "dompurify": "3.5.1", "npm-run-all": {"cross-spawn": "6.0.9"}, "css-what": "8.1.0"}' \
+      jq '.dependencies["better-sqlite3"] = "12.11.1" | .dependencies.mysql2 = "3.25.0" | .devDependencies["@sveltejs/kit"] = "2.70.4" | (if .dependencies.glob then .dependencies.glob = "14.0.6" else . end) | (if .devDependencies.glob then .devDependencies.glob = "14.0.6" else . end) | (if .devDependencies.vite then .devDependencies.vite = "7.3.8" else . end) | (if .dependencies.vite then .dependencies.vite = "7.3.8" else . end) | .overrides = {"@sveltejs/kit": {".": "2.70.4", "cookie": "0.7.2"}, "fast-xml-parser": "5.12.1", "minimatch@>=11 <11.0.10": "11.0.10", "dompurify": "3.5.1", "npm-run-all": {"cross-spawn": "6.0.9"}, "css-what": "8.1.0", "parse5": "8.1.1", "http-cache-semantics": "4.3.0"}' \
         package.json > package.json.new && mv package.json.new package.json
       # cross-spawn 6.0.9 under npm-run-all (CVE-2026-137199, 2026-12-01; CommonJS, same deps): pinned exactly and
       # exempt from npm 12's 14-day cooldown on this one command (user decision 2026-10-11) until it is 14 days old;
@@ -49,6 +49,7 @@ pipeline:
       npm install --no-fund --no-audit --min-release-age-exclude=cross-spawn --min-release-age-exclude=dompurify --min-release-age-exclude=minimatch --min-release-age-exclude=css-what
       # css-what 8.1.0 (ESM-only, no top-level await) fixes CVE-2026-141399/141400/141401: every copy must be it
       find node_modules -path '*/css-what/package.json' -exec grep -L '"version": "8.1.0"' {} + | grep . && { echo "css-what override did not reach every copy"; exit 1; } || true
+      find node_modules -path '*/parse5/package.json' -exec grep -L '"version": "8.1.1"' {} + | grep . && { echo "parse5 override did not reach every copy"; exit 1; } || true
       # upstream's image without the bundled docs (they need a Redis index job and a second build)
       rm -rf "src/routes/(docs)" .svelte-kit
       npm run build
@@ -109,6 +110,23 @@ pipeline:
         grep -q "\"version\": *\"$new\"" "$pj"
         echo "semver $have -> $new: ${pj#${{targets.destdir}}}"
       done
+
+  - name: cron-parser 4.x CVE-2026-137058 backport
+    runs: |
+      # Unbounded field expansion, fixed only in 5.10.1, whose API the consumers here (bull, bullmq 5, node-schedule) do
+      # not use. Same limit as upstream's fix: at most 256 values per field. The version stays, so vex.openvex.json
+      # carries the evidence.
+      n=0
+      for f in $(find "${{targets.destdir}}" -path '*/cron-parser/lib/expression.js'); do
+        sed -i 's|^      for (var i = 0, c = atoms.length; i < c; i++) {$|&\n        if (stack.length > 256) throw new Error("Constraint error, too many values in " + field + " field"); // CVE-2026-137058|' "$f"
+        node -e '
+          const p = require(process.argv[1]);
+          p.parseExpression("0,15,30,45 9-17 * * 1-5").next();
+          try { p.parseExpression("*,".repeat(1000) + "* * * * *"); } catch (e) { if (/too many values/.test(e.message)) process.exit(0); }
+          console.error("backport missing in " + process.argv[1]); process.exit(1)' "$(dirname "$f")/.."
+        n=$((n+1))
+      done
+      [ "$n" -gt 0 ] || { echo "no cron-parser 4.x left: drop this step and its VEX"; exit 1; }
 
 test:
   pipeline:
