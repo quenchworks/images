@@ -66,15 +66,16 @@ pipeline:
       # c085a76e54cc (dependency bump only: knative.dev/hack). 2.11.0 is past it already.
       KN=v0.0.0-20260531000707-c085a76e54cc
       kn_ts() { echo "$1" | awk -F- '{ print $2 }'; }
-      kn="$(go list -m -f '{{.Version}}' knative.dev/pkg)"
-      if [ "$(kn_ts "$kn")" -lt "$(kn_ts "$KN")" ]; then go get knative.dev/pkg@$KN; fi
+      # 2.12.0 dropped the module, so both steps apply only where it is in the graph
+      kn="$(go list -m -f '{{.Version}}' knative.dev/pkg 2>/dev/null || true)"
+      if [ -n "$kn" ] && [ "$(kn_ts "$kn")" -lt "$(kn_ts "$KN")" ]; then go get knative.dev/pkg@$KN; fi
       go mod tidy
       go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/usr/local/bin/kamel" ./cmd/kamel
       bad="$(go version -m "${{targets.destdir}}/usr/local/bin/kamel" \
         | awk '$1 == "dep" || $1 == "=>" { print $2, $3 }' | below_floor kamel)"
       [ -z "$bad" ] || { echo "0-CVE float did not reach kamel:"; echo "$bad"; exit 1; }
       knb="$(go version -m "${{targets.destdir}}/usr/local/bin/kamel" | awk '$1 == "dep" && $2 == "knative.dev/pkg" { print $3 }')"
-      [ "$(kn_ts "$knb")" -ge "$(kn_ts "$KN")" ] || { echo "knative.dev/pkg $knb below $KN"; exit 1; }
+      [ -z "$knb" ] || [ "$(kn_ts "$knb")" -ge "$(kn_ts "$KN")" ] || { echo "knative.dev/pkg $knb below $KN"; exit 1; }
       # The operator copies /usr/share/maven/mvnw/. into each build dir and runs ./mvnw when
       # MAVEN_CMD is unset (pkg/util/maven/maven_command.go). Keep that path working without
       # upstream's wrapper jar, which would download Maven at runtime.
