@@ -16,6 +16,10 @@ func Vkey(v string) []int {
 		n, _ := strconv.Atoi(d)
 		k = append(k, n)
 	}
+	// A hotfix letter counts: DokuWiki 2026-07-14d is newer than 2026-07-14c.
+	if n := len(v); n > 1 && v[n-1] >= 'a' && v[n-1] <= 'z' && v[n-2] >= '0' && v[n-2] <= '9' {
+		k = append(k, int(v[n-1]))
+	}
 	return k
 }
 
