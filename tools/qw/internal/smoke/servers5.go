@@ -1,6 +1,7 @@
 package smoke
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"time"
@@ -27,10 +28,27 @@ func init() {
 	})
 	register("gitness", func(t *T) {
 		u := t.User("1001")
-		t.httpUp([]string{"-p", "13000:3000"}, "http://127.0.0.1:13000/", 60)
+		name, _ := t.httpUp([]string{"-p", "13000:3000"}, "http://127.0.0.1:13000/", 60)
 		_, v := Get("http://127.0.0.1:13000/api/v1/system/version")
 		v = strings.Trim(strings.TrimSpace(v), `"`)
 		t.Match(v, `^[1-9][0-9]*\.[0-9]+\.[0-9]+$`, "version stamped")
+		// creating a repository clones a template through /bin/sh; a push runs the hooks
+		const api = "http://127.0.0.1:13000/api/v1"
+		tok := func(body string) string {
+			var r struct {
+				Token string `json:"access_token"`
+			}
+			if err := json.Unmarshal([]byte(body), &r); err != nil || r.Token == "" {
+				t.Fatalf("no access token: %s", body)
+			}
+			return r.Token
+		}
+		auth := "Bearer " + tok(t.postJSON(name, api+"/register?include_cookie=false", "",
+			`{"uid":"quench","display_name":"q","email":"q@example.test","password":"Quench-smoke-2026"}`))
+		t.postJSON(name, api+"/spaces", auth, `{"identifier":"smoke"}`)
+		t.postJSON(name, api+"/repos", auth, `{"identifier":"r1","parent_ref":"smoke","default_branch":"main","readme":true}`)
+		pat := tok(t.postJSON(name, api+"/user/tokens", auth, `{"identifier":"t1"}`))
+		t.clonePush(name, "http://quench:"+pat+"@127.0.0.1:13000/git/smoke/r1.git")
 		t.Logf("smoke test passed (nonroot user: %s, UI served, version %s)", u, v)
 	})
 	register("emqx", func(t *T) {

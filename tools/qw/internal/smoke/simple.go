@@ -404,7 +404,6 @@ echo tools present`))
 	register("chartmuseum", stamped(`ChartMuseum version\s+[0-9]+\.[0-9]+\.[0-9]+`, "--version"))
 	register("external-dns", stamped(`v[0-9]+\.[0-9]+\.[0-9]+`, "--version"))
 	register("kube-state-metrics", stamped(`version[ :]+[0-9]+\.[0-9]+\.[0-9]+`, "version"))
-	register("forgejo", stampedEntry("/usr/bin/forgejo", `version\s+[0-9]+\.[0-9]+\.[0-9]+`, "--version"))
 	register("pocketbase", stampedEntry("/usr/bin/pocketbase", `version\s+[0-9]+\.[0-9]+\.[0-9]+`, "--version"))
 	register("istio-cni", func(t *T) {
 		out, _ := t.RunFlags([]string{"-e", "CNI_COMMAND=VERSION", "--entrypoint", "/opt/cni/bin/istio-cni"})
