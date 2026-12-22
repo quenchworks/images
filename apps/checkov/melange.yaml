@@ -42,6 +42,18 @@ pipeline:
       # 0-CVE: checkov pins asteval==1.0.6; 1.0.9 is the fix (see build.conf)
       "$VENV/bin/pip" install --no-cache-dir --no-deps "asteval==1.0.9"
       "$VENV/bin/python" -c "import importlib.metadata as m, sys; v = m.version('checkov'); assert v == sys.argv[1], v; a = m.version('asteval'); assert a == '1.0.9', a; print('checkov', v, 'asteval', a)" "${VER}"
+      # orjson: CVE-2026-120506 (critical), CVE-2026-111182, -111186, -111189, and no fixed release (images#339).
+      # meteorjson is the reporters' fork of 3.13.0 with the fixes; meteorjson-orjson keeps `import orjson` working.
+      "$VENV/bin/pip" uninstall -y orjson
+      "$VENV/bin/pip" install --no-cache-dir --no-deps "meteorjson==3.13.0" "meteorjson-orjson==0.1.0"
+      "$VENV/bin/python" -c "
+      import orjson, meteorjson
+      assert orjson is meteorjson, orjson.__file__
+      b = bytearray(b'[1]'); m = memoryview(b); m.release()
+      try: r = orjson.loads(m)
+      except orjson.JSONDecodeError: r = None
+      assert r is None, 'orjson still reads a released view'
+      print('orjson is meteorjson', meteorjson.__version__)"
       # Wolfi's numpy (system site-packages) satisfies rustworkx, so pip leaves it there.
       SITE="$VENV/lib/python3.13/site-packages"
       if ls -d "$SITE"/*.libs 2>/dev/null | grep -q .; then echo "bundled native libs:"; ls -d "$SITE"/*.libs; exit 1; fi

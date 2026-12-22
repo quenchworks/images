@@ -76,6 +76,18 @@ pipeline:
       v="$(/opt/mealie/bin/python -c 'import importlib.metadata as m; print(m.version("psycopg2-binary"))')"
       uv pip uninstall --python /opt/mealie/bin/python psycopg2-binary
       uv pip install --python /opt/mealie/bin/python --no-binary psycopg2 "psycopg2==$v"
+      # orjson: CVE-2026-120506 (critical), CVE-2026-111182, -111186, -111189, and no fixed release (images#339).
+      # meteorjson is the reporters' fork of 3.13.0 with the fixes; meteorjson-orjson keeps `import orjson` working.
+      uv pip uninstall --python /opt/mealie/bin/python orjson
+      uv pip install --python /opt/mealie/bin/python --no-deps "meteorjson==3.13.0" "meteorjson-orjson==0.1.0"
+      /opt/mealie/bin/python -c "
+      import orjson, meteorjson
+      assert orjson is meteorjson, orjson.__file__
+      b = bytearray(b'[1]'); m = memoryview(b); m.release()
+      try: r = orjson.loads(m)
+      except orjson.JSONDecodeError: r = None
+      assert r is None, 'orjson still reads a released view'
+      print('orjson is meteorjson', meteorjson.__version__)"
       # importing mealie.main builds the settings: give it production mode and a scratch data dir
       PRODUCTION=true DATA_DIR="$(mktemp -d)" /opt/mealie/bin/python -c 'import psycopg2, ldap, mealie.main; print("psycopg2", psycopg2.__version__)'
       test -s /opt/mealie/lib/python3.14/site-packages/mealie/frontend/index.html
