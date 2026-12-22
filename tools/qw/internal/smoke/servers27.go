@@ -55,7 +55,9 @@ func dnsAsk(network, server, host string, qt dnsmessage.Type) (*dnsmessage.Messa
 func init() {
 	register("authentik", func(t *T) {
 		t.User("1001")
-		v := t.RunEntry("/usr/bin/authentik-server", "--version")
+		// 2026.11 has no Go server binary; the Python core names the version on both lines
+		v := t.RunEntry("/ak-root/.venv/bin/python", "-c", "import authentik; print(authentik.authentik_version())")
+		t.Match(t.RunEntryAny("/usr/bin/authentik", "healthcheck", "--help"), `(?i)usage`, "Rust binary runs")
 		t.Match(v, `[0-9]{4}\.[0-9]`, "CalVer version")
 		if t.Want != "" {
 			t.Contains(v, t.Want, "version")
