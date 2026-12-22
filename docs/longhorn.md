@@ -1,5 +1,10 @@
 # Longhorn on QuenchWorks images
 
+> **Images published before 2026-12-22 cannot mount a volume.** longhorn-manager and
+> longhorn-share-manager lacked `blkid` and other filesystem tools, so a claim binds and attaches but
+> its pod never starts ([#337](https://github.com/quenchworks/images/issues/337)). Pull the tags again,
+> or move to the new digests, and restart the Longhorn pods.
+
 QuenchWorks has no Longhorn chart. Install upstream's chart (`longhorn/longhorn` from
 https://charts.longhorn.io) and point every image at ours. The images are built from source on
 Wolfi for the 1.11, 1.12 and 1.13 release lines and keep upstream's layout: paths, users,
@@ -13,11 +18,11 @@ ENTRYPOINT and CMD. Upstream's chart and longhorn-manager can therefore run them
 | longhornio/longhorn-share-manager | ghcr.io/quenchworks/images/longhorn-share-manager | 1.11.3, 1.12.1, 1.13.0 |
 | longhornio/backing-image-manager | ghcr.io/quenchworks/images/backing-image-manager | 1.11.3, 1.12.1, 1.13.0 |
 | longhornio/longhorn-ui | ghcr.io/quenchworks/images/longhorn-ui | 1.11.3, 1.12.1, 1.13.0 |
-| longhornio/support-bundle-kit | ghcr.io/quenchworks/images/support-bundle-kit | 0.0.88, 0.0.92, 0.0.98 |
+| longhornio/support-bundle-kit | ghcr.io/quenchworks/images/support-bundle-kit | 1.1.5 |
 | longhornio/csi-attacher | ghcr.io/quenchworks/images/csi-attacher | 4.11.0, 4.12.0, 4.13.0 |
-| longhornio/csi-provisioner | ghcr.io/quenchworks/images/csi-provisioner | 6.1.2, 6.2.1, 6.3.0 |
+| longhornio/csi-provisioner | ghcr.io/quenchworks/images/csi-provisioner | 6.2.1, 6.3.0, 6.4.0 |
 | longhornio/csi-resizer | ghcr.io/quenchworks/images/csi-resizer | 2.1.0, 2.2.1, 2.3.0 |
-| longhornio/csi-snapshotter | ghcr.io/quenchworks/images/csi-snapshotter | 8.4.0, 8.5.0, 8.6.0 |
+| longhornio/csi-snapshotter | ghcr.io/quenchworks/images/csi-snapshotter | 8.5.0, 8.6.0, 8.7.1 |
 | longhornio/csi-node-driver-registrar | ghcr.io/quenchworks/images/csi-node-driver-registrar | 2.16.0, 2.17.0, 2.18.0 |
 | longhornio/livenessprobe | ghcr.io/quenchworks/images/csi-livenessprobe | 2.18.0, 2.19.0, 2.20.0 |
 
@@ -79,7 +84,8 @@ Upstream's 1.13.0 chart ran in kind with all 13 images above.
 
 **Not verified:** the iSCSI login and block device. In a kind node, iscsid cannot open the
 kernel's iSCSI netlink socket outside the host's initial network namespace. A real node or VM
-is needed for an end-to-end write test.
+is needed for an end-to-end write test. Run on k3s on 2026-12-22, that test found the missing
+filesystem tools described at the top.
 
 That kind run found two faults, both fixed:
 

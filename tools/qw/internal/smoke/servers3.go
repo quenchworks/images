@@ -156,7 +156,8 @@ func init() {
 			t.Fatalf("image has an ENTRYPOINT (%s); args-only containers would break", ep)
 		}
 		t.WantVersionV(t.Run("longhorn-manager", "--version"))
-		t.RunEntry("bash", "-c", `for t in launch-manager nsmounter nsenter mount umount mkfs.ext4 mkfs.xfs mount.nfs; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done`)
+		t.RunEntry("bash", "-c", `for t in launch-manager nsmounter nsenter mount.nfs curl; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done`)
+		t.volumeTools()
 		img := "example.invalid/x:1"
 		out, _ := t.RunFlags([]string{"-e", "NODE_NAME=smoke", "--entrypoint", "longhorn-manager"}, "-d", "daemon",
 			"--engine-image", img, "--instance-manager-image", img, "--share-manager-image", img,
@@ -165,4 +166,18 @@ func init() {
 		t.Contains(out, "failed to check environment", "daemon reached the environment check")
 		t.Logf("smoke test passed")
 	})
+}
+
+// volumeTools formats, probes and grows a filesystem with the image's own tools, as k8s.io/mount-utils
+// does for a Longhorn volume. Without blkid every mount fails, and nothing before the first volume shows it.
+func (t *T) volumeTools() {
+	out, err := t.RunFlags([]string{"--entrypoint", "sh"}, "-ec", `
+for t in mount umount fsck blockdev mkfs.xfs xfs_growfs xfs_io xfs_repair; do command -v $t >/dev/null || { echo "missing $t"; exit 1; }; done
+cd /tmp; truncate -s 16M d; mkfs.ext4 -q -F d
+blkid -p -s TYPE -s PTTYPE -o export d | grep -x TYPE=ext4
+truncate -s 32M d; e2fsck -fy d >/dev/null; resize2fs d
+dumpe2fs -h d | grep -E '^Block count: +32768$'`)
+	if err != nil {
+		t.Fatalf("filesystem tools: %v\n%s", err, out)
+	}
 }

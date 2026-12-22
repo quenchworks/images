@@ -236,6 +236,7 @@ func init() {
 			}
 		}
 		t.Run("daemon", "--help")
+		t.volumeTools()
 
 		// the fork dials longhorn-recovery-backend:9503, so the stub takes that port on the host
 		var mu sync.Mutex
