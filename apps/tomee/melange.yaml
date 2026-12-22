@@ -29,6 +29,22 @@ pipeline:
       uri: https://archive.apache.org/dist/tomee/tomee-${{package.version}}/apache-tomee-${{package.version}}-webprofile.tar.gz
       expected-sha256: "__SHA256__"
       strip-components: 1
+  # CVE-2026-118028: take the fixed release's Tomcat jars. TomEE 10.3.0 ships the stock 10.1.61 ones byte for byte;
+  # 10.2.0 ships 10.1.57 repacked, every class equal but ServerInfo (the version banner). bin/tomcat-juli.jar is
+  # TomEE's own build and stays, as do ecj and jakartaee-migration when their file names differ.
+  - runs: |
+      set -eu
+      T=10.1.62
+      wget -q -O /tmp/tomcat.tgz "https://archive.apache.org/dist/tomcat/tomcat-10/v$T/bin/apache-tomcat-$T.tar.gz"
+      echo "c5975715d22c909ebef0934669623c404414f66f35a4045cd00bb6f99e456ecf  /tmp/tomcat.tgz" | sha256sum -c -
+      mkdir -p /tmp/tomcat && tar xzf /tmp/tomcat.tgz -C /tmp/tomcat --strip-components=1
+      n=0
+      for j in /tmp/tomcat/lib/*.jar; do
+        b="$(basename "$j")"
+        if [ -f "lib/$b" ]; then cp "$j" "lib/$b"; n=$((n+1)); fi
+      done
+      [ "$n" -ge 30 ] || { echo "only $n Tomcat jars replaced: TomEE's layout changed"; exit 1; }
+      echo "replaced $n Tomcat jars with $T"
   - runs: |
       dest="${{targets.destdir}}/opt/tomee"
       install -d "$dest"
