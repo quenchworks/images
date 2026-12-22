@@ -114,6 +114,12 @@ jobs:
           melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
+      - name: Install uv (for the VEX validator)
+        uses: astral-sh/setup-uv@c18668ad3cf93ea998bef934396af7bb5c839dc7 # v10.2.0
+      - name: Check VEX
+        working-directory: ${{ github.workspace }}
+        run: go -C tools/qw run . vex garak
+
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}
 
@@ -126,6 +132,9 @@ jobs:
         # cryptography, PyYAML, ...) would silently evade the gate. `comprehensive` makes
         # Trivy scan the venv's installed Python packages too. Do NOT drop this.
         env:
+          # transformers serve is never started here (images#335).
+          # trivy-action has no `vex:` input; pass it through the TRIVY_VEX env.
+          TRIVY_VEX: apps/garak/vex.openvex.json
           TRIVY_DETECTION_PRIORITY: comprehensive
         with:
           input: apps/garak/image.tar
