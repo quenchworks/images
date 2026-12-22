@@ -26,7 +26,6 @@ package:
       - py3.13-jiter
       - py3.13-markupsafe
       - py3.13-numpy-2.2
-      - py3.13-orjson
       - py3.13-pandas
       - py3.13-pillow
       - py3.13-propcache
@@ -66,7 +65,6 @@ environment:
       - py3.13-jiter
       - py3.13-markupsafe
       - py3.13-numpy-2.2
-      - py3.13-orjson
       - py3.13-pandas
       - py3.13-pillow
       - py3.13-propcache
@@ -101,7 +99,20 @@ pipeline:
       $V/bin/pip install --no-compile --no-deps -r requirements.lock
       $V/bin/pip install --no-compile --no-deps --index-url https://download.pytorch.org/whl/cpu "torch==__TORCH__"
       $V/bin/pip install --no-compile --no-deps .
-      $V/bin/pip check
+      # orjson: CVE-2026-120506 (critical), CVE-2026-111182, -111186, -111189, and no fixed release (images#339).
+      # meteorjson is the reporters' fork of 3.13.0 with the fixes; meteorjson-orjson keeps `import orjson` working.
+      $V/bin/pip install --no-compile --no-deps "meteorjson==3.13.0" "meteorjson-orjson==0.1.0"
+      $V/bin/python -c "
+      import orjson, meteorjson
+      assert orjson is meteorjson, orjson.__file__
+      b = bytearray(b'[1]'); m = memoryview(b); m.release()
+      try: r = orjson.loads(m)
+      except orjson.JSONDecodeError: r = None
+      assert r is None, 'orjson still reads a released view'
+      print('orjson is meteorjson', meteorjson.__version__)"
+      # the one gap pip may report is the orjson name that meteorjson-orjson serves
+      bad=$($V/bin/pip check | grep -vE 'requires orjson, which is not installed|^No broken requirements' || true)
+      test -z "$bad" || { echo "$bad"; exit 1; }
       SITE=$V/lib/python3.13/site-packages
       # no wheel may bring its own native libraries, except torch's CPU wheel (libgomp in torch.libs)
       for d in "$SITE"/*.libs; do [ -e "$d" ] || continue; [ "$(basename "$d")" = torch.libs ] || { echo "bundled native libs: $d"; exit 1; }; done
