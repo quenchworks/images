@@ -67,6 +67,14 @@ pipeline:
       need="$(go list -m -e $MODS | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' | below_floor go.mod | awk '{ print $1 }')"
       if [ -n "$need" ]; then go get $need; fi
       go mod tidy
+      # CVE-2026-37236: the v1 mux lets a form POST change its method through X-HTTP-Method-Override, which
+      # gets past a proxy that filters by method. v1 has no fixed release, so build a copy without that block.
+      GW=github.com/grpc-ecosystem/grpc-gateway
+      go mod download $GW
+      cp -r "$(go list -m -f '{{.Dir}}' $GW)" qw-grpc-gateway && chmod -R u+w qw-grpc-gateway
+      sed -i '/if override := r.Header.Get("X-HTTP-Method-Override")/,/^\t}$/d' qw-grpc-gateway/runtime/mux.go
+      ! grep -q 'Header.Get("X-HTTP-Method-Override")' qw-grpc-gateway/runtime/mux.go || { echo "grpc-gateway patch did not apply"; exit 1; }
+      go mod edit -replace "$GW=./qw-grpc-gateway"
       # The float moves otelgrpc to 0.61, which dropped the gRPC interceptors, and the
       # scheduler embeds etcd server 3.5.33, which still calls them. etcd 3.6 fixed this
       # with a stats handler, but go-etcd-cron (the scheduler's cron engine, newest 0.12.8)
