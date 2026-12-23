@@ -5,7 +5,7 @@ package:
   epoch: 0
   description: "Quenchworks hardened PairDrop, packaged on Wolfi Node 26"
   copyright:
-    - license: GPL-3.0-only
+    - license: GPL-3.0-only AND AGPL-3.0-or-later   # ua-parser-js 2 is AGPL
   dependencies:
     runtime:
       - ca-certificates-bundle
@@ -32,19 +32,16 @@ pipeline:
   - runs: |
       set -eu
       grep -q '"version": "${{package.version}}"' package.json
-      # fixed releases on the same lines Express 4 uses (the lock's versions are vulnerable)
-      node -e '
-        const fs = require("fs"); const p = JSON.parse(fs.readFileSync("package.json"));
-        p.dependencies.ws = "8.23.0";   // a direct dependency: npm refuses an override for it; CVE-2026-140009 (2026-12-02)
-        p.overrides = { "body-parser": "1.20.9", "path-to-regexp": "0.1.13", "qs": "6.16.1", "proxy-addr": "2.0.8" };
-        fs.writeFileSync("package.json", JSON.stringify(p, null, 2));'
+      # 1.11.5 moved to ua-parser-js 2, which has no default export, and kept the default import, so the server dies at
+      # start (still so on master, 2026-12-23). The named export is the same function.
+      grep -qx 'import parser from "ua-parser-js";' server/peer.js
+      sed -i 's/^import parser from "ua-parser-js";$/import { UAParser as parser } from "ua-parser-js";/' server/peer.js
       rm -f package-lock.json
       export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
       NODE_ENV=production npm install --omit=dev --no-audit --no-fund
-      for d in body-parser:1.20.9 path-to-regexp:0.1.13 qs:6.16.1 ws:8.23.0 proxy-addr:2.0.8; do
-        n="${d%%:*}"; v="$(node -p "require('./node_modules/$n/package.json').version")"
-        [ "$v" = "${d#*:}" ] || { echo "$n is $v, want ${d#*:}"; exit 1; }
-      done
+      # Express 5 since 1.11.5; the caret ranges resolve to the newest releases, the CVE gate judges them
+      node -e 'const v=require("./node_modules/express/package.json").version; if(!v.startsWith("5.")) throw new Error("express "+v)'
+      node --input-type=module -e 'import { UAParser as p } from "ua-parser-js"; if (p("Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0").browser.name !== "Firefox") throw new Error("ua-parser-js")'
       D="${{targets.destdir}}/usr/lib/pairdrop"
       install -d "$D"
       cp -a server public package.json node_modules LICENSE "$D/"
