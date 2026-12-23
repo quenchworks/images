@@ -68,3 +68,11 @@ pipeline:
       # The server reads <--config>/config.json at start. Samples are not shipped: upstream compiles
       # them with the Python SDK at image build, and without --sampleconfig the server skips them.
       install -D -m 0644 backend/src/apiserver/config/config.json "${{targets.destdir}}/config/config.json"
+  - name: Guard the grpc-gateway v1 VEX (its ServeMux must not link)
+    runs: |
+      set -eu
+      f="${{targets.destdir}}/usr/bin/apiserver"
+      test -s "$f"
+      if grep -aqF 'github.com/grpc-ecosystem/grpc-gateway/runtime.(*ServeMux).ServeHTTP' "$f"; then
+        echo "apiserver now links the grpc-gateway v1 mux: re-check vex.openvex.json (CVE-2026-37236)"; exit 1
+      fi

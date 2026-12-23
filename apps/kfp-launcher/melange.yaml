@@ -64,3 +64,11 @@ pipeline:
         done
       done
       [ -z "$bad" ] || { echo "FATAL: launcher-v2 links modules below the floor:$bad"; exit 1; }
+  - name: Guard the grpc-gateway v1 VEX (its ServeMux must not link)
+    runs: |
+      set -eu
+      f="${{targets.destdir}}/usr/bin/launcher-v2"
+      test -s "$f"
+      if grep -aqF 'github.com/grpc-ecosystem/grpc-gateway/runtime.(*ServeMux).ServeHTTP' "$f"; then
+        echo "launcher-v2 now links the grpc-gateway v1 mux: re-check vex.openvex.json (CVE-2026-37236)"; exit 1
+      fi

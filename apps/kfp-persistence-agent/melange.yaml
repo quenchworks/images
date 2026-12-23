@@ -64,3 +64,11 @@ pipeline:
         done
       done
       [ -z "$bad" ] || { echo "FATAL: persistence_agent links modules below the floor:$bad"; exit 1; }
+  - name: Guard the grpc-gateway v1 VEX (its ServeMux must not link)
+    runs: |
+      set -eu
+      f="${{targets.destdir}}/usr/bin/persistence_agent"
+      test -s "$f"
+      if grep -aqF 'github.com/grpc-ecosystem/grpc-gateway/runtime.(*ServeMux).ServeHTTP' "$f"; then
+        echo "persistence_agent now links the grpc-gateway v1 mux: re-check vex.openvex.json (CVE-2026-37236)"; exit 1
+      fi
