@@ -21,6 +21,11 @@ func init() {
 				t.Fatalf("%s answered %d", p, code)
 			}
 		}
+		for _, p := range []string{"/js/viewer.min.js", "/js/viewer-static.min.js"} {
+			if _, js := restDo("GET", base+p, "", "", ""); !strings.Contains(js, "f['alibaba_cloud.xml']") {
+				t.Fatalf("%s has no shape library", p)
+			}
+		}
 		if code, _ := restDo("GET", base+"/WEB-INF/web.xml", "", "", ""); code != 404 {
 			t.Fatalf("/WEB-INF/web.xml answered %d, want 404", code)
 		}

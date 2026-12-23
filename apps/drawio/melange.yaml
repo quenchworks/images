@@ -1,4 +1,4 @@
-# draw.io from the official draw.war release artifact, served as static files by Wolfi nginx.
+# draw.io from the web app in the tagged source, served as static files by Wolfi nginx.
 package:
   name: quench-drawio
   version: __VER__
@@ -16,19 +16,34 @@ environment:
     packages:
       - busybox
       - ca-certificates-bundle
+      - python3
 
 pipeline:
   - uses: fetch
     with:
-      uri: https://github.com/jgraph/drawio/releases/download/v${{package.version}}/draw.war
+      uri: https://github.com/jgraph/drawio/archive/refs/tags/v${{package.version}}.tar.gz
       expected-sha256: __SHA256__
-      extract: false
 
   - runs: |
       set -eu
       out="${{targets.destdir}}/usr/share/nginx/html"
       install -d "$out"
-      unzip -q draw.war -d "$out"
+      cp -r src/main/webapp/. "$out/"
+      # The official package has the shape library inside both viewers; the copies in the repository do not.
+      # Insert it where upstream's etc/build/build.xml does (for 32.8.8 the result equals draw.war's files).
+      cat > /tmp/viewers.py <<'PY'
+      import sys
+      js = sys.argv[1]
+      lib = open(js + "/stencils.min.js", "rb").read()
+      for name, mark in (("viewer", b"(function(){Editor.initMath();"),
+                         ("viewer-static", b"\n\t\t\tmxStencilRegistry.allowEval = false;")):
+          path = f"{js}/{name}.min.js"
+          data = open(path, "rb").read()
+          if data.count(mark) != 1 or lib in data:
+              sys.exit(f"FATAL: {name}.min.js changed, compare with etc/build/build.xml")
+          open(path, "wb").write(data.replace(mark, lib + mark))
+      PY
+      python3 /tmp/viewers.py "$out/js"
       # the servlets (proxy, server-side export) and their jars are not served statically
       rm -rf "$out/WEB-INF" "$out/META-INF"
       find "$out" -name '*.jar' | grep -q . && { echo "FATAL: a jar is left in the web root"; exit 1; }
