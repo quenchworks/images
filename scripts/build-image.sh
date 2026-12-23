@@ -84,6 +84,10 @@ echo "🏗  $APP:$VERSION   arches=$ARCHES   push=$PUSH"
 # --- from-source apps: build the package with melange ----------------------
 if [ -f melange.yaml ]; then
   command -v melange >/dev/null || { echo "❌ melange not installed"; exit 1; }
+  # busybox grep has no --include: it errors, and inside `if grep ...` or `! grep ...` a guard then always passes
+  if ! grep -qE '^ +- grep *$' melange.yaml && grep -nE '^[^#]*\bgrep\b.* --(include|exclude)' melange.yaml; then
+    echo "❌ melange.yaml: busybox grep has no --include/--exclude; use find ... -exec grep"; exit 1
+  fi
   # the signing key stays outside the recipe dir: melange starts its workspace from this dir, so a
   # recipe that copies its workspace would ship the key (images#327). apko reads the .pub from here.
   KEY="${QW_MELANGE_KEY:-$HOME/.cache/quenchworks/melange.rsa}"
