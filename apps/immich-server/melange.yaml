@@ -162,6 +162,11 @@ pipeline:
       find /tmp/out \( -path '*/.pnpm/node-gyp@*' -o -path '*/.pnpm/tar@*' \) -prune -exec rm -rf {} +
       find /tmp/out -type l \( -name node-gyp -o -name tar \) | while read -r l; do [ -e "$l" ] || rm -f "$l"; done
       ! find /tmp/out -path '*node_modules/tar/package.json' | grep .
+      # @immich/walkrs ships its x64 and arm64 addons in one package; the foreign one makes the arm64 package depend on
+      # ld-linux-x86-64.so.2, which nothing provides there
+      case "${{build.arch}}" in x86_64) other=arm64 ;; aarch64) other=x64 ;; esac
+      find /tmp/out -name "*.linux-$other-gnu.node" -delete
+      ( cd /tmp/out/server && node --input-type=module -e "await import('@immich/walkrs')" )
       ( cd /tmp/out/server && node -e "require('bcrypt').hashSync('x', 4)" )
 
   - name: Install
