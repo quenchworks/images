@@ -73,7 +73,7 @@ pipeline:
         // ws 7.5.14: CVE-2026-140009 (2026-12-02 scan), same line
         if ((p.dependencies || {}).ws) p.dependencies.ws = "7.5.14"; else p.overrides["ws@7"] = "7.5.14";
         // sanitize-html 2.17.7 -> 2.18.1 (2026-10-22 scan; CommonJS like 2.17.7, drops only deepmerge).
-        if ((p.dependencies || {})["sanitize-html"]) p.dependencies["sanitize-html"] = "2.18.1"; else p.overrides["sanitize-html"] = "2.18.1";
+        if ((p.dependencies || {})["sanitize-html"]) p.dependencies["sanitize-html"] = "2.18.2"; else p.overrides["sanitize-html"] = "2.18.2";
         p.overrides["css-what"] = "8.1.0"; p.overrides["parse5"] = "8.1.1";
         // better-sqlite3 12.6.2 (pinned) does not compile against Node 26 V8; 12.10+ does (same API). 2026-12-13
         if ((p.dependencies || {})["better-sqlite3"]) p.dependencies["better-sqlite3"] = "12.11.1"; else p.overrides["better-sqlite3"] = "12.11.1";
@@ -93,7 +93,7 @@ pipeline:
       node -e '
         const lock = JSON.parse(require("fs").readFileSync("package-lock.json")).packages;
         const got = Object.entries(lock).filter(([k]) => k.endsWith("node_modules/sanitize-html")).map(([k, e]) => k + "@" + e.version);
-        if (!got.length || got.some(g => !g.endsWith("@2.18.1"))) { console.error("sanitize-html pin not installed:", got); process.exit(1); }
+        if (!got.length || got.some(g => !g.endsWith("@2.18.2"))) { console.error("sanitize-html pin not installed:", got); process.exit(1); }
         console.log("sanitize-html:", got.join(" "));
       '
 
@@ -145,6 +145,52 @@ pipeline:
       # World-readable so a nonroot user can read the tree; ownership (uid 1001) is applied
       # recursively in apko at assembly time.
       chmod -R a+rX "$app"
+
+  # domutils below 4.1.0 has six denial-of-service advisories (CVE-2026-145158, CVE-2026-145164 to 145168, images#343).
+  # 4.1.2 dropped six helpers that css-select and cheerio still call, so they are added back. Its dependencies come along.
+  - name: Swap bundled domutils copies to 4.1.2
+    runs: |
+      set -eu
+      t=/tmp/domutils; rm -rf "$t"; mkdir -p "$t"
+      while read -r n v sum to; do
+        node -e 'fetch(process.argv[1]).then(async r => { if (!r.ok) throw r.status; require("fs").writeFileSync("/tmp/du.tgz", Buffer.from(await r.arrayBuffer())) })' \
+          "https://registry.npmjs.org/$n/-/$n-$v.tgz"
+        echo "$sum  /tmp/du.tgz" | sha256sum -c -
+        mkdir -p "$t/$to"; tar -xzf /tmp/du.tgz -C "$t/$to" --strip-components=1
+      done <<'L'
+      domutils 4.1.2 dd94ffcc4ca6c168f7003293a2728f23a6ad1bd449e3abf32a4bd2f47ceece0b .
+      dom-serializer 3.2.0 bfeab994c9ff32e9a65c352e692b1e3a006f68c80f87a78ffb4ee0ac0105775c node_modules/dom-serializer
+      domhandler 6.0.1 c42bd0d96c5a10ebcfd938fa1fd97db12b9f592a485fb75d9aba5fa66e66d93b node_modules/domhandler
+      domelementtype 3.0.0 078a496be3f33f3268f6749b3a5d45629f4b98beca1e53e3ef6d1ba2040811d5 node_modules/domelementtype
+      entities 9.0.0 f93f36ae30dbc07243b5ca8e060dee3713fc60968a9475715606c54fa48b48d9 node_modules/entities
+      L
+      cat >> "$t/dist/index.js" <<'JS'
+
+      export { hasChildren, isCDATA, isComment, isDocument, isTag, isText } from "domhandler";
+      export const findOneChild = (test, nodes) => nodes.find(test);
+      JS
+      find "$t" \( -name '*.d.ts' -o -name '*.map' \) -delete
+      seen=0
+      for d in $(find "${{targets.destdir}}" -type d -path '*/node_modules/domutils' -prune); do
+        [ -f "$d/package.json" ] || continue
+        seen=$((seen+1))
+        have=$(grep -o '"version": *"[^"]*"' "$d/package.json" | head -1 | sed 's/.*"\([^"]*\)"$/\1/')
+        [ "$have" != 4.1.2 ] && [ "$(printf '%s\n4.1.2\n' "$have" | sort -V | head -1)" = "$have" ] || continue
+        rm -rf "$d"; cp -a "$t" "$d"
+        echo "domutils $have -> 4.1.2: ${d#${{targets.destdir}}}"
+      done
+      [ "$seen" -gt 0 ] || { echo "no domutils copy left: drop this step"; exit 1; }
+      # every css-select copy answers a query on the new version
+      for d in $(find "${{targets.destdir}}" -type d -path '*/node_modules/css-select' -prune); do
+        node -e '
+          const { selectAll } = require(process.argv[1]);
+          const n = (name, parent) => ({ type: "tag", name, attribs: {}, children: [], parent, next: null, prev: null });
+          const p = n("p", null), b = n("b", p); p.children.push(b);
+          if (selectAll("p:first-child > b", [p])[0] !== b) process.exit(1);' "$d" || { echo "css-select is broken in $d"; exit 1; }
+      done
+      # code compiled into a server bundle is out of reach here: name it
+      find "${{targets.destdir}}" -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' \) ! -path '*/node_modules/*' \
+        -exec grep -l 'removeSubsets' {} + | sed 's/^/BUNDLED domutils: /' || true
 
 test:
   pipeline:
