@@ -205,6 +205,18 @@ pipeline:
       readelf -S "$SITE/vllm/vllm-rs" | grep dep-v0 >/dev/null
       test "$("$SITE/vllm/vllm-rs" --version)" = "vllm-rs $VER"
       rm -rf "$VS"
+      # orjson: CVE-2026-120506 (critical), CVE-2026-111182, -111186, -111189, and no fixed release (images#339).
+      # meteorjson is the reporters' fork of 3.13.0 with the fixes; meteorjson-orjson keeps `import orjson` working.
+      "$VENV/bin/pip" uninstall -y orjson
+      "$VENV/bin/pip" install --no-cache-dir --no-deps "meteorjson==3.13.0" "meteorjson-orjson==0.1.0"
+      "$VENV/bin/python" -c "
+      import orjson, meteorjson
+      assert orjson is meteorjson, orjson.__file__
+      b = bytearray(b'[1]'); m = memoryview(b); m.release()
+      try: r = orjson.loads(m)
+      except orjson.JSONDecodeError: r = None
+      assert r is None, 'orjson still reads a released view'
+      print('orjson is meteorjson', meteorjson.__version__)"
       for spec in $("$VENV/bin/python" -c "$RUSTSO" "$SITE" blind); do
         PATH="$CW:$PATH" "$VENV/bin/pip" install --no-cache-dir --no-deps --force-reinstall --no-binary "${spec%%==*}" "$spec"
       done
