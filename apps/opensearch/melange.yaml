@@ -131,7 +131,7 @@ pipeline:
 
       # --- (2c) httpcomponents5 + netty-codec-http + log4j-api -------------------------
       # HIGH findings on the published 3.7.0 image:
-      #   httpclient5      5.6.1        -> 5.6.3
+      #   httpclient5      5.6.1        -> 5.6.4
       #   httpcore5        5.4          -> 5.4.3
       #   httpcore5-h2     5.4          -> 5.4.3
       #   netty-codec-http 4.2.x        -> 4.2.17.Final
@@ -158,8 +158,8 @@ pipeline:
       # lockstep with httpcore5 upstream, and leaving 5.4 beside 5.4.3 mixes two builds of
       # one library for no benefit.
       hc=$(mktemp); hcore=$(mktemp); hch2=$(mktemp); hcre=$(mktemp); nch=$(mktemp); l4j=$(mktemp)
-      curl -fsSL -o "$hc"    "$MC/org/apache/httpcomponents/client5/httpclient5/5.6.3/httpclient5-5.6.3.jar"
-      echo "80712ff129210d7c73d9fcc1195cbee5c3c34744965c7a05ea107b3648922f18  $hc"    | sha256sum -c -
+      curl -fsSL -o "$hc"    "$MC/org/apache/httpcomponents/client5/httpclient5/5.6.4/httpclient5-5.6.4.jar"
+      echo "bdef5f8841145cd76c4c605ff301bc840eea0d5292332b7b892a93316c0d8ee1  $hc"    | sha256sum -c -
       curl -fsSL -o "$hcore" "$MC/org/apache/httpcomponents/core5/httpcore5/5.4.3/httpcore5-5.4.3.jar"
       echo "18bfbbabb478dfb67f31aeaf428c387f3c3df654582e1309f708ee1f3086830a  $hcore" | sha256sum -c -
       curl -fsSL -o "$hch2"  "$MC/org/apache/httpcomponents/core5/httpcore5-h2/5.4.3/httpcore5-h2-5.4.3.jar"
@@ -190,7 +190,7 @@ pipeline:
         test "$((n + kept))" -gt 0 || { echo "FATAL: no jar matched $1 -- the dist moved"; exit 1; }
         echo "  $1 -> $2 ($n replaced, $kept already at or above it)"
       }
-      swapjar 'httpclient5-[0-9]*.jar'        httpclient5-5.6.3.jar      "$hc"
+      swapjar 'httpclient5-[0-9]*.jar'        httpclient5-5.6.4.jar      "$hc"
       swapjar 'httpcore5-[0-9]*.jar'          httpcore5-5.4.3.jar        "$hcore"
       swapjar 'httpcore5-h2-[0-9]*.jar'       httpcore5-h2-5.4.3.jar     "$hch2"
       swapjar 'httpcore5-reactive-[0-9]*.jar' httpcore5-reactive-5.4.3.jar "$hcre"
@@ -248,7 +248,7 @@ pipeline:
       # with the bytecode rewritten to the repackaged names. There is no jar to swap and
       # no upstream release to wait for: 3.8.0 is the newest OpenSearch (2026-08-05), so
       # the only honest fix is to do upstream's relocation ourselves against the FIXED
-      # releases -- httpcore5 5.4.3 (CVE-2026-54399) / httpclient5 5.6.3 (CVE-2026-64607).
+      # releases -- httpcore5 5.4.3 (CVE-2026-54399) / httpclient5 5.6.4 (CVE-2026-64607, CVE-2026-71290).
       #
       # An earlier attempt at this was REJECTED and must not come back: copying the
       # vanilla 5.x classes to the relocated PATH leaves each class declaring its original
@@ -263,7 +263,7 @@ pipeline:
       # over 5.4 + 5.6.1 it produces, for all 1272 shaded entries, exactly the UTF8
       # constant set shadow produced -- zero names present in shadow's output and absent
       # from ours (it differs only by ~231 dead pool entries ASM prunes, which reference
-      # nothing). 5.4 -> 5.4.3 and 5.6.1 -> 5.6.3 are also purely ADDITIVE at the entry
+      # nothing). 5.4 -> 5.4.3 and 5.6.1 -> 5.6.4 are also purely ADDITIVE at the entry
       # level (3 new classes, none removed), so nothing the shaded copy or the plugin's
       # own code links against disappears -- asserted below rather than assumed.
       cat > /tmp/os-hc-relocate.go <<'GO'
@@ -299,10 +299,10 @@ pipeline:
       	subs     = [][2][]byte{{[]byte("org/apache/hc/"), []byte(hc)}, {[]byte("org.apache.hc."), []byte(strings.ReplaceAll(hc, "/", "."))}}
       	fixed    = map[byte]int{3: 4, 4: 4, 5: 8, 6: 8, 7: 2, 8: 2, 9: 4, 10: 4, 11: 4, 12: 4, 15: 3, 16: 2, 17: 4, 18: 4, 19: 2, 20: 2}
       	pristine = map[string]string{coreA: "5.4", clientA: "5.6.1"}
-      	fix      = map[string]string{coreA: "5.4.3", clientA: "5.6.3"}
+      	fix      = map[string]string{coreA: "5.4.3", clientA: "5.6.4"}
       	proof    = [][2]string{
       		{hc + "core5/io/SocketSupport.class", "httpcore5 5.4.3"},
-      		{hc + "client5/http/entity/compress/DecompressingEntity$LazyDecompressingInputStream.class", "httpclient5 5.6.3"},
+      		{hc + "client5/http/entity/compress/DecompressingEntity$LazyDecompressingInputStream.class", "httpclient5 5.6.4"},
       	}
       )
 
