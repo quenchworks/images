@@ -111,24 +111,27 @@ jobs:
           melange version | head -1
           apko version | head -1
 
-      - name: Render apko config for OpenJDK ${{ matrix.ver }} (build.conf render)
+      - name: Render the configs for Node.js ${{ matrix.ver }} (build.conf render)
+        id: render
         run: |
           set -euo pipefail
           source build.conf
           prog="$(render '${{ matrix.ver }}')"
           sed -e "$prog" melange.yaml > melange.rendered.yaml
           sed -e "$prog" apko.yaml    > apko.rendered.yaml
+          sed -e "$prog" nodejs-src.melange.yaml > nodejs-src.rendered.yaml
+          echo "from_source=$([ -n "${SRC_SHA['${{ matrix.ver }}']:-}" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
 
       - name: Build the npm overlay package (native ${{ matrix.arch.name }})
         run: |
           melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
-      # Wolfi no longer publishes nodejs-22 updates (moved to its enterprise repo), so the 22 line
-      # builds Node from the release tarball. About an hour per arch on a 4-vCPU runner.
-      - name: Build Node.js 22 from source (22 line only)
-        if: startsWith(matrix.ver, '22.')
-        run: melange build nodejs22.melange.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+      # Versions that public Wolfi does not ship are built from the release tarball (build.conf SRC_SHA).
+      # About an hour per arch on a 4-vCPU runner.
+      - name: Build Node.js from source
+        if: steps.render.outputs.from_source == 'true'
+        run: melange build nodejs-src.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}
@@ -142,7 +145,7 @@ jobs:
         uses: aquasecurity/trivy-action@d2a0b60797ff03db6132bd4e2b293f9b37081297 # master 2026-09-26, v0.36.0+11, bundles trivy v0.71.2
         env:
           TRIVY_DETECTION_PRIORITY: comprehensive
-          # tar 7.5.24 built from node-tar 2b84c67b (2026-12-02): see the impact statements.
+          # tar 7.5.24 built from node-tar 2b84c67b plus our own patch: see the impact statements.
           TRIVY_VEX: apps/node/vex.openvex.json
         with:
           input: apps/node/image.tar

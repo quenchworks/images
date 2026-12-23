@@ -13,14 +13,14 @@
 # fails on an entry it finds no stale copy of, and says so. (Third overlay; retired before in
 # d6f25352 and 5b87de1d.) glob RETIRED 2026-12-03: npm-12 12.2.3-r1 bundles glob 14.0.6 with path-scurry 3.0.0.
 # minimatch RETIRED 2026-12-07: npm-12 12.2.3-r5 bundles minimatch 11.0.10 (with its nested
-# @isaacs/nonrecursive-glob-match); only the tar backport is left.
+# @isaacs/nonrecursive-glob-match). postcss-selector-parser is back since 2026-12-23 (CVE-2026-144684).
 package:
   name: quench-node-npm-fix
   version: __VER__
   epoch: 0
-  description: "a backported tar 7 over the copies bundled in Wolfi npm-12 and node-gyp"
+  description: "a patched tar 7 and a fixed postcss-selector-parser over the copies bundled in Wolfi npm-12"
   copyright:
-    - license: ISC AND BlueOak-1.0.0
+    - license: MIT AND ISC AND BlueOak-1.0.0
   dependencies:
     replaces:
       - npm-12
@@ -39,12 +39,46 @@ environment:
       - ca-certificates-bundle
       - nodejs-__VERMAJOR__
       - npm
+      - patch
 
 pipeline:
   - runs: |
       set -eu
       D="${{targets.destdir}}"
       NM="$D/usr/lib/node_modules/npm/node_modules"
+      mkdir -p "$D/var/lib/db/sbom"
+      # <package> <version> <sha256 of the registry tarball>. Each replaces the copy npm-12
+      # bundles, same major, so npm's own requires keep resolving.
+      #   postcss-selector-parser 7.1.8: CVE-2026-144684 on the bundled 7.1.6 (2026-12-23 scan)
+      FIXES="postcss-selector-parser 7.1.8 be2f20b744f4324c5b28d83cdc31d1ea3560e9202a14e9e50253d40380d309ff"
+      echo "$FIXES" | while read -r name ver sha; do
+        node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/pkg.tgz",Buffer.from(b)))' "https://registry.npmjs.org/$name/-/$name-$ver.tgz"
+        echo "$sha  /tmp/pkg.tgz" | sha256sum -c -
+        test -d "/usr/lib/node_modules/npm/node_modules/$name" || { echo "npm no longer bundles $name; drop it from FIXES"; exit 1; }
+        rm -rf /tmp/pkg && mkdir -p /tmp/pkg "$NM/$name"
+        tar -xzf /tmp/pkg.tgz -C /tmp/pkg
+        cp -a /tmp/pkg/package/. "$NM/$name/"
+        chmod -R a+rX,go-w "$NM/$name"
+        grep -q "\"version\": \"$ver\"" "$NM/$name/package.json"
+      done
+      src="$(ls /var/lib/db/sbom/npm-12-*.spdx.json)"
+      test "$(echo "$src" | wc -l)" = 1
+      FIXES="$FIXES" DESTDIR_="$D" SRC="$src" node -e '
+        const fs = require("fs"), path = require("path");
+        const want = Object.fromEntries(process.env.FIXES.trim().split("\n").map(l => l.trim().split(/\s+/).slice(0, 2)));
+        const doc = JSON.parse(fs.readFileSync(process.env.SRC, "utf8"));
+        const hit = {};
+        doc.packages = doc.packages.map(p => {
+          const v = want[p.name];
+          if (!v || p.versionInfo === v) return p;
+          hit[p.name] = (hit[p.name] || 0) + 1;
+          return JSON.parse(JSON.stringify(p).split(p.versionInfo).join(v));
+        });
+        for (const n of Object.keys(want))
+          if (!hit[n]) throw new Error("npm-12 SPDX lists no stale " + n + ": drop it from FIXES, or retire this package");
+        fs.writeFileSync(path.join(process.env.DESTDIR_, "var/lib/db/sbom", path.basename(process.env.SRC)), JSON.stringify(doc, null, 2) + "\n");
+        console.log("corrected " + JSON.stringify(hit) + " in " + path.basename(process.env.SRC));
+      '
       # tar: CVE-2026-140234 to 140252 (2026-12-01) are fixed in tar 8, a new API npm does not use, and,
       # untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24 plus 23b36812 (symlink containment),
       # f351e5b4 (parser framing) and 73b352e0 (small-archive limits), the last commit before the 8.0 rewrite
@@ -55,6 +89,172 @@ pipeline:
       echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
       rm -rf /tmp/tar-src /tmp/tar-pack && mkdir -p /tmp/tar-src /tmp/tar-pack
       tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      # CVE-2026-140231 (GHSA-9hmx-4f52-v64x): tar 7 unpacked a whole compressed chunk into memory although nobody
+      # read it, and queued empty entries without limit. Upstream fixed it only in the tar 8 rewrite and will not fix
+      # 7 (isaacs/node-tar#489), so this patch is ours: it inflates 4 KB of input at a time (512 bytes for zstd) and
+      # only while the reader keeps up. Tested 2026-12-23 with tar's own suite (3048 pass; the one test that wants a
+      # bomb nobody reads to be unpacked is moot) and with slow readers and odd chunk sizes for plain, gzip and zstd.
+      cat > /tmp/tar-src/backpressure.patch <<'QWPATCH'
+      --- a/src/parse.ts
+      +++ b/src/parse.ts
+      @@ -65,6 +65,14 @@
+       const COMPRESSEDBYTESREAD = Symbol('compressedBytesRead')
+       const DECOMPRESSEDBYTESREAD = Symbol('decompressedBytesRead')
+       const CHECKDECOMPRESSIONRATIO = Symbol('checkDecompressionRatio')
+      +const PENDING = Symbol('pending')
+      +const SLICE = Symbol('slice')
+      +const PUMP = Symbol('pump')
+      +const PUMPING = Symbol('pumping')
+      +const ENDUNZIP = Symbol('endUnzip')
+      +const CLOGGED = Symbol('clogged')
+      +const DRAIN = Symbol('drain')
+      +const WAIT = Symbol('wait')
+       
+       const noop = () => true
+       
+      @@ -100,7 +108,12 @@
+         [CONSUMING]: boolean = false;
+         [EMITTEDEND]: boolean = false;
+         [COMPRESSEDBYTESREAD]: number = 0;
+      -  [DECOMPRESSEDBYTESREAD]: number = 0
+      +  [DECOMPRESSEDBYTESREAD]: number = 0;
+      +  // Compressed input that waits until the reader has taken what came before it.
+      +  [PENDING]: Buffer[] = [];
+      +  [SLICE]: number = 4096;
+      +  [PUMPING]: boolean = false;
+      +  [ENDUNZIP]: boolean = false
+       
+         constructor(opt: TarOptions = {}) {
+           super()
+      @@ -324,14 +337,68 @@
+             const drainNow = !re || re.flowing || re.size === re.remain
+             if (drainNow) {
+               if (!this[WRITING]) {
+      -          this.emit('drain')
+      +          this[DRAIN]()
+               }
+             } else {
+      -        re.once('drain', () => this.emit('drain'))
+      +        re.once('drain', () => this[DRAIN]())
+             }
+           }
+         }
+       
+      +  // Room for more: first for the compressed input that waits, then for the source.
+      +  [DRAIN]() {
+      +    if (this[PUMPING]) return
+      +    if (this[UNZIP] && (this[PENDING].length || this[ENDUNZIP])) {
+      +      this[PUMP]()
+      +      if (this[PENDING].length || this[CLOGGED]()) {
+      +        this[WAIT]()
+      +        return
+      +      }
+      +    }
+      +    this.emit('drain')
+      +  }
+      +
+      +  [CLOGGED](): boolean {
+      +    const re = this[READENTRY]
+      +    return (
+      +      this[QUEUE].length > 0 ||
+      +      (!!re && !re.flowing && re.size !== re.remain)
+      +    )
+      +  }
+      +
+      +  // CVE-2026-140231: decompress a small slice at a time, and only while the reader keeps up.
+      +  // One slice bounds both the body data and the number of empty entries that can queue.
+      +  [PUMP]() {
+      +    if (this[PUMPING]) return
+      +    const unzip = this[UNZIP]
+      +    if (!unzip) return
+      +    this[PUMPING] = true
+      +    const writing = this[WRITING]
+      +    this[WRITING] = true
+      +    while (this[PENDING].length && !this[ABORTED] && !this[CLOGGED]()) {
+      +      const c = this[PENDING][0] as Buffer
+      +      const slice = c.subarray(0, this[SLICE])
+      +      if (slice.length === c.length) this[PENDING].shift()
+      +      else this[PENDING][0] = c.subarray(slice.length)
+      +      unzip.write(slice)
+      +    }
+      +    if (this[ABORTED]) {
+      +      this[PENDING] = []
+      +    } else if (!this[PENDING].length && this[ENDUNZIP]) {
+      +      this[ENDUNZIP] = false
+      +      unzip.end()
+      +    }
+      +    this[WRITING] = writing
+      +    this[PUMPING] = false
+      +  }
+      +
+      +  // With a queue, the end of the current entry leads to DRAIN by itself.
+      +  [WAIT]() {
+      +    if (!this[QUEUE].length) {
+      +      this[READENTRY]?.once('drain', () => this[DRAIN]())
+      +    }
+      +  }
+      +
+         [CONSUMEBODY](chunk: Buffer, position: number) {
+           // write up to but no  more than writeEntry.blockRemain
+           const entry = this[WRITEENTRY]
+      @@ -569,19 +636,17 @@
+                 this[ENDED] = true
+                 this[CONSUMECHUNK]()
+               })
+      -        this[WRITING] = true
+      -        this[COMPRESSEDBYTESREAD] += chunk.length
+      -        const ret = !!this[UNZIP][ended ? 'end' : 'write'](chunk)
+      -        this[WRITING] = false
+      -        cb?.()
+      -        return ret
+      +        // zstd and brotli can expand far more than gzip
+      +        if (isZstd || this.brotli) this[SLICE] = 512
+      +        this[ENDUNZIP] = ended
+             }
+           }
+       
+           this[WRITING] = true
+           if (this[UNZIP]) {
+             this[COMPRESSEDBYTESREAD] += chunk.length
+      -      this[UNZIP].write(chunk)
+      +      if (chunk.length) this[PENDING].push(chunk)
+      +      this[PUMP]()
+           } else {
+             this[CONSUMECHUNK](chunk)
+           }
+      @@ -589,14 +654,12 @@
+       
+           // return false if there's a queue, or if the current entry isn't flowing
+           const ret =
+      -      this[QUEUE].length > 0 ? false
+      +      this[QUEUE].length > 0 || this[PENDING].length > 0 ? false
+             : this[READENTRY] ? this[READENTRY].flowing
+             : true
+       
+           // if we have no queue, then that means a clogged READENTRY
+      -    if (!ret && this[QUEUE].length === 0) {
+      -      this[READENTRY]?.once('drain', () => this.emit('drain'))
+      -    }
+      +    if (!ret) this[WAIT]()
+       
+           cb?.()
+           return ret
+      @@ -734,9 +797,11 @@
+             if (this[UNZIP]) {
+               if (chunk) {
+                 this[COMPRESSEDBYTESREAD] += chunk.length
+      -          this[UNZIP].write(chunk)
+      +          this[PENDING].push(chunk)
+               }
+      -        this[UNZIP].end()
+      +        this[ENDUNZIP] = true
+      +        this[PUMP]()
+      +        if (this[PENDING].length) this[WAIT]()
+             } else {
+               this[ENDED] = true
+               if (this.brotli === undefined || this.zstd === undefined)
+      QWPATCH
+      ( cd /tmp/tar-src && patch -p1 -i backpressure.patch )
       ( cd /tmp/tar-src
         node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
         npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
@@ -67,6 +267,22 @@ pipeline:
       grep -q 'linkpath excessively deep' "$NM/tar/dist/commonjs/index.min.js"
       grep -q "contains '..' after a path portion" "$NM/tar/dist/commonjs/index.min.js"
       test -d /usr/lib/node_modules/npm/node_modules/tar || { echo "npm no longer bundles tar; retire this package"; exit 1; }
+      cat > /tmp/bomb.js <<'QWCHECK'
+      // unread: stops early and asks to wait. Read: the ratio limit still aborts, and a normal archive arrives whole.
+      const { Parser, Header } = require(process.argv[2]), { gzipSync } = require("zlib"), assert = require("assert");
+      const file = (n) => { const h = Buffer.alloc(512); new Header({ path: "f", size: n, mode: 420, type: "File", mtime: new Date(0) }).encode(h, 0); return Buffer.concat([h, Buffer.alloc(n), Buffer.alloc((512 - (n % 512)) % 512)]); };
+      const bomb = gzipSync(Buffer.concat([file(64 << 20), Buffer.alloc(1024)]));
+      const p = new Parser({ maxDecompressionRatio: Infinity });
+      assert.equal(p.write(bomb), false);
+      const seen = p[Object.getOwnPropertySymbols(p).find((x) => x.description === "decompressedBytesRead")];
+      assert(seen > 0 && seen < 8 << 20, "unpacked " + seen);
+      assert.throws(() => new Parser({ onReadEntry: (e) => e.resume() }).end(bomb), /max decompression ratio/);
+      let n = 0, end = false;
+      const q = new Parser({ maxDecompressionRatio: Infinity, onReadEntry: (e) => e.on("data", (c) => { n += c.length; e.pause(); setImmediate(() => e.resume()); }) });
+      q.on("end", () => { end = true; }).end(bomb);
+      process.on("exit", () => { assert.equal(n, 64 << 20); assert(end); });
+      QWCHECK
+      node /tmp/bomb.js "$NM/tar"
       # Trivy reads /var/lib/db/sbom. Both SPDX files already say tar 7.5.24, the backport's own label, so they
       # need no rewrite; if Wolfi moves either tar, the record no longer matches these files: stop.
       sbom_tar() { node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d.packages.filter(p=>p.name==="tar").map(p=>p.versionInfo);if(!v.length||v.some(x=>x!=="7.5.24")){console.error(process.argv[1]+" lists tar "+v);process.exit(1)}' "$1"; }
@@ -96,4 +312,6 @@ test:
         d="$(mktemp -d)" && cd "$d" && mkdir p && printf '{"name":"p","version":"1.0.0"}' > p/package.json
         (cd p && npm pack --silent) && mkdir i && cd i && npm install --offline --no-audit --no-fund ../p/p-1.0.0.tgz
         test -f node_modules/p/package.json
+        grep -q '"version": "7.1.8"' /usr/lib/node_modules/npm/node_modules/postcss-selector-parser/package.json
+        npm query ':root > *' | grep -q '"name": "p"'
         npm --version
