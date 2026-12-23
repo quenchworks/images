@@ -4,7 +4,7 @@
 #   - fixed releases for locked packages that carry advisories (anyio, filelock, fsspec, idna,
 #     opentelemetry-api, protobuf, pygments, starlette, urllib3); starlette's fix needs 1.x, which
 #     needs fastapi 0.168. Floors, not pins: uv picks the newest release that satisfies the rest.
-#     orjson 3.13.0 has advisories with no fixed release; it stays, reported as open.
+#     orjson has no fixed release: meteorjson, the fork with the fixes, takes its place.
 #   - opencv-python-headless built from its sdist: the wheel bundles OpenSSL 1.1.1w and ffmpeg 5.
 #     immich_ml and rapidocr use core, imgproc, imgcodecs and dnn only, so that is all it builds,
 #     against Wolfi's libjpeg-turbo, libpng, libwebp and zlib, with no video I/O.
@@ -93,6 +93,18 @@ pipeline:
       echo 'scikit-build<1' > build-constraints.txt
       uv pip install --build-constraint build-constraints.txt --no-binary opencv-python-headless ./opencv.tar.gz
       uv pip check
+      # orjson: CVE-2026-120506 (critical), CVE-2026-111182, -111186, -111189, and no fixed release (images#339).
+      # meteorjson is the reporters' fork of 3.13.0 with the fixes; meteorjson-orjson keeps `import orjson` working.
+      uv pip uninstall orjson
+      uv pip install --no-deps "meteorjson==3.13.0" "meteorjson-orjson==0.1.0"
+      "$V/bin/python" -c "
+      import orjson, meteorjson
+      assert orjson is meteorjson, orjson.__file__
+      b = bytearray(b'[1]'); m = memoryview(b); m.release()
+      try: r = orjson.loads(m)
+      except orjson.JSONDecodeError: r = None
+      assert r is None, 'orjson still reads a released view'
+      print('orjson is meteorjson', meteorjson.__version__)"
       "$V/bin/python" -c "import fastapi, onnxruntime, cv2"   # in the venv, not /usr
 
       mkdir -p "${{targets.destdir}}/usr/src"
