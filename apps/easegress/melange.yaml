@@ -107,6 +107,14 @@ pipeline:
       # embedded etcd); the otel 1.47 floor lifts it, so keep the upstream version for those lines
       case "$og" in v0.[0-5][0-9].*|v0.60.*) GOFLAGS=-mod=mod go mod edit -replace "$OG=$OG@$og" ;; esac
       go mod tidy
+      # CVE-2026-37236: the v1 mux lets a form POST change its method through X-HTTP-Method-Override, which
+      # gets past a proxy that filters by method. v1 has no fixed release, so build a copy without that block.
+      GW=github.com/grpc-ecosystem/grpc-gateway
+      go mod download $GW
+      cp -r "$(go list -m -f '{{.Dir}}' $GW)" qw-grpc-gateway && chmod -R u+w qw-grpc-gateway
+      sed -i '/if override := r.Header.Get("X-HTTP-Method-Override")/,/^\t}$/d' qw-grpc-gateway/runtime/mux.go
+      ! grep -q 'Header.Get("X-HTTP-Method-Override")' qw-grpc-gateway/runtime/mux.go || { echo "grpc-gateway patch did not apply"; exit 1; }
+      go mod edit -replace "$GW=./qw-grpc-gateway"
       LD="-s -w -X github.com/megaease/easegress/v2/pkg/version.RELEASE=v${{package.version}} -X github.com/megaease/easegress/v2/pkg/version.REPO=https://github.com/easegress-io/easegress"
       go build -trimpath -ldflags "$LD" -o "${{targets.destdir}}/usr/bin/easegress-server" ./cmd/server
       go build -trimpath -ldflags "$LD" -o "${{targets.destdir}}/usr/bin/egctl" ./cmd/client
