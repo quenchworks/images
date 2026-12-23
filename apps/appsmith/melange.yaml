@@ -105,6 +105,13 @@ pipeline:
       d="${{targets.destdir}}/opt/appsmith/server/mongo"
       mkdir -p "$d/plugins"
       cp appsmith-server/target/server-*.jar "$d/server.jar"
+      # VEX guard (CVE-2026-47889): it needs the Jetty server
+      python3 -c '
+      import sys, zipfile
+      libs = [n for n in zipfile.ZipFile(sys.argv[1]).namelist() if n.startswith("BOOT-INF/lib/")]
+      assert any("reactor-netty-http" in n for n in libs), "no reactor-netty-http in server.jar"
+      assert not any("jetty" in n for n in libs), "a Jetty jar is in server.jar: re-check vex.openvex.json"
+      ' "$d/server.jar"
       for j in appsmith-plugins/*/target/*.jar; do
         case "$j" in */original-*) continue ;; esac
         cp "$j" "$d/plugins/"
