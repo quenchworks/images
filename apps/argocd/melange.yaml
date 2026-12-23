@@ -314,6 +314,14 @@ pipeline:
         grep -q 'pathrs.MkdirAll(' "$f" || { echo "❌ securejoin patch did not apply"; exit 1; }
       fi
 
+      # CVE-2026-37236: the v1 mux lets a form POST change its method through X-HTTP-Method-Override, which
+      # gets past a proxy that filters by method. v1 has no fixed release, so build a copy without that block.
+      GW=github.com/grpc-ecosystem/grpc-gateway
+      go mod download $GW
+      cp -r "$(go list -m -f '{{.Dir}}' $GW)" qw-grpc-gateway && chmod -R u+w qw-grpc-gateway
+      sed -i '/if override := r.Header.Get("X-HTTP-Method-Override")/,/^\t}$/d' qw-grpc-gateway/runtime/mux.go
+      ! grep -q 'Header.Get("X-HTTP-Method-Override")' qw-grpc-gateway/runtime/mux.go || { echo "grpc-gateway patch did not apply"; exit 1; }
+      go mod edit -replace "$GW=./qw-grpc-gateway"
       # Upstream LDFLAGS (Makefile). common/version.go GetVersion() returns the
       # bare gitTag only when gitCommit is non-empty AND gitTreeState == clean,
       # which is why the tag commit is pinned in build.conf; otherwise `argocd
