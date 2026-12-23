@@ -66,6 +66,10 @@ pipeline:
         grep -A1 '^name = "time"$' Cargo.lock | grep -q '^version = "0.3.47"$'
         # an explicit exit: set -e does not stop on a command negated with !
         if grep -A1 '^name = "rand"$' Cargo.lock | grep -q '^version = "0\.8\.5"$'; then echo "rand 0.8.5 still locked"; exit 1; fi
+        # VEX guard (CVE-2019-25010, CVE-2020-25575): only a hand-written __private_get_type_id__ is unsafe
+        hits="$(find . -name '*.rs' -exec grep -l '__private_get_type_id__' {} +)"
+        echo "$hits" | grep -q '/vendor/failure/' || { echo "the failure crate is not where the VEX guard looks: re-check vex.openvex.json"; exit 1; }
+        if echo "$hits" | grep -v '/vendor/failure/'; then echo "a crate overrides __private_get_type_id__: re-check vex.openvex.json"; exit 1; fi
       )
       make -j"$(nproc)"
 

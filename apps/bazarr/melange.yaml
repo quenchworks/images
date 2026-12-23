@@ -66,6 +66,10 @@ pipeline:
       set -eu
       d="${{targets.destdir}}/app"
       install -d "$d/frontend"
+      # VEX guard (CVE-2026-85394): python-jose is safe only while every caller restricts it to asymmetric algorithms
+      test "$(find bazarr custom_libs bazarr.py -name '*.py' -exec grep -lE '^[[:space:]]*(from|import) jose' {} +)" = bazarr/app/oidc.py || { echo "jose has a new importer: re-check vex.openvex.json"; exit 1; }
+      grep -E '^_SIGNING_ALGORITHMS = ' bazarr/app/oidc.py | grep -qv "'HS" || { echo "bazarr now accepts HS algorithms: re-check vex.openvex.json"; exit 1; }
+      grep -q 'algorithms=\[algorithm\]' bazarr/app/oidc.py || { echo "jwt.decode changed: re-check vex.openvex.json"; exit 1; }
       cp -a bazarr.py bazarr libs custom_libs migrations "$d/"
       cp -a frontend/build "$d/frontend/build"
       # Fixed releases for what the gate flags in libs/ (2026-12-10). Each vendored copy is removed by its own
