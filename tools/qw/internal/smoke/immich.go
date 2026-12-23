@@ -15,8 +15,8 @@ import (
 
 func init() {
 	// On a read-only rootfs with our postgresql (pgvector) and valkey, /data on a volume: the first admin sign-up
-	// works and a second is refused, a wrong password is refused, an uploaded JPEG gets a thumbnail (sharp on our
-	// libvips, through the job queue in valkey), and the web app is served.
+	// works and a second is refused, a wrong password is refused, an uploaded JPEG gets a thumbnail (its Rust addon on
+	// our libvips, through the job queue in valkey), and the web app is served.
 	register("immich-server", func(t *T) {
 		const base = "http://127.0.0.1:18101"
 		const pw, dbpw = "Smoke-Immich-2026!", "smoke-db-pass"

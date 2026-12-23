@@ -24,6 +24,8 @@ environment:
       - https://packages.wolfi.dev/os
     packages:
       - build-base
+      - cargo-auditable
+      - clang            # native/: bindgen
       - busybox
       - ca-certificates-bundle
       - curl
@@ -40,6 +42,7 @@ environment:
       - libpng-dev
       - libwebp-dev
       - meson
+      - nasm             # native/: rav1d's x86 kernels
       - nodejs-26
       - node-gyp
       - npm
@@ -47,6 +50,7 @@ environment:
       - pkgconf
       - pnpm
       - python-3.13
+      - rust-1.100       # native/ (upstream 1.99.1)
       - samurai
       - zlib-dev
 
@@ -122,11 +126,15 @@ pipeline:
       pnpm --filter @immich/sdk build
       pnpm --filter @immich/plugin-sdk install --no-frozen-lockfile
       pnpm --filter @immich/plugin-sdk build
+      # 4.0: the image pipeline is a Rust addon (native/), linked to the libvips built above. The wrapper records the
+      # crates in the binary, so scanners see them.
+      printf '#!/bin/sh\nexec cargo auditable "$@"\n' > /tmp/cargo-aud && chmod +x /tmp/cargo-aud
+      pnpm --filter @immich/native-core install --no-frozen-lockfile
+      CARGO=/tmp/cargo-aud CARGO_BUILD_JOBS=4 CARGO_PROFILE_RELEASE_LTO=thin pnpm --filter @immich/native-core build
+      for f in native/crates/native_core_node/dist/*.node; do readelf -S "$f" | grep -q dep-v0; done
       pnpm --filter immich install --no-frozen-lockfile
       pnpm --filter immich build
       pnpm --filter immich --prod --no-optional deploy /tmp/out/server
-      # sharp against the libvips built above, not its prebuilt copy
-      SHARP_FORCE_GLOBAL_LIBVIPS=true pnpm --config.verify-deps-before-run=false --dir /tmp/out/server/node_modules/sharp exec npm run build
       pnpm --filter immich-web install --no-frozen-lockfile
       pnpm --filter immich-web build
       pnpm --filter @immich/cli install --no-frozen-lockfile
@@ -180,14 +188,12 @@ pipeline:
       chmod 0444 "$g"/*
       test -s "$g/cities500.txt"
       ln -s ../../cli/bin/immich "$d/server/bin/immich"
-      # sharp ships glibc and musl prebuilt libvips; we use the system one, so drop both. Other prebuilt addons
-      # carry musl builds too (bcrypt.musl.node, *-linux-x64-musl): any of them makes apko demand libc.musl.
-      find "$d" -depth -type d -path '*/@img/sharp-libvips-*' -exec rm -rf {} +
+      # prebuilt addons carry musl builds too (bcrypt.musl.node): any of them makes apko demand libc.musl
       find "$d" -depth -iname '*musl*' -exec rm -rf {} +
-      # build leftovers: libtool archives, sharp's object files and node-gyp stubs
+      # build leftovers: libtool archives and node-gyp stubs
       rm -f "${{targets.destdir}}"/usr/lib/*.la
-      find "$d" -depth \( -path '*/sharp/src/build/Release/obj.target' -o -name nothing.a \) -exec rm -rf {} +
-      cd "$d/server" && node -e "const s=require('sharp'); const v=s.versions.vips; if(!s.format.heif.input.file||!s.format.jxl.input.file) throw new Error('sharp lacks heif/jxl'); console.log('sharp on libvips', v)"
+      find "$d" -depth -name nothing.a -exec rm -rf {} +
+      cd "$d/server" && node -e "import('@immich/native-core').then(m => console.log('native-core', m.version(), 'libvips', m.vipsVersion()))"
   - uses: strip
 
   # domutils below 4.1.0 has six denial-of-service advisories (CVE-2026-145158, CVE-2026-145164 to 145168, images#343).
@@ -243,4 +249,4 @@ test:
         test -f /build/www/index.html
         test -s /build/geodata/cities500.txt
         test -s /build/plugins/immich-plugin-core/dist/plugin.wasm
-        cd /usr/src/app/server && node -e "require('sharp')"
+        cd /usr/src/app/server && node -e "import('@immich/native-core').then(m => console.log('native-core', m.version(), 'libvips', m.vipsVersion()))"
