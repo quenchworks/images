@@ -20,7 +20,8 @@ func (t *T) simKV(net_ string) string {
 	return "redis://:smoke-kv-pw@" + kv + ":6379"
 }
 
-func (t *T) simDB(migrations string) (string, string, string) {
+// simPG starts our PostgreSQL on a fresh network: the network, the DATABASE_URL and the container name.
+func (t *T) simPG() (string, string, string) {
 	net_, pg, pw := t.Name("net"), t.Name("pg"), t.Name("pw")
 	t.Docker("network", "create", net_)
 	t.Cleanup(func() { docker("network", "rm", net_) })
@@ -31,7 +32,11 @@ func (t *T) simDB(migrations string) (string, string, string) {
 		_, err := docker("exec", "-e", "PGPASSWORD="+pw, pg, "psql", "-h", "127.0.0.1", "-U", "postgres", "-d", "sim", "-tAc", "select 1")
 		return err == nil
 	})
-	url := "postgresql://postgres:" + pw + "@" + pg + ":5432/sim"
+	return net_, "postgresql://postgres:" + pw + "@" + pg + ":5432/sim", pg
+}
+
+func (t *T) simDB(migrations string) (string, string, string) {
+	net_, url, pg := t.simPG()
 	for i := 0; i < 2; i++ {
 		if out, err := docker("run", "--rm", "--network", net_, "--read-only", "--tmpfs", "/tmp", "-e", "DATABASE_URL="+url,
 			"-e", "ENCRYPTION_KEY="+strings.Repeat("e", 64), migrations); err != nil {

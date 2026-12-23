@@ -170,7 +170,41 @@ func init() {
 		if _, err := docker("exec", name, "/opt/litellm/venv/bin/python", "-c", "import litellm_enterprise"); err == nil {
 			t.Fatalf("litellm_enterprise is importable; the image must stay MIT")
 		}
-		t.Logf("smoke test passed (nonroot %s, litellm %s, no enterprise package)", u, t.Want)
+		// DATABASE_URL (images#340): offline and read-only, a key made before a restart still works after it
+		docker("rm", "-f", name)
+		net_, url, _ := t.simPG()
+		inner := t.Name("inner")
+		t.Docker("network", "create", "--internal", inner)
+		t.Cleanup(func() { docker("network", "disconnect", "-f", inner, t.Name("pg")); docker("network", "rm", inner) })
+		t.Docker("network", "connect", inner, t.Name("pg"))
+		t.Docker("network", "disconnect", net_, t.Name("pg"))
+		db := t.Name("db")
+		t.Start(db, []string{"--network", inner, "--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-e", "LITELLM_MASTER_KEY=sk-smoke", "-e", "DATABASE_URL=" + url})
+		call := func(path, key, body string) string {
+			out, _ := docker("exec", db, "/opt/litellm/venv/bin/python", "-c", `import sys, urllib.request as u, urllib.error as e
+p, k, b = sys.argv[1:]
+r = u.Request("http://127.0.0.1:4000" + p, data=b.encode() or None, headers={"Authorization": "Bearer " + k, "Content-Type": "application/json"})
+try: x = u.urlopen(r, timeout=20); print(x.status, x.read().decode())
+except e.HTTPError as h: print(h.code)
+except OSError: print("down")`, path, key, body)
+			return out
+		}
+		up := func() {
+			t.waitFor(180, time.Second, db, "proxy with DATABASE_URL never became ready", func() bool {
+				return strings.HasPrefix(call("/health/liveliness", "sk-smoke", ""), "200")
+			})
+		}
+		up()
+		key := t.Match(call("/key/generate", "sk-smoke", `{"key_alias":"kept"}`), `"key": ?"(sk-[^"]+)"`, "virtual key")
+		t.Docker("restart", db)
+		up()
+		if s := call("/v1/models", key, ""); !strings.HasPrefix(s, "200") {
+			t.Fatalf("the key does not work after a restart: %s", s)
+		}
+		if s := call("/v1/models", "sk-not-a-key", ""); !strings.HasPrefix(s, "401") {
+			t.Fatalf("an unknown key got %s, want 401", s)
+		}
+		t.Logf("smoke test passed (nonroot %s, litellm %s, no enterprise package, keys kept in PostgreSQL)", u, t.Want)
 	})
 	register("node", func(t *T) {
 		if t.Want == "" {

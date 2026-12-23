@@ -19,6 +19,9 @@ package:
       - py3.13-hf-xet
       - libpq-18               # psycopg's python impl (1.105.0+ pulls psycopg[binary])
       - tzdata
+      # DATABASE_URL (images#340): the Prisma CLI is a Node program, its engines link libssl.so.3
+      - nodejs-26
+      - openssl-3.6-libssl
 
 environment:
   contents:
@@ -40,6 +43,9 @@ environment:
       - cargo-auditable
       - cmake                  # aws-lc-sys (litellm rust_bridge)
       - perl
+      - nodejs-26              # Prisma CLI and client generation
+      - npm
+      - openssl-3.6-libssl
 
 pipeline:
   - runs: |
@@ -200,10 +206,41 @@ pipeline:
       "$VENV/bin/python" -c "import prisma; print('prisma importable')"
       "$VENV/bin/python" -c "import importlib.metadata as m, sys; v = m.version('litellm'); assert v == sys.argv[1], v" "${VER}"
 
+      # --- Prisma, for DATABASE_URL (images#340) -------------------------------------
+      # Without this the proxy downloads Node.js, the CLI and the engines at its first start. The
+      # CLI version is the one prisma-client-py names; the engines are Prisma's own binaries,
+      # pinned by checksum. ponytail: they are Rust without a crate list, so the scan cannot see
+      # into them; build prisma-engines from source if that has to change.
+      P=/opt/litellm/prisma
+      case "$(uname -m)" in
+        aarch64) PT=linux-arm64-openssl-3.0.x
+          QE=f0212623726af0d0a442c73b378e00c0cf6c9113d3ecc1beffc9c0501570894e SE=138467b7ff3cd0850efb90ef43ec7a156a4e4ab743c114521fcc8ea91af0e1a0 ;;
+        *) PT=debian-openssl-3.0.x
+          QE=42dd74e27e51151c6d97448fd6a60b24447cee043b3482dfc1286b086204a393 SE=0a52943c68c41f28d00359001b6f271df7c0ad9a68aa32be2570f80594db956e ;;
+      esac
+      PV=$("$VENV/bin/python" -c "from prisma._config import Config; print(Config.load().prisma_version)")
+      test "$PV" = 5.17.0   # new Prisma: update the four checksums above
+      export PRISMA_CLI_BINARY_TARGETS="$PT" PRISMA_CLI_QUERY_ENGINE_TYPE=binary HOME="$(mktemp -d)"
+      mkdir -p "$P"
+      (cd "$P" && echo '{"allowScripts":{"@prisma/engines":true,"prisma":true}}' > package.json && npm install --no-audit --no-fund "prisma@$PV"
+        mv "node_modules/@prisma/engines/query-engine-$PT" query-engine
+        mv "node_modules/@prisma/engines/schema-engine-$PT" schema-engine
+        printf '%s  query-engine\n%s  schema-engine\n' "$QE" "$SE" | sha256sum -c -
+        # no env command in the image
+        sed -i '1s|^#!/usr/bin/env node$|#!/usr/bin/node|' node_modules/prisma/build/index.js
+        head -1 node_modules/prisma/build/index.js | grep -qx '#!/usr/bin/node')
+      export PRISMA_QUERY_ENGINE_BINARY="$P/query-engine" PRISMA_SCHEMA_ENGINE_BINARY="$P/schema-engine"
+      # the client asks the cat and openssl commands for its platform; the image has neither
+      sed -i "s/^    distro = linux_distro()$/    return '$PT'/" "$SITE/prisma/binaries/platform.py"
+      grep -qx "    return '$PT'" "$SITE/prisma/binaries/platform.py"
+      PATH="$VENV/bin:$PATH" node "$P/node_modules/prisma/build/index.js" generate --schema "$SITE/litellm_proxy_extras/schema.prisma"
+      "$VENV/bin/python" -c "from prisma import Prisma; Prisma(); print('prisma client generated')"
+
       # pip is not needed at runtime and vendors its own copies of flagged libraries
       "$VENV/bin/pip" uninstall -y pip
       install -d "${dest}/opt/litellm"
       cp -a "$VENV" "${dest}/opt/litellm/venv"
+      cp -a "$P" "${dest}/opt/litellm/prisma"
       install -d "${dest}/usr/bin"
       ln -sf /opt/litellm/venv/bin/litellm "${dest}/usr/bin/litellm"
       chmod -R a+rX "${dest}/opt/litellm"
