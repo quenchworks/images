@@ -123,6 +123,13 @@ func init() {
 		if c, _ := komgaDo("GET", base+"/api/v2/users/me", user, "wrong-password-1", "", nil); c != http.StatusUnauthorized {
 			t.Fatalf("a wrong password got %d, want 401", c)
 		}
+		// CVE-2026-59414: the VEX statement rests on the actuator rules holding with a trailing slash too
+		for _, r := range [][2]string{{"GET", ""}, {"GET", "/"}, {"GET", "/env"}, {"GET", "/env/"}, {"GET", "/logfile/"},
+			{"GET", "/beans/"}, {"POST", "/shutdown"}, {"POST", "/shutdown/"}, {"POST", "/loggers/ROOT/"}} {
+			if c, _ := komgaDo(r[0], base+"/actuator"+r[1], "", "", "{}", nil); c != http.StatusUnauthorized {
+				t.Fatalf("%s /actuator%s without a login got %d, want 401", r[0], r[1], c)
+			}
+		}
 		c, b := komgaDo("POST", base+"/api/v1/libraries", user, pw, `{"name":"Smoke","root":"/books"}`, nil)
 		var lib struct{ ID string }
 		if c != http.StatusOK || json.Unmarshal([]byte(b), &lib) != nil || lib.ID == "" {
