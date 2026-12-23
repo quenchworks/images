@@ -219,7 +219,10 @@ except OSError: print("down")`, path, key, body)
 			t.Fatalf("script output wrong: '%s'", out)
 		}
 		t.Contains(t.Run("-e", `const c=require("crypto"),t=require("tls"); console.log("core ok", c.createHash("sha256").update("x").digest("hex").slice(0,8))`), "core ok", "crypto/tls")
-		npm, _ := t.RunFlags(append(ro, "--entrypoint", "/usr/bin/node"), "/usr/bin/npm", "-v")
+		// npm and npx by name: until 2026-12-23 their env shebang could not start in this image
+		npm, _ := t.RunFlags(append(ro, "--entrypoint", "npm"), "-v")
+		npx, _ := t.RunFlags(append(ro, "--entrypoint", "npx"), "-v")
+		t.Match(npx, `^[0-9]`, "npx -v")
 		t.Match(npm, `^[0-9]`, "npm -v")
 		nodeTool(t)
 		t.Logf("smoke test passed (Node.js %s, npm %s, read-only rootfs)", v, npm)

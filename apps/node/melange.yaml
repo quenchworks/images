@@ -283,6 +283,14 @@ pipeline:
       process.on("exit", () => { assert.equal(n, 64 << 20); assert(end); });
       QWCHECK
       node /tmp/bomb.js "$NM/tar"
+      # npm, npx and node-gyp start with `#!/usr/bin/env node`, and the image has no env: name node itself, so
+      # `RUN ["npm", "ci"]` works. (Scripts run by npm still need a shell, which the image leaves out.)
+      for f in npm/bin/npm-cli.js npm/bin/npx-cli.js node-gyp/bin/node-gyp.js; do
+        install -d "$D/usr/lib/node_modules/${f%/*}"
+        sed '1s|^#!/usr/bin/env node$|#!/usr/bin/node|' "/usr/lib/node_modules/$f" > "$D/usr/lib/node_modules/$f"
+        chmod 755 "$D/usr/lib/node_modules/$f"
+        head -1 "$D/usr/lib/node_modules/$f" | grep -qx '#!/usr/bin/node'
+      done
       # Trivy reads /var/lib/db/sbom. Both SPDX files already say tar 7.5.24, the backport's own label, so they
       # need no rewrite; if Wolfi moves either tar, the record no longer matches these files: stop.
       sbom_tar() { node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d.packages.filter(p=>p.name==="tar").map(p=>p.versionInfo);if(!v.length||v.some(x=>x!=="7.5.24")){console.error(process.argv[1]+" lists tar "+v);process.exit(1)}' "$1"; }
