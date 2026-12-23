@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// adcSocketProbe runs in the container's node: the data socket is 0660 and owned by 1001, PUT
+// adcSocketProbe runs in a node container that shares the socket's volume: the data socket is 0660 and owned by 1001, PUT
 // /sync and /validate answer ADC's own 400 validation, and /healthz/ready lives on the status
 // port only.
 const adcSocketProbe = `const fs = require('node:fs'), http = require('node:http');
@@ -34,26 +34,21 @@ const req = (path, method, body) => new Promise((res) => {
 })();`
 
 func init() {
-	// The server subcommand exists only with ADC_RUNNING_MODE=ingress; booted that way it serves
-	// /healthz/ready on the status port and the sync API on a unix socket (probed from inside).
+	// Started as apisix-ingress-controller's chart does it: /healthz/ready on the status port, the sync API on a
+	// unix socket.
 	register("adc", func(t *T) {
 		const sock = "/sockets/adc.sock"
 		u := t.User("1001")
-		lines := strings.Split(strings.TrimSpace(t.RunAny("-v")), "\n")
-		ver := strings.TrimSpace(lines[len(lines)-1])
-		if ver == "" || ver == "0.0.0" || strings.Contains(ver, "dev") || strings.Contains(ver, "unknown") || (t.Want != "" && ver != t.Want) {
+		ver := t.Match(t.RunAny("-v"), `(?m)^adc (\d+\.\d+\.\d+)$`, "version")
+		if t.Want != "" && ver != t.Want {
 			t.Fatalf("adc -v %q, expected %s", ver, t.Want)
 		}
-		out, err := t.TryRun("server", "--help")
-		if err == nil {
-			t.Fatalf("'server' worked WITHOUT ADC_RUNNING_MODE=ingress; the gate moved upstream\n%s", out)
-		}
-		t.Contains(out, "unknown command 'server'", "failure without ADC_RUNNING_MODE")
-		gout, _ := t.RunFlags([]string{"-e", "ADC_RUNNING_MODE=ingress"}, "server", "--help")
-		t.Contains(gout, "--listen-status", "server --help in ingress mode")
+		t.Contains(t.RunAny("server", "--help"), "--listen-status", "server --help")
 
-		name := t.Name("")
-		t.Start(name, []string{"-e", "ADC_RUNNING_MODE=ingress", "-e", "ADC_EXPERIMENTAL_FEATURE_FLAGS=remote-state-file,parallel-backend-request",
+		name, vol := t.Name(""), t.Name("sock")
+		t.Docker("volume", "create", vol)
+		t.Cleanup(func() { docker("volume", "rm", "-f", vol) })
+		t.Start(name, []string{"--read-only", "-v", vol + ":/sockets", "-e", "ADC_RUNNING_MODE=ingress", "-e", "ADC_EXPERIMENTAL_FEATURE_FLAGS=remote-state-file,parallel-backend-request",
 			"-e", "ADC_INGRESS_LOG_LEVEL=info", "-p", "127.0.0.1::3001"}, "server", "--listen", "unix:"+sock, "--listen-status", "3001")
 		st := "http://127.0.0.1:" + t.hostPort(name, "3001/tcp")
 		t.waitFor(40, time.Second, name, "adc never served /healthz/ready on :3001", func() bool {
@@ -61,16 +56,16 @@ func init() {
 				t.Fatalf("adc exited\n%s", t.Logs(name))
 			}
 			c, b := Get(st + "/healthz/ready")
-			return c == 200 && b == "OK"
+			return c == 200 && b == "ok"
 		})
 		t.Contains(t.Logs(name), "ADC server is running on: "+sock, "socket startup line")
 		if c, _ := DoH("PUT", st+"/sync", "{}", map[string]string{"Content-Type": "application/json"}); c != 404 {
 			t.Fatalf("status port answered PUT /sync with %d, expected 404", c)
 		}
-		if out, err := docker("exec", name, "/usr/bin/node", "-e", adcSocketProbe); err != nil {
+		if out, err := docker("run", "--rm", "-u", "1001:1001", "-v", vol+":/sockets", "--entrypoint", "/usr/bin/node", "ghcr.io/quenchworks/images/node:26.14.0", "-e", adcSocketProbe); err != nil {
 			t.Fatalf("socket probe failed\n%s\n%s", out, t.Logs(name))
 		}
-		t.Logf("smoke test passed (adc %s: ingress-mode gate, /healthz/ready, socket 0660 with the sync API; user %s)", ver, u)
+		t.Logf("smoke test passed (adc %s: /healthz/ready, socket 0660 with the sync API; user %s)", ver, u)
 	})
 
 	// Every component symlink dispatches its own command, the React console is embedded, the

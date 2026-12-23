@@ -1,21 +1,4 @@
-# adc from the api7/adc source tag. `nx build cli` (esbuild, bundle + thirdParty) inlines every
-# workspace lib and npm dependency into one CommonJS file, dist/apps/cli/main.cjs, which runs on
-# nodejs-26 with no node_modules: upstream's container recipe, not its Node SEA release build.
-# pnpm-11.8 matches packageManager; the install is a full one because nx, esbuild and @swc/core
-# do the build. Pure JS, no native modules; python3 only edits JSON/YAML below.
-#
-# Trivy is blind here: the image ships no package.json, so `pnpm audit --prod` on the build tree
-# is the real CVE gate, and it runs below as a hard gate. Gotchas in the floors:
-#   js-yaml comes through the pnpm catalog, and `overrides:` does not apply to a catalog: spec,
-#     so the catalog entry itself is raised.
-#   fast-uri: upstream's own override is replaced, not supplemented (two selectors are ambiguous).
-#   brace-expansion: the selector is the exact resolved 5.x version; a blunt @<5.0.9 would drag the
-#     2.1.1 copy across three majors into the named-only CJS export shape.
-# glob's default export is a prebundled index.min.js with its own brace-expansion inlined, which
-# no override, audit or scan can reach. The build points glob at its supported glob/raw modular
-# entry so the real minimatch/brace-expansion from node_modules is bundled; the build asserts the
-# EXPANSION_MAX_LENGTH constant and the test runs `adc lint` over a glob pattern.
-# Overrides change resolution, so the install is --no-frozen-lockfile.
+# adc from the api7/adc source tag, built like upstream's Dockerfile: cargo auditable, so scanners see the crates.
 package:
   name: quench-adc
   version: __VER__
@@ -25,7 +8,6 @@ package:
     - license: Apache-2.0
   dependencies:
     runtime:
-      - nodejs-26              # the bundle is plain CJS run by node; upstream builds/tests on Node 24
       - ca-certificates-bundle # adc talks TLS to APISIX admin APIs / API7 control planes
 
 environment:
@@ -35,204 +17,33 @@ environment:
     repositories:
       - https://packages.wolfi.dev/os
     packages:
+      - build-base
       - busybox
       - ca-certificates-bundle
-      - nodejs-26
-      - pnpm-11.8              # upstream's exact packageManager pin (pnpm@11.8.0)
-      - git                    # nx probes git for its task-hash inputs; absent it warns and
-                               # falls back to hashing the whole tree
-      - python-3.13            # the two surgical edits below (pnpm-workspace.yaml, glob's
-                               # package.json exports map)
+      - rust
+      - cargo-auditable
 
 pipeline:
   - uses: fetch
     with:
-      # Immutable GitHub source archive for the tag (tags carry a `v` prefix).
-      # melange fetch strips the leading `adc-<ver>/` component by default.
       uri: https://github.com/api7/adc/archive/refs/tags/v${{package.version}}.tar.gz
       expected-sha256: __SHA256__
 
-  - runs: |
+  - name: Build adc
+    runs: |
       set -eu
-      # --- 0-CVE gate: float the three flagged PROD deps ------------------------------
-      # See the header for the advisory for each. Every edit asserts its own
-      # precondition, so an upstream bump that moves any of these fails the build
-      # instead of silently dropping the fix.
-      python3.13 - <<'PYEOF'
-      f = "pnpm-workspace.yaml"
-      s = open(f).read()
-
-      # js-yaml arrives via the CATALOG, where `overrides:` does not reach it.
-      old = "  js-yaml: ^4.1.2\n"
-      assert old in s, "catalog js-yaml entry moved; re-check the js-yaml advisory"
-      s = s.replace(old, "  js-yaml: ^4.3.1\n")
-      # zod too: a high advisory below 4.6.6 (pnpm audit 2026-11-12).
-      old = "  zod: ^4.1.12\n"
-      assert old in s, "catalog zod entry moved; re-check the zod advisory"
-      s = s.replace(old, "  zod: ^4.6.7\n")
-
-      out, added, dropped = [], False, False
-      for ln in s.splitlines():
-          # Upstream's own `fast-uri: ">=3.1.2"` floor is superseded by the exact
-          # pin below; two selectors for one package is ambiguous.
-          # Same for axios, qs and body-parser (upstream: ">=1.17.0", ">=6.14.2", ">=2.2.1"); a second key for one
-          # package is a duplicated mapping key and pnpm refuses the file.
-          if ln.startswith(("  fast-uri:", "  axios:", "  qs:", "  follow-redirects:", "  body-parser:")):
-              dropped = dropped or ln.startswith("  fast-uri:")
-              continue
-          out.append(ln)
-          if not added and ln == "overrides:":
-              out += [
-                  "  'brace-expansion@<5.0.12': 5.0.12",  # CVE-2026-14257 + 2 follow-ons;
-                                                       # EXACT selector: the tree's other
-                                                       # copy (2.1.1) is not affected
-                  "  fast-uri: 4.2.3",                 # host-confusion advisories (>=4.2.3 as of 2026-11-12)
-                  "  axios: 1.20.0",                   # 11 advisories, high (fixed >=1.20.0; pnpm audit 2026-10-08)
-                  "  proxy-addr: 2.0.8",               # critical advisory (fixed >=2.0.8; pnpm audit 2026-10-08)
-                  "  qs: 6.16.1",                      # moderate advisories (fixed >=6.16.1; pnpm audit 2026-11-12)
-                  "  follow-redirects: 1.16.3",        # high advisories (fixed >=1.16.2; pnpm audit 2026-11-12)
-                  "  body-parser: 2.4.0",              # high advisory (fixed >=2.4.0; upstream's >=2.2.1 replaced)
-              ]
-              added = True
-      assert added, "overrides: block not found in pnpm-workspace.yaml"
-      assert dropped, "upstream's fast-uri override not found; re-check the fast-uri pin"
-      open(f, "w").write("\n".join(out) + "\n")
-      PYEOF
-
-      # Keep pnpm's store and HOME on the build disk (the workspace), so nothing
-      # depends on a writable ~ and `pnpm config set` never has to be attempted.
-      export HOME="${PWD}/.home"; mkdir -p "$HOME"
-      export CI=true
-      export NX_DAEMON=false
-
-      # --no-frozen-lockfile because the overrides above change resolution.
-      pnpm install --no-frozen-lockfile --store-dir "${PWD}/.pnpm-store"
-
-      # --- 0-CVE gate: de-vendor glob ------------------------------------------------
-      # glob 13.0.6's default export is a PREBUNDLED index.min.js with minimatch and
-      # brace-expansion inlined, so the override above cannot reach the copy that ends
-      # up in main.cjs. Repoint the "." export at glob's own modular build, which
-      # upstream publishes as the `./raw` entry point and which imports the real
-      # (floated) packages from node_modules. See the header.
-      python3.13 - <<'PYEOF'
-      import glob as pyglob, json
-      paths = pyglob.glob("node_modules/.pnpm/glob@*/node_modules/glob/package.json")
-      assert paths, "no glob copy on disk; the de-vendoring below is now dead code -- re-check"
-      for p in paths:
-          d = json.load(open(p))
-          dot, raw = d["exports"]["."], d["exports"]["./raw"]
-          assert dot["require"]["default"].endswith("index.min.js"), \
-              "glob no longer defaults to its vendored bundle at %s: %r" % (p, dot)
-          dot["import"]["default"] = raw["import"]["default"]
-          dot["require"]["default"] = raw["require"]["default"]
-          d["main"] = raw["require"]["default"]
-          d["module"] = raw["import"]["default"]
-          json.dump(d, open(p, "w"), indent=2)
-          print("de-vendored", p, "->", d["main"])
-      PYEOF
-
-      # NODE_ENV=production selects the `production` configuration of the cli build
-      # target, which is what upstream's release + Dockerfile both use.
-      NODE_ENV=production ./node_modules/.bin/nx build cli
-      test -f dist/apps/cli/main.cjs || { echo "nx build produced no main.cjs"; exit 1; }
-
-      # --- 0-CVE gate: prove the fixes are IN THE ARTIFACT ---------------------------
-      # 4e6 is brace-expansion 5.0.9's EXPANSION_MAX_LENGTH (4_000_000), the constant
-      # that bounds the accumulator CVE-2026-14257 exploits. It is absent from every
-      # version below 5.0.9, and absent from glob's vendored bundle -- so its presence
-      # in the built file proves BOTH the override and the de-vendoring landed. If this
-      # ever fires, the bundle regressed to a vulnerable brace-expansion; find where it
-      # came from, do not delete the check.
-      grep -q '4e6' dist/apps/cli/main.cjs || {
-        echo "FATAL: brace-expansion 5.0.9's EXPANSION_MAX_LENGTH is NOT in the bundle;"
-        echo "the CVE-2026-14257 fix did not reach the artifact. See this recipe's header."
-        exit 1
-      }
-
-      # The dependency-level gate. Trivy is structurally blind to this app (everything
-      # is inlined into one file, so the image ships no JS package metadata), so this
-      # audit IS the CVE gate for adc's dependency tree and it FAILS the build. A
-      # network/registry failure is distinguished from a real finding: only a parsed
-      # non-zero high/critical count is fatal.
-      pnpm audit --prod --json > audit.json 2>/dev/null || true
-      node -e '
-        const fs = require("fs");
-        let a;
-        try { a = JSON.parse(fs.readFileSync("audit.json", "utf8")); }
-        catch (e) { console.warn("WARN: pnpm audit produced no parseable report (" + e.message + "); registry down?"); process.exit(0); }
-        const v = (a.metadata && a.metadata.vulnerabilities) || {};
-        const bad = (v.high || 0) + (v.critical || 0);
-        const adv = a.advisories || {};
-        for (const k of Object.keys(adv)) {
-          const x = adv[k];
-          console.log(" advisory:", x.severity, x.module_name, x.vulnerable_versions, "->", x.patched_versions);
-        }
-        if (bad) {
-          console.error("FATAL: " + bad + " high/critical advisories in the PROD dependency tree.");
-          console.error("Trivy cannot see these (they are inlined into main.cjs), so this is the gate.");
-          console.error("Float them in the overrides block above -- do not remove this check.");
-          process.exit(1);
-        }
-        console.log("pnpm audit --prod: no high/critical advisories");
-      '
-
-  - runs: |
-      set -eu
-      dest="${{targets.destdir}}"
-      install -d "$dest"/usr/share/adc
-
-      # The bundle is built with sourcemap:"linked", so it ends in a
-      # //# sourceMappingURL=main.cjs.map comment. We do NOT ship the ~9 MB map
-      # (image + SBOM bloat for stack traces nobody reads in a sidecar), so drop
-      # the dangling reference rather than leaving source-map-support chasing a
-      # file that is not there.
-      sed '\|^//# sourceMappingURL=|d' dist/apps/cli/main.cjs > "$dest"/usr/share/adc/main.cjs
-      chmod 0644 "$dest"/usr/share/adc/main.cjs
+      export CARGO_HOME="$(mktemp -d)"
+      # upstream keeps debug info and links with fat LTO; thin LTO without it builds in the memory of an arm64 runner
+      CARGO_PROFILE_RELEASE_DEBUG=false CARGO_PROFILE_RELEASE_LTO=thin cargo auditable build --locked --release -p adc-cli
+      install -Dm755 target/release/adc "${{targets.destdir}}/usr/bin/adc"
 
 test:
-  environment:
-    contents:
-      packages:
-        - busybox
   pipeline:
     - runs: |
         set -eu
-        test -f /usr/share/adc/main.cjs
-        # No DANGLING sourcemap reference (the map is deliberately not shipped).
-        # Only the trailing comment line counts -- the bundle inlines
-        # source-map-support, which mentions sourceMappingURL nine more times.
-        ! tail -1 /usr/share/adc/main.cjs | grep -q '^//# sourceMappingURL=' || exit 1
-
-        # adc hardcodes its version in the source, so this is the real pin check.
-        v="$(node /usr/share/adc/main.cjs -v)"
-        [ "$v" = "${{package.version}}" ] || { echo "adc -v said '$v', expected ${{package.version}}"; exit 1; }
-
-        # The `server` subcommand -- the ONLY reason this image exists -- lives
-        # behind ADC_RUNNING_MODE=ingress. Assert BOTH directions so a future
-        # upstream refactor of that gate cannot pass silently.
-        ADC_RUNNING_MODE=ingress node /usr/share/adc/main.cjs server --help > /tmp/srv.txt
+        adc --version | grep -F "${{package.version}}"
+        # apisix-ingress-controller starts the sidecar with `server`, an alias upstream keeps for it
+        adc server --help > /tmp/srv.txt
         grep -q -- '--listen-status' /tmp/srv.txt
-        grep -q -- '--listen ' /tmp/srv.txt
-        ! node /usr/share/adc/main.cjs server --help 2>/dev/null || exit 1
-
-        # And the plain CLI surface still works without the ingress gate.
-        node /usr/share/adc/main.cjs --help | grep -q 'sync'
-
-        # EXECUTE the de-vendored glob path, do not just inspect it: `lint -f <pattern>`
-        # goes through load_local, which expands the pattern with glob -> minimatch ->
-        # brace-expansion. If repointing glob at its modular build broke anything, this
-        # is where it shows up.
-        mkdir -p /tmp/adccfg
-        cat > /tmp/adccfg/adc.yaml <<'CFG'
-        services:
-          - name: demo
-            upstream:
-              nodes:
-                - host: 127.0.0.1
-                  port: 80
-                  weight: 1
-        CFG
-        node /usr/share/adc/main.cjs lint -f '/tmp/adccfg/*.yaml' > /tmp/lint.txt 2>&1 \
-          || { echo "adc lint over a glob pattern failed:"; cat /tmp/lint.txt; exit 1; }
-        grep -q 'Load local configuration' /tmp/lint.txt
-        grep -q 'Lint configuration' /tmp/lint.txt
+        printf 'services:\n  - name: demo\n    upstream:\n      nodes:\n        - host: 127.0.0.1\n          port: 80\n          weight: 1\n' > /tmp/adc.yaml
+        adc lint -f /tmp/adc.yaml

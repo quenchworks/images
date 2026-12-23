@@ -1,14 +1,8 @@
-# ADC runtime: one esbuild-bundled CommonJS file (/usr/share/adc/main.cjs) run by
-# Wolfi's nodejs-26. No node_modules, no shell. Upstream's container is the same
-# shape (COPY main.cjs, ENTRYPOINT node main.cjs).
+# ADC runtime: one Rust binary, no shell.
 #
-# This is the adc-server sidecar of apisix-ingress-controller; that chart's
-# deployment.yaml sets what it needs:
-#   - ADC_RUNNING_MODE=ingress, without which `server` is an unknown command. It is
-#     not baked in, so the image stays usable as the plain adc CLI (test.sh checks both).
+# This is the adc-server sidecar of apisix-ingress-controller; that chart's deployment.yaml sets what it needs:
 #   - args: server --listen unix:/sockets/adc.sock --listen-status 3001
-#   - a pod fsGroup: adc chmods the socket 0660 on bind, so the controller reaches
-#     it only through the shared group.
+#   - a pod fsGroup: adc chmods the socket 0660 on bind, so the controller reaches it only through the shared group.
 # 3001 serves GET /healthz/ready; the socket serves only PUT /sync and /validate.
 contents:
   keyring:
@@ -20,7 +14,6 @@ contents:
   packages:
     - wolfi-baselayout
     - ca-certificates-bundle
-    - nodejs-26
     - quench-adc@local
 
 accounts:
@@ -33,11 +26,8 @@ accounts:
       gid: 1001
   run-as: 1001
 
-# Exec the bundle THROUGH node: there is no shell in this image, so a shebang
-# launcher could not self-exec, and `docker run <img> server --listen ...` args
-# still append. Same pattern as quench-renovate and quench-xyops.
 entrypoint:
-  command: /usr/bin/node /usr/share/adc/main.cjs
+  command: /usr/bin/adc
 
 paths:
   # The socket directory. In-cluster the chart mounts an emptyDir over this and
