@@ -1,6 +1,6 @@
-# Builds Yopass (jhaals/yopass) from the release tag onto Wolfi: yopass-server and the yopass CLI (static Go,
-# CGO off), and the React web UI (website/, Vite) built with yarn in the sandbox. Node and yarn stay in the build
-# sandbox; the package holds the two binaries and the static assets.
+# Builds Yopass (jhaals/yopass) from the release tag onto Wolfi: yopass-server (Go up to 17.0, Rust from 17.1) and
+# the React web UI (website/, Vite) built with yarn in the sandbox; up to 16.3 also the Go CLI. Node and yarn stay
+# in the build sandbox; the package holds the binaries and the static assets.
 package:
   name: quench-yopass
   version: __VER__
@@ -11,6 +11,7 @@ package:
   dependencies:
     runtime:
       - ca-certificates-bundle
+      - libgcc           # the Rust server (17.1)
 
 environment:
   contents:
@@ -22,6 +23,10 @@ environment:
       - build-base
       - busybox
       - ca-certificates-bundle
+      - cargo-auditable
+      - clang            # aws-lc-sys
+      - cmake
+      - rust-1.100       # server/rust-toolchain 1.100.1 (17.1)
       - go-1.27          # go.mod: go 1.27.3 (15.1: 1.27.0)
       - nodejs-26
       - yarn
@@ -40,12 +45,23 @@ pipeline:
       yarn install --frozen-lockfile --network-timeout 600000
       yarn build
       test -f dist/index.html
+      # the Rust server sends these to clients that accept gzip (upstream's Dockerfile does the same)
+      if [ -f ../server/Cargo.toml ]; then find dist/assets -type f \( -name '*.js' -o -name '*.css' \) -exec gzip -9k {} +; fi
       install -d "${{targets.destdir}}/usr/share/yopass"
       cp -r dist "${{targets.destdir}}/usr/share/yopass/public"
 
   - name: Build yopass-server and the yopass CLI
     runs: |
       set -eu
+      install -d "${{targets.destdir}}/usr/bin"
+      # 17.1 replaced the Go server with the Rust one that 17.0 introduced, same flags and storage
+      if [ ! -f go.mod ]; then
+        cd server
+        YOPASS_VERSION="${{package.version}}" cargo auditable build --release --locked --jobs 4 --bin yopass-server
+        install -m755 target/release/yopass-server "${{targets.destdir}}/usr/bin/yopass-server"
+        readelf -S "${{targets.destdir}}/usr/bin/yopass-server" | grep -q dep-v0
+        exit 0
+      fi
       export CGO_ENABLED=0
       export GOFLAGS=-mod=mod
       export GOTOOLCHAIN=local
@@ -64,7 +80,6 @@ pipeline:
       done
       echo "raising:${need:- nothing}"
       [ -z "$need" ] || go get $need
-      install -d "${{targets.destdir}}/usr/bin"
       go build -trimpath -ldflags "-s -w -X main.version=${{package.version}}" -o "${{targets.destdir}}/usr/bin/yopass-server" ./cmd/yopass-server
       # 17.0.0 removed the Go CLI from the repository; older lines still ship it
       if [ -d cmd/yopass ]; then go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/usr/bin/yopass" ./cmd/yopass; fi
