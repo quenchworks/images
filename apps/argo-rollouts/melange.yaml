@@ -68,6 +68,15 @@ pipeline:
         | awk '$1 == "dep" || $1 == "=>" { print $2, $3 }' | below_floor rollouts-controller)"
       [ -z "$bad" ] || { echo "❌ 0-CVE float did not reach rollouts-controller:"; echo "$bad"; exit 1; }
 
+  - name: Guard the grpc-gateway v1 VEX (its ServeMux must not link)
+    runs: |
+      set -eu
+      f="${{targets.destdir}}/usr/bin/rollouts-controller"
+      test -s "$f"
+      if grep -aqF 'github.com/grpc-ecosystem/grpc-gateway/runtime.(*ServeMux).ServeHTTP' "$f"; then
+        echo "rollouts-controller now links the grpc-gateway v1 mux: re-check vex.openvex.json (CVE-2026-37236)"; exit 1
+      fi
+
 test:
   pipeline:
     - runs: |

@@ -48,6 +48,15 @@ pipeline:
       [ -z "$need" ] || { go get $need; go mod tidy; }
       go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/usr/bin/hubble-ui-backend" .
 
+  - name: Guard the grpc-gateway v1 VEX (its ServeMux must not link)
+    runs: |
+      set -eu
+      f="${{targets.destdir}}/usr/bin/hubble-ui-backend"
+      test -s "$f"
+      if grep -aqF 'github.com/grpc-ecosystem/grpc-gateway/runtime.(*ServeMux).ServeHTTP' "$f"; then
+        echo "hubble-ui-backend now links the grpc-gateway v1 mux: re-check vex.openvex.json (CVE-2026-37236)"; exit 1
+      fi
+
 test:
   pipeline:
     - runs: |
