@@ -6,7 +6,7 @@ const want = {
   "express": "4.22.3", "body-parser": "1.20.9", "qs": "6.17.1", "path-to-regexp": "0.1.13", "proxy-addr": "2.0.8",
   "compression": "1.8.2", "morgan": "1.12.1", "js-cookie": "3.0.8", "lodash": "4.18.1", "nanoid": "3.3.20",
   "picomatch": "2.3.2", "source-map-js": "1.3.0", "postcss": "8.5.34", "uuid": "13.0.2", "brace-expansion": "2.1.8",
-  "minimatch": "9.0.9",
+  "minimatch": "9.0.9", "es-toolkit": "1.53.1",
 };
 const v = (s) => s.split(".").map(Number);
 const line = (a) => (a[0] === 0 ? `0.${a[1]}` : `${a[0]}`);
