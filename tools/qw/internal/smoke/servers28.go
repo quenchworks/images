@@ -94,6 +94,16 @@ func init() {
 		if out, err := t.RunFlags(ro, "config", "--global", "--list"); err != nil {
 			t.Fatalf("composer could not use its global config under /tmp: %s", out)
 		}
+		// a real install, offline from a path repository: without /bin/sh every install died in exec() until 2026-12-23
+		w := t.TempDir()
+		os.Chmod(w, 0o777)
+		os.MkdirAll(filepath.Join(w, "dep"), 0o755)
+		os.WriteFile(filepath.Join(w, "dep", "composer.json"), []byte(`{"name":"qw/dep","version":"1.0.0"}`), 0o644)
+		os.WriteFile(filepath.Join(w, "composer.json"), []byte(`{"repositories":[{"type":"path","url":"dep","options":{"symlink":false}},{"packagist.org":false}],"require":{"qw/dep":"1.0.0"}}`), 0o644)
+		out, err := t.RunFlags(append(ro, "-v", w+":/work", "-w", "/work"), "install", "--no-interaction")
+		if _, missing := os.Stat(filepath.Join(w, "vendor", "qw", "dep", "composer.json")); err != nil || missing != nil {
+			t.Fatalf("composer install failed: %v %s", err, out)
+		}
 		if uid, _ := t.RunFlags(append(ro, "--entrypoint", "/usr/bin/php"), "-r", "echo getmyuid();"); uid != "1001" {
 			t.Fatalf("expected uid 1001, got '%s'", uid)
 		}
