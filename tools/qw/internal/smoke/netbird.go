@@ -36,7 +36,8 @@ func init() {
 	})
 	register("netbird-upload", func(t *T) {
 		name := t.Name("")
-		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-p", "127.0.0.1:18122:8080"})
+		t.Start(name, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-p", "127.0.0.1:18122:8080",
+			"-e", "SERVER_URL=http://127.0.0.1:18122"}) // required since 0.86
 		t.WaitTCP(60, name, "127.0.0.1:18122")
 		t.Logf("smoke test passed (netbird-upload %s: listening on a read-only rootfs; user %s)", t.Want, t.User("1001"))
 	})
