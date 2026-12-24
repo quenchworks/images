@@ -62,6 +62,11 @@ pipeline:
       mkdir -p target/classes
       echo "__VER__" > target/classes/version.txt
       cp ../CHANGES.md target/classes/changelog.md
+      # undertow-core 2.4.0 comes in through yetti v11.11 (CVE-2026-15554, CVE-2026-15561, CVE-2026-5680; fixed 2.4.3).
+      # A top-level dependency wins in tools.deps, so stop when yetti moves: it may bring a newer one by then
+      grep -q ':git/tag "v11.11"' deps.edn && ! grep -q 'io.undertow' deps.edn || { echo "yetti moved: re-check the undertow pin"; exit 1; }
+      sed -i 's|^  funcool/yetti$|  io.undertow/undertow-core {:mvn/version "2.4.4.Final"}\n  funcool/yetti|' deps.edn
+      grep -q 'undertow-core {:mvn/version "2.4.4.Final"}' deps.edn
       clojure -T:build jar
       d="${{targets.destdir}}/opt/penpot/backend"
       install -Dm644 target/penpot.jar "$d/penpot.jar"
