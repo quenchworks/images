@@ -305,7 +305,7 @@ juicefs umount /tmp/jfs`
 		t.Docker("volume", "create", vol)
 		t.Cleanup(func() { docker("volume", "rm", vol) })
 		flags := []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "--tmpfs", "/var/log/pihole:rw,uid=1001,gid=1001",
-			"-v", vol + ":/etc/pihole", "-e", "FTLCONF_webserver_api_password=smoke-pass", "-p", "127.0.0.1:18213:8080"}
+			"-v", vol + ":/etc/pihole", "-e", "FTLCONF_webserver_api_password=smoke-pass", "-p", "127.0.0.1:18213:8080", "--add-host", "raw.githubusercontent.com:127.0.0.1"}
 		name := t.Name("")
 		t.Start(name, flags)
 		t.WaitHTTP(base+"/admin/login", 120, name)
@@ -344,6 +344,11 @@ juicefs umount /tmp/jfs`
 		if !blocked() {
 			t.Fatalf("the deny rule does not block: %q\n%s", dig("blocked.smoke.test"), t.Logs(name))
 		}
+		// the block list update takes a list in; the host entry stands in for its check that the internet is there
+		grav := t.Docker("exec", name, "/bin/bash", "-c", `echo '0.0.0.0 listed.smoke.test' > /etc/pihole/smoke.list && chmod a+r /etc/pihole/smoke.list &&
+pihole-FTL sqlite3 /etc/pihole/gravity.db "delete from adlist; insert into adlist(address,enabled) values ('file:///etc/pihole/smoke.list',1);" &&
+/opt/pihole/gravity.sh 2>&1; echo "domains=$(pihole-FTL sqlite3 /etc/pihole/gravity.db 'select count(*) from gravity')"`)
+		t.Contains(grav, "domains=1", "the block list is taken in")
 		t.Docker("rm", "-f", name)
 		t.Start(name, flags)
 		t.WaitHTTP(base+"/admin/login", 120, name)
@@ -351,7 +356,7 @@ juicefs umount /tmp/jfs`
 			t.Fatalf("the deny rule did not survive a restart\n%s", t.Logs(name))
 		}
 		login()
-		t.Logf("smoke test passed (pi.hole answered on 5353; API login; deny rule blocks; kept across a restart)")
+		t.Logf("smoke test passed (pi.hole answered on 5353; API login; deny rule blocks; block list taken in; kept across a restart)")
 	})
 
 	register("backrest", func(t *T) {
