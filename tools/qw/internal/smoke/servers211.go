@@ -419,12 +419,22 @@ juicefs umount /tmp/jfs`
 		for _, w := range []string{"rclone v1.76.1", "restic ", "v1.30.0", "rsync  version", "tools-ok", "stunnel-ok"} {
 			t.Contains(out, w, w)
 		}
+		// the real restic and rclone scripts copy a file out and back, restic also as of a time
+		moved, _ := t.RunAnyFor(120*time.Second, []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "--tmpfs", "/data:rw,uid=1001,gid=1001", "--tmpfs", "/dest:rw,uid=1001,gid=1001"}, "-c", `
+export HOME=/tmp PRIVILEGED_MOVER=false RESTIC_CACHE_DIR=/tmp/c RESTIC_PASSWORD=p RESTIC_REPOSITORY=/tmp/repo DATA_DIR=/data
+export RCLONE_CONFIG=/tmp/rclone.conf RCLONE_CONFIG_SECTION=here RCLONE_DEST_PATH=/dest/copy MOUNT_PATH=/data
+printf '[here]\ntype = local\n' > $RCLONE_CONFIG; set -e
+echo keep > /data/a; /mover-restic/entry.sh backup prune; DIRECTION=source /mover-rclone/active.sh
+rm /data/a; RESTORE_AS_OF=2099-01-01T00:00:00Z /mover-restic/entry.sh restore; test "$(cat /data/a)" = keep; echo restic-ok
+rm /data/a; DIRECTION=destination /mover-rclone/active.sh; test "$(cat /data/a)" = keep; echo rclone-ok`)
+		t.Contains(moved, "restic-ok", "restic backs up and restores")
+		t.Contains(moved, "rclone-ok", "rclone copies out and back")
 		flags := []string{"--read-only", "-v", t.DeadKubeconfig() + ":/w/kubeconfig:ro"}
 		logs, _ := t.RunAnyFor(60*time.Second, flags, "-c", "/manager --kubeconfig=/w/kubeconfig --health-probe-bind-address=:8081")
 		if t.Want != "" {
 			t.Contains(logs, "Operator Version: v"+t.Want, "version")
 		}
 		t.Contains(logs, "127.0.0.1:1", "reached the API server step")
-		t.Logf("smoke test passed (movers rclone, restic, syncthing, diskrsync, rsync+rrsync, stunnel, sshd; manager %s dials the API server; nonroot user %s)", t.Want, u)
+		t.Logf("smoke test passed (restic and rclone copy a file out and back; syncthing, diskrsync, rsync+rrsync, stunnel, sshd run; manager %s dials the API server; nonroot user %s)", t.Want, u)
 	})
 }
