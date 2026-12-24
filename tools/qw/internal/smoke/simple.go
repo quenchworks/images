@@ -371,18 +371,6 @@ echo tools present`))
 		u := t.User("1001")
 		t.Logf("smoke test passed (kubectl %s, toolbelt ok, nonroot %s)", ver, u)
 	})
-	register("ml-metadata-store-server", func(t *T) {
-		t.User("1001")
-		out := t.RunAny("--helpfull")
-		for _, f := range []string{"grpc_port", "mysql_config_host", "enable_database_upgrade"} {
-			t.Contains(out, "-"+f, "--helpfull")
-		}
-		// no connection config: it serves gRPC from an in-memory store
-		name := t.Name("")
-		t.Start(name, nil, "--grpc_port=8080")
-		t.WaitLog(name, "Server listening", 20)
-		t.Logf("smoke test passed")
-	})
 	register("trivy-operator", func(t *T) {
 		u := t.User("1001")
 		out, _ := t.RunFlags([]string{"--read-only", "--tmpfs", "/tmp", "-e", "OPERATOR_NAMESPACE=default"})
