@@ -90,6 +90,12 @@ pipeline:
       	Zstd         = compression.Zstd
       )
       GO
+      # CVE-2026-63308 (Files.Lines panics on an empty chart file): helm 4.3 needs k8s.io/api 0.37, which dropped the
+      # autoscaling/v2beta2 package kompose imports, so helm commit ba6c9a29's one-line guard goes into the vendored copy
+      f=vendor/helm.sh/helm/v4/pkg/engine/files.go
+      [ "$(grep -c 'if f == nil || f\[path\] == nil {' $f)" = 1 ]
+      sed -i 's/if f == nil || f\[path\] == nil {/if f == nil || len(f[path]) == 0 {/' $f
+      grep -q 'if f == nil || len(f\[path\]) == 0 {' $f
       cd api
       B=github.com/portainer/portainer/pkg/build
       go build -mod=vendor -trimpath -o "${{targets.destdir}}/portainer" -ldflags "-s \
