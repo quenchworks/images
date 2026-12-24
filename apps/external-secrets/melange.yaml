@@ -69,13 +69,30 @@ pipeline:
       # exporters to the same 1.45.0 the core is already on, so the family stays
       # coherent; mismatched otel modules scan clean and break at runtime.
       go mod tidy
-      go build -trimpath -tags all_providers \
+      # 3.0.0+ leaves out one provider, 1Password SDK: SDK v0.5.0 embeds a closed-source core.wasm with
+      # bytes 1.11.0 (CVE-2026-25541), which nobody but 1Password can rebuild. 1Password Connect stays.
+      TAGS=all_providers
+      case "${{package.version}}" in 1.*|2.*) ;; *)
+        TAGS="$(sed -n 's/^\/\/go:build \([a-z0-9]*\) || all_providers$/\1/p' pkg/register/*.go | sort -u | grep -vx onepasswordsdk | paste -sd, -)"
+        # every register file must be selected by these tags, except the one left out
+        want="$(grep -l '^//go:build' pkg/register/*.go | grep -vc '/onepasswordsdk.go$')"
+        got="$(CGO_ENABLED=0 go list -tags "$TAGS" -f '{{range .GoFiles}}{{println .}}{{end}}' ./pkg/register | while read -r f; do [ -z "$f" ] || grep -l '^//go:build' "pkg/register/$f" || true; done | wc -l)"
+        [ "$want" -eq "$got" ] && [ "$want" -gt 35 ] || { echo "providers: $got of $want selected"; exit 1; } ;;
+      esac
+      go build -trimpath -tags "$TAGS" \
         -ldflags "-s -w" \
         -o "${{targets.destdir}}/usr/bin/external-secrets" .
       # Rust blind spot: the 1Password SDK provider go:embeds core.wasm, closed-source Rust
       # with no .dep-v0 and no published Cargo.lock, so Trivy saw none of its crates. Ship
       # a lock built from the crate-version source paths compiled into the wasm (a lower
       # bound: only crates that left a path string) so the gate scans them.
+      D="${{targets.destdir}}"
+      if [ "$TAGS" != all_providers ]; then
+        go version -m "$D/usr/bin/external-secrets" > /tmp/mods
+        ! grep -q onepassword-sdk-go /tmp/mods || { echo "the 1Password SDK is still linked"; exit 1; }
+        grep -q 'providers/v1/onepassword\b' /tmp/mods || { echo "1Password Connect is missing"; exit 1; }
+        exit 0
+      fi
       W="$(go list -m -f '{{.Dir}}' github.com/1password/onepassword-sdk-go)/internal/wasm/core.wasm"
       LOCK="${{targets.destdir}}/usr/share/doc/external-secrets/onepassword-core/Cargo.lock"
       install -d "${LOCK%/*}"
