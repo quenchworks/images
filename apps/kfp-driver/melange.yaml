@@ -36,6 +36,14 @@ pipeline:
   - runs: |
       set -eu
       export CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local GOWORK=off
+      # ML Metadata dropped filter_query in 1.21 and answers UNIMPLEMENTED: ask for the run's executions without it and
+      # skip the other DAGs' here. Checked against upstream's tests with fakes that return everything (images#347).
+      f=backend/src/v2/metadata/client.go
+      sed -i -e '/parentDAGFilter := ""/,/^\t}$/d' -e '/FilterQuery: *&parentDAGFilter,/d' \
+        -e 's/^\t\tfor _, e := range execs {$/&\n\t\t\tif filter \&\& e.GetCustomProperties()[keyParentDagID].GetIntValue() != parentDAGID {\n\t\t\t\tcontinue\n\t\t\t}/' $f
+      [ "$(grep -c 'GetIntValue() != parentDAGID {' $f)" = 1 ]
+      left="$(find backend/src -name '*.go' ! -name '*_test.go' -exec grep -l 'FilterQuery:' {} + || true)"
+      [ -z "$left" ] || { echo "another filter_query user: $left"; exit 1; }
       # Measured 2026-10-20 on 2.17.2 (trivy rootfs, comprehensive): argo-workflows/v4 4.0.5,
       # cel-go 0.27.0, otel/sdk 1.43.0, x/crypto 0.52.0, x/net 0.55.0, x/text 0.37.0 and
       # grpc 1.80.0 carry fixable advisories. argo 4.0.13 (our argo-workflows line) requires
