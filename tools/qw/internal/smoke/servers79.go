@@ -3,6 +3,7 @@ package smoke
 import (
 	"crypto/x509"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -43,7 +44,8 @@ func init() {
 			"POLICY_SVC_NAME":              "linkerd-destination.linkerd.serviceaccount.identity.linkerd.cluster.local",
 			"POLICY_WORKLOAD":              `{"ns":"default","pod":"test-proxy"}`,
 		}
-		flags := []string{"-p", "127.0.0.1:14191:4191", "-v", id + ":/var/run/linkerd/identity/end-entity", "-v", tok + ":/var/run/secrets/tokens:ro"}
+		// As the caller's uid: the wrapper writes both files 0600, and the test reads them from the host.
+		flags := []string{"--user", fmt.Sprint(os.Getuid()), "-p", "127.0.0.1:14191:4191", "-v", id + ":/var/run/linkerd/identity/end-entity", "-v", tok + ":/var/run/secrets/tokens:ro"}
 		for k, v := range env {
 			flags = append(flags, "-e", "LINKERD2_PROXY_"+k+"="+v)
 		}
