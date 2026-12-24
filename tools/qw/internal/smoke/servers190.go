@@ -80,7 +80,7 @@ func init() {
 		auth := map[string]string{"Authorization": "Bearer " + user.Token, "Content-Type": "application/json"}
 		_, info := DoH("GET", base+"/api/server/server-info-slim", "", auth)
 		t.Contains(info, t.Want, "server version")
-		lib := `{"id":0,"name":"Smoke","type":2,"folders":["/books"],"folderWatching":false,"includeInDashboard":true,` +
+		lib := `{"id":0,"name":"Smoke","type":2,"folders":["/books"],"folderWatchMode":0,"metadataProvider":2,"includeInDashboard":true,` +
 			`"includeInSearch":true,"manageCollections":false,"manageReadingLists":false,"allowScrobbling":false,` +
 			`"allowMetadataMatching":false,"enableMetadata":false,"removePrefixForSortName":false,` +
 			`"inheritWebLinksFromFirstChapter":false,"fileGroupTypes":[3],"excludePatterns":[]}`

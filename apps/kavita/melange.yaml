@@ -72,6 +72,46 @@ pipeline:
       mkdir -p /tmp/pdfium && tar -xzf /tmp/pdfium.tgz -C /tmp/pdfium && rm /tmp/pdfium.tgz
       echo "$rid" > /tmp/rid
 
+  - name: AutoMapper maps must not recurse
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 HOME="$(mktemp -d)"
+      mkdir -p /tmp/automapper && cd /tmp/automapper
+      cat > check.csproj <<'EOF'
+      <Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup><ItemGroup><ProjectReference Include="/home/build/Kavita.Models/Kavita.Models.csproj" /></ItemGroup></Project>
+      EOF
+      cat > Program.cs <<'EOF'
+      // Walks every AutoMapper type map Kavita registers and reports whether any destination graph can recurse,
+      // plus every member typed object / interface / dictionary / dynamic, and every converter or constructor that maps again.
+      using System.Reflection; using AutoMapper; using AutoMapper.Internal;
+      var asm = Assembly.Load("Kavita.Models");
+      var cfg = new MapperConfiguration(c => c.AddMaps(asm));
+      var maps = cfg.Internal().GetAllTypeMaps().ToArray();
+      Console.WriteLine($"type maps: {maps.Length}");
+      Type Elem(Type t) { t = Nullable.GetUnderlyingType(t) ?? t; if (t != typeof(string) && t.IsArray) return t.GetElementType()!; var e = t == typeof(string) ? null : t.GetInterfaces().Append(t).FirstOrDefault(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>)); return e?.GetGenericArguments()[0] ?? t; }
+      var edges = new Dictionary<TypeMap, List<(TypeMap to, string via)>>(); int loose = 0;
+      foreach (var m in maps) {
+        var l = edges[m] = new();
+        var mem = m.PropertyMaps.Where(p => !p.Ignored && p.IsMapped).Select(p => (p.SourceType, p.DestinationType, p.DestinationName));
+        if (m.ConstructorMap != null) mem = mem.Concat(m.ConstructorMap.CtorParams.Select(p => (p.SourceType, p.DestinationType, "ctor:" + p.DestinationName)));
+        foreach (var (s, d, n) in mem) {
+          if (s == null || d == null) { Console.WriteLine($"UNKNOWN {m.SourceType.Name}->{m.DestinationType.Name}.{n}"); continue; }
+          var se = Elem(s); var de = Elem(d);
+          if (se == typeof(object) || de == typeof(object) || se.IsInterface || de.IsInterface || typeof(System.Collections.IDictionary).IsAssignableFrom(s)) { loose++; Console.WriteLine($"LOOSE {m.SourceType.Name}->{m.DestinationType.Name}.{n}: {s} -> {d}"); }
+          foreach (var t in maps.Where(t => t.SourceType.IsAssignableFrom(se) && t.DestinationType == de || t.SourceType.IsSubclassOf(se) && t.DestinationType.IsSubclassOf(de))) l.Add((t, n));
+        }
+        if (m.MaxDepth > 0 || m.PreserveReferences) Console.WriteLine($"AUTOMAPPER SAYS CIRCULAR {m.SourceType.Name}->{m.DestinationType.Name}");
+        if (m.HasTypeConverter) Console.WriteLine($"CONVERTER {m.SourceType}->{m.DestinationType.Name}");
+      }
+      int cyc = 0; var state = new Dictionary<TypeMap, int>(); var st = new Stack<string>();
+      void Walk(TypeMap m) { state[m] = 1; foreach (var (to, via) in edges[m]) { st.Push($"{m.SourceType.Name}->{m.DestinationType.Name}.{via}"); if (state.GetValueOrDefault(to) == 1) { cyc++; Console.WriteLine("CYCLE " + string.Join(" / ", st.Reverse())); } else if (!state.ContainsKey(to)) Walk(to); st.Pop(); } state[m] = 2; }
+      foreach (var m in maps) if (!state.ContainsKey(m)) Walk(m);
+      Console.WriteLine($"edges: {edges.Sum(e => e.Value.Count)} loose: {loose} cycles: {cyc}");
+      // the four typed dictionaries hold enums, key binds and one flat DTO; a fifth needs a look before it ships
+      return cyc == 0 && loose == 4 && maps.Length > 50 ? 0 : 1;
+      EOF
+      /opt/dotnet/dotnet run -c Release
+
   - name: Publish
     runs: |
       set -eu
@@ -81,9 +121,16 @@ pipeline:
       # prebuilt libvips from NuGet out: NetVips loads Wolfi's libvips.so.42 instead
       sed -i '/PackageReference Include="NetVips.Native"/d' Kavita.Common/Kavita.Common.csproj Kavita.Services/Kavita.Services.csproj
       if find . -name '*.csproj' -exec grep -l 'NetVips.Native' {} + | grep .; then echo "NetVips.Native still referenced"; exit 1; fi
-      # Kavita only seeds config/appsettings.json by moving config/appsettings-init.json, which a mounted
-      # (empty) config volume never holds; upstream's shell entrypoint copies it in. Copy from the app dir.
-      sed -i 's|Path.Join(Directory.GetCurrentDirectory(), "config/appsettings-init.json")|Path.Join(AppContext.BaseDirectory, "appsettings-init.json")|; s|File.Move(firstRunConfigFilePath, actualRunConfigFilePath);|Directory.CreateDirectory(Path.GetDirectoryName(actualRunConfigFilePath)!); File.Copy(firstRunConfigFilePath, actualRunConfigFilePath);|' Kavita.Server/Program.cs
+      # YamlDotNet 18.1.1 and the transitive WebSocketProtocol 4.5.1 (CVE-2019-0564) and Bcl.Cryptography 10.0.2
+      # (CVE-2026-128145) to their fixed releases
+      find . -name '*.csproj' -exec sed -i 's|"YamlDotNet" Version="18.1.1"|"YamlDotNet" Version="18.1.2"|' {} +
+      grep -q '"YamlDotNet" Version="18.1.2"' Kavita.Models/Kavita.Models.csproj
+      sed -i 's|^\( *\)<PackageReference Include="CsvHelper" |\1<PackageReference Include="System.Net.WebSockets.WebSocketProtocol" Version="4.5.3" />\n\1<PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />\n&|' Kavita.Services/Kavita.Services.csproj
+      grep -q 'WebSocketProtocol" Version="4.5.3"' Kavita.Services/Kavita.Services.csproj
+      grep -q 'Bcl.Cryptography" Version="10.0.16"' Kavita.Services/Kavita.Services.csproj
+      # Kavita seeds config/appsettings.json by MOVING appsettings-init.json out of its program directory, which fails
+      # on a read-only root filesystem. Copy it instead.
+      sed -i 's|Path.Join(Directory.GetCurrentDirectory(), "appsettings-init.json")|Path.Join(AppContext.BaseDirectory, "appsettings-init.json")|; s|File.Move(firstRunConfigFilePath, actualRunConfigFilePath);|Directory.CreateDirectory(Path.GetDirectoryName(actualRunConfigFilePath)!); File.Copy(firstRunConfigFilePath, actualRunConfigFilePath);|' Kavita.Server/Program.cs
       grep -q 'AppContext.BaseDirectory, "appsettings-init.json"' Kavita.Server/Program.cs
       grep -q 'File.Copy(firstRunConfigFilePath, actualRunConfigFilePath)' Kavita.Server/Program.cs
       cd Kavita.Server
