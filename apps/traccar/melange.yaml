@@ -70,6 +70,9 @@ pipeline:
       while read -r a v p sha; do
         n=$(find dist/lib -maxdepth 1 -name "$a-[0-9]*.jar" | grep -E "/$a-[0-9][^/]*\.jar$" || true)
         [ "$(echo "$n" | grep -c .)" = 1 ] || { echo "$a: expected one jar, found: $n"; exit 1; }
+        h=$(basename "$n" .jar); h=${h#"$a"-}
+        # never replace the same or a newer jar (6.18.1 ships guava 33.8.0 and jackson-core 2.22.4)
+        if [ "$(printf '%s\n%s\n' "$h" "$v" | sort -V | tail -1)" = "$h" ]; then echo "  $a stays at $h"; continue; fi
         j=$(mktemp)
         curl -fsSL -o "$j" "$M/$p"
         echo "$sha  $j" | sha256sum -c - >/dev/null
