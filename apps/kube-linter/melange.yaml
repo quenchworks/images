@@ -33,10 +33,21 @@ pipeline:
       export GO111MODULE=on
       export GOTOOLCHAIN=local   # use the installed go, don't fetch go.mod's toolchain
       # Bump vulnerable Go modules to their Trivy-listed fixed versions (0-CVE gate).
+      # helm 3.21.4 (CVE-2026-63308) needs k8s.io/api 0.36, which dropped autoscaling/v2beta1 and v2beta2. kube-linter
+      # still reads manifests of both (main too, 2026-12-24): keep the two packages from the k8s.io/api it pins.
+      go mod download k8s.io/api
+      api="$(go list -m -f '{{.Dir}}' k8s.io/api)"
+      mkdir -p internal/autoscaling
+      cp -R "$api/autoscaling/v2beta1" "$api/autoscaling/v2beta2" internal/autoscaling/
+      chmod -R u+w internal/autoscaling
+      find pkg -name '*.go' -exec sed -i 's|"k8s.io/api/autoscaling/v2beta\([12]\)"|"golang.stackrox.io/kube-linter/internal/autoscaling/v2beta\1"|' {} +
+      # v2beta2 came with client-go's scheme, which dropped it: without this line such a file is skipped in silence
+      sed -i 's|^\tautoscalingV2Beta1 .*|&\n\tautoscalingV2Beta2 "golang.stackrox.io/kube-linter/internal/autoscaling/v2beta2"|; s|autoscalingV2Beta1\.AddToScheme, |&autoscalingV2Beta2.AddToScheme, |' pkg/lintcontext/parse_yaml.go
+      grep -c 'autoscalingV2Beta2' pkg/lintcontext/parse_yaml.go | grep -qx 2
       # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it
       # below the floor; a module absent from the graph is skipped. Bare `go get` pins downgraded
       # newer upstream releases (found 2026-10-05).
-      FLOOR="github.com/moby/sys/user@v0.4.1 golang.org/x/net@v0.64.0 golang.org/x/sys@v0.50.0 google.golang.org/grpc@v1.83.2 golang.org/x/text@v0.44.0 golang.org/x/crypto@v0.60.0 golang.org/x/mod@v0.42.0 github.com/klauspost/compress@v1.20.2 github.com/go-chi/chi/v5@v5.4.0 github.com/containerd/containerd@v1.7.36 github.com/google/cel-go@v0.29.0 helm.sh/helm/v3@v3.20.2 oras.land/oras-go/v2@v2.6.2"
+      FLOOR="helm.sh/helm/v3@v3.21.4 github.com/moby/sys/user@v0.4.1 golang.org/x/net@v0.64.0 golang.org/x/sys@v0.50.0 google.golang.org/grpc@v1.83.2 golang.org/x/text@v0.44.0 golang.org/x/crypto@v0.60.0 golang.org/x/mod@v0.42.0 github.com/klauspost/compress@v1.20.2 github.com/go-chi/chi/v5@v5.4.0 github.com/containerd/containerd@v1.7.36 github.com/google/cel-go@v0.29.0 oras.land/oras-go/v2@v2.6.2"
       # CVE-2026-128085 (otel 1.47.0): floor every otel v1 module the build uses, as one family
       for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
         FLOOR="$FLOOR $m"
@@ -54,6 +65,12 @@ pipeline:
       go mod tidy || true
       go build -trimpath -ldflags "-s -w -X golang.stackrox.io/kube-linter/internal/version.version=${{package.version}}" -o "${{targets.destdir}}/usr/bin/kube-linter" ./cmd/kube-linter
       "${{targets.destdir}}/usr/bin/kube-linter" version 2>&1 | grep -F "${{package.version}}"
+      # an autoscaler of each dropped version is still read and linted
+      for v in v2beta1 v2beta2; do
+        printf 'apiVersion: autoscaling/%s\nkind: HorizontalPodAutoscaler\nmetadata: {name: old}\nspec:\n  minReplicas: 1\n  maxReplicas: 4\n  scaleTargetRef: {apiVersion: apps/v1, kind: Deployment, name: web}\n' "$v" > /tmp/hpa.yaml
+        "${{targets.destdir}}/usr/bin/kube-linter" lint --do-not-auto-add-defaults --include hpa-minimum-three-replicas /tmp/hpa.yaml > /tmp/hpa.out 2>&1 || true
+        grep -q "hpa-minimum-three-replicas" /tmp/hpa.out || { echo "autoscaling/$v is not linted:"; cat /tmp/hpa.out; exit 1; }
+      done
 
 test:
   pipeline:
