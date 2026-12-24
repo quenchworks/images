@@ -1,0 +1,156 @@
+# Rundeck: the war from upstream's package with two libraries swapped, and a launcher that starts it without the
+# well-known default logins. Architecture-independent; the JRE comes from Wolfi.
+package:
+  name: quench-rundeck
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Rundeck"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - binutils
+      - python-3.14
+      - unzip
+
+pipeline:
+  - name: War with fixed Guava and Snappy
+    runs: |
+      set -eu
+      get() { curl -fsSL --retry 6 --retry-all-errors -o "$3" "$2"; echo "$1  $3" | sha256sum -c -; }
+      get __SHA256__ "https://packages.rundeck.com/pagerduty/rundeck/packages/any/any/rundeck___PKG___all.deb/download.deb" /tmp/rundeck.deb
+      mvn=https://maven-central.storage-download.googleapis.com/maven2
+      # CVE-2026-102554
+      get b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c $mvn/com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar /tmp/guava-33.7.2-jre.jar
+      # CVE-2026-108106, -93451, -93452, -116590 (in the object store plugin)
+      get 35228628442e4b9797681c7cbd3b26594f6da3379159dbd0cb07094ed3aece0d $mvn/org/xerial/snappy/snappy-java/1.1.10.9/snappy-java-1.1.10.9.jar /tmp/snappy-java-1.1.10.9.jar
+      mkdir -p /tmp/deb && cd /tmp/deb
+      ar x ../rundeck.deb && tar -xf data.tar.*
+      [ "$(ls var/lib/rundeck/bootstrap/rundeck-${{package.version}}-*.war | wc -l)" = 1 ]
+      cat > /tmp/swap.py <<'EOF'
+      # swap.py <war> <out> <guava jar> <snappy jar>: replaces two libraries by name inside the war and its object store plugin
+      import io, os, re, sys, zipfile
+      war, out, guava, snappy = sys.argv[1:]
+      new = lambda p: (os.path.basename(p), open(p, 'rb').read())
+      ver = lambda n: [int(x) for x in re.findall(r'\d+', n)]
+      def rebuild(src, dst, lib, jar, texts, nested=None):
+          name, data = new(jar)
+          zin, zout = zipfile.ZipFile(src), zipfile.ZipFile(dst, 'w')
+          old = [i for i in zin.namelist() if re.fullmatch(re.escape(lib) + r'-\d[^/]*\.jar', i)]
+          assert len(old) == 1, f'expected one {lib} jar, found {old}'
+          old = old[0]; to = os.path.dirname(old) + '/' + name
+          assert ver(os.path.basename(old)) < ver(name), f'{old} is not older than {name}: drop this swap'
+          seen = 0
+          for i in zin.infolist():
+              b = zin.read(i)
+              if i.filename == old: i.filename, b = to, data
+              elif i.filename in texts:
+                  if i.filename.endswith('MANIFEST.MF'): b = re.sub(rb'\r?\n ', b'', b)
+                  n = b.count(old.encode()); assert n == 1, (i.filename, n); seen += 1
+                  b = b.replace(old.encode(), to.encode())
+                  if i.filename.endswith('MANIFEST.MF'):
+                      b = b'\r\n'.join(b'\r\n '.join([l[:70]] + [l[k:k+69] for k in range(70, len(l), 69)]) for l in re.split(rb'\r?\n', b))
+              elif nested and re.fullmatch(nested[0], i.filename):
+                  t = io.BytesIO(); rebuild(io.BytesIO(b), t, *nested[1:]); b = t.getvalue(); seen += 1
+              zout.writestr(i, b, compress_type=i.compress_type)
+          assert seen == len(texts) + bool(nested), f'{seen} of the expected places were rewritten'
+          zout.close(); print(f'{old} -> {to}')
+      rebuild(war, out, 'WEB-INF/lib/guava', guava, ['WEB-INF/classpath.idx', 'WEB-INF/layers.idx'],
+              (r'WEB-INF/rundeck/plugins/rundeck-object-store-plugin-[^/]*\.jar', 'lib/snappy-java', snappy, ['META-INF/MANIFEST.MF']))
+      EOF
+      dest="${{targets.destdir}}/usr/share/rundeck"
+      mkdir -p "$dest" "${{targets.destdir}}/usr/bin" "${{targets.destdir}}/usr/share/licenses/rundeck"
+      python3 -I /tmp/swap.py var/lib/rundeck/bootstrap/rundeck-*.war "$dest/rundeck.war" /tmp/guava-*.jar /tmp/snappy-java-*.jar
+
+  - name: The claims in vex.openvex.json still hold
+    runs: |
+      set -eu
+      mkdir -p /tmp/w && cd /tmp/w && unzip -q -o "${{targets.destdir}}/usr/share/rundeck/rundeck.war"
+      # no actuator endpoint is served over HTTP (CVE-2026-59284)
+      grep -A8 '^management:' WEB-INF/classes/application.yml | grep -q "exclude: '\*'"
+      # HTTP Digest stays off (CVE-2026-59276)
+      unzip -p WEB-INF/lib/grails-spring-security-*.jar DefaultSecurityConfig.groovy | grep -q 'useDigestAuth = false'
+      if grep -rl 'useDigestAuth' WEB-INF/classes; then echo "HTTP Digest is configured"; exit 1; fi
+      # nothing outside Spring and Jetty names the flawed classes
+      cat > /tmp/names.py <<'EOF'
+      import io, sys, zipfile
+      BAD = [b'SseEmitter', b'ResponseBodyEmitter', b'SseServerResponse', b'org/springframework/web/servlet/function/', b'FragmentsRendering',
+             b'XsltView', b'EscapedErrors', b'springframework/web/servlet/support/BindStatus', b'ELRequestMatcher', b'KeyBasedPersistenceTokenService',
+             b'org/springframework/web/reactive/', b'org/springframework/http/server/reactive', b'org/springframework/cloud/']
+      hits, classes = [], 0
+      def walk(data, name):
+          global classes
+          with zipfile.ZipFile(io.BytesIO(data)) as z:
+              for i in z.namelist():
+                  base = i.split('/')[-1]
+                  if i.endswith('.jar') and not base.startswith(('spring-', 'jetty-')): walk(z.read(i), base)
+                  elif i.endswith('.class') and not i.startswith('org/springframework/boot/loader/'):
+                      classes += 1; b = z.read(i); hits.extend(f'{name}: {i}: {k.decode()}' for k in BAD if k in b)
+      walk(open(sys.argv[1], 'rb').read(), 'war')
+      print(classes, 'classes read'); print('\n'.join(hits))
+      sys.exit(bool(hits) or classes < 20000)
+      EOF
+      python3 -I /tmp/names.py "${{targets.destdir}}/usr/share/rundeck/rundeck.war"
+
+  - name: Launcher
+    runs: |
+      set -eu
+      cat > "${{targets.destdir}}/usr/bin/rundeck-start" <<'EOF'
+      #!/bin/sh
+      # Prepares RDECK_BASE on the first start, then runs the server. Upstream's installer writes the logins admin:admin and
+      # user:user and leaves stored keys unencrypted; a fresh volume gets one admin with its own password and an encrypted key
+      # storage instead. Existing files, such as a mounted configuration, are never changed.
+      # LDAP: mount a jaas-loginmodule.conf and pass upstream's -Drundeck.jaaslogin settings in JAVA_TOOL_OPTIONS.
+      set -eu
+      umask 077
+      cfg="$RDECK_BASE/server/config"
+      random() { head -c 24 /dev/urandom | base64 | tr -d '/+=\n'; }
+      if [ ! -e "$cfg/realm.properties" ]; then
+        own_config=0; [ ! -e "$cfg/rundeck-config.properties" ] || own_config=1
+        java -Drdeck.base="$RDECK_BASE" -jar /usr/share/rundeck/rundeck.war --installonly
+        pw="${RUNDECK_ADMIN_PASSWORD:-}"
+        if [ -z "$pw" ]; then pw="$(random)"; echo "Rundeck first start: login admin, password $pw"; fi
+        printf 'admin:%s,user,admin\n' "$pw" > "$cfg/realm.properties"
+        if [ "$own_config" = 0 ]; then
+          key="$(random)"
+          url="${RUNDECK_GRAILS_URL:-http://localhost:4440}"
+          sed -i -e "s|^grails.serverURL=.*|grails.serverURL=$url|" -e 's|^server.address=.*|server.address=0.0.0.0|' "$cfg/rundeck-config.properties"
+          {
+            echo
+            echo 'rundeck.storage.provider.1.type=db'
+            echo 'rundeck.storage.provider.1.path=keys'
+            echo 'rundeck.storage.converter.1.type=aes-gcm-encryption'
+            echo 'rundeck.storage.converter.1.path=keys'
+            echo "rundeck.storage.converter.1.config.password=$key"
+            echo 'rundeck.projectsStorageType=db'
+            echo 'rundeck.config.storage.converter.1.type=aes-gcm-encryption'
+            echo 'rundeck.config.storage.converter.1.path=projects'
+            echo "rundeck.config.storage.converter.1.config.password=$key"
+          } >> "$cfg/rundeck-config.properties"
+        fi
+      fi
+      unset RUNDECK_ADMIN_PASSWORD
+      exec java -XX:MaxRAMPercentage="${JVM_MAX_RAM_PERCENTAGE:-75}" -Drdeck.base="$RDECK_BASE" \
+        -jar /usr/share/rundeck/rundeck.war --skipinstall "$@"
+      EOF
+      chmod 0755 "${{targets.destdir}}/usr/bin/rundeck-start"
+      sh -n "${{targets.destdir}}/usr/bin/rundeck-start"
+      curl -fsSL --retry 6 -o "${{targets.destdir}}/usr/share/licenses/rundeck/LICENSE" "https://raw.githubusercontent.com/rundeck/rundeck/v${{package.version}}/LICENSE"
+
+test:
+  pipeline:
+    - runs: |
+        test -s /usr/share/rundeck/rundeck.war
+        test -x /usr/bin/rundeck-start
