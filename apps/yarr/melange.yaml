@@ -35,10 +35,7 @@ pipeline:
     runs: |
       set -eu
       export npm_config_cache="$(mktemp -d)" HOME="$(mktemp -d)"
-      # upstream's makefile: `npm run build -- --minify` writes the bundle into src/assets/static
       npm ci
-      npm run build -- --minify
-      ls src/assets/static
 
   - name: Build
     runs: |
@@ -51,6 +48,9 @@ pipeline:
         [ "$(printf '%s\n%s\n' "${m#*@}" "$have" | sort -V | head -1)" = "${m#*@}" ] || go get "$m"
       done
       go mod tidy
+      # upstream's `make assets`: esbuild, called from Go, writes the Preact frontend into src/assets/bundle
+      go generate ./src/assets
+      test -s src/assets/bundle/bundle.js && test -s src/assets/bundle/bundle.css
       go build -trimpath -tags "sqlite_foreign_keys sqlite_json sqlite_fts5" \
         -ldflags "-s -w -X main.Version=${{package.version}} -X main.GitHash=v${{package.version}} -extldflags -static" \
         -o "${{targets.destdir}}/usr/bin/yarr" ./cmd/yarr
