@@ -382,7 +382,8 @@ var table = map[string]check{
 	"istio-proxyv2":                     {src: ghRel("istio/istio"), lines: 1},
 	"istiod":                            {src: ghRel("istio/istio"), lines: 2},
 	"jdk":                               {wolfiPrefix: "openjdk-", lines: 1, lineOnly: false},
-	"jellyfin":                          {src: wolfiPkg("jellyfin"), n: 1},
+	"jellyfin":                          {src: ghRel("jellyfin/jellyfin"), n: 1},
+	"rundeck":                           {src: ghRel("rundeck/rundeck"), n: 1},
 	"jenkins-inbound-agent":             {src: scrapeSrc("https://get.jenkins.io/war/", `href="(\d+\.\d+)/"`), n: 3},
 	"jenkins":                           {src: scrapeSrc("https://get.jenkins.io/war-stable/", `href="(\d+\.\d+\.\d+)/"`), lines: 2},
 	"jetty":                             {src: scrapeSrc("https://repo1.maven.org/maven2/org/eclipse/jetty/jetty-home/maven-metadata.xml", `<version>(12\.[0-9.]+)</version>`), lines: 2},
@@ -688,6 +689,7 @@ var table = map[string]check{
 	"descheduler": {src: ghRel("kubernetes-sigs/descheduler"), n: 1, f: filter{keep: notPrefix("descheduler-helm-chart")}},
 	"documentdb": {src: ghTags("microsoft/documentdb"), f: filter{keep: full(`\d+\.\d+-\d+`),
 		clean: func(t string) string { return strings.ReplaceAll(t, "-", ".") }}},
+	"fider": {src: ghRel("getfider/fider"), n: 1},
 	"filebrowser-quantum": {src: ghRel("gtsteffaniak/filebrowser"), n: 1, f: filter{
 		keep:  func(t string) bool { return strings.HasSuffix(t, "-stable") },
 		clean: func(t string) string { return strings.TrimSuffix(t, "-stable") }}},
