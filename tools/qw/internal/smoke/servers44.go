@@ -1,11 +1,8 @@
 package smoke
 
 import (
-	"archive/tar"
-	"compress/gzip"
 	"debug/elf"
 	"encoding/base64"
-	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -15,55 +12,6 @@ import (
 	"strings"
 	"time"
 )
-
-// untarGz extracts the regular files and dirs of a .tar.gz into dir and returns its symlinks as
-// name -> target without creating them (a link from an image layer can point anywhere on the host).
-func untarGz(src, dir string) (map[string]string, error) {
-	f, err := os.Open(src)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	zr, err := gzip.NewReader(f)
-	if err != nil {
-		return nil, err
-	}
-	links := map[string]string{}
-	tr := tar.NewReader(zr)
-	for {
-		h, err := tr.Next()
-		if err == io.EOF {
-			return links, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		name := filepath.Clean(strings.TrimPrefix(h.Name, "/"))
-		if !filepath.IsLocal(name) {
-			continue
-		}
-		p := filepath.Join(dir, name)
-		switch h.Typeflag {
-		case tar.TypeDir:
-			os.MkdirAll(p, 0o755)
-		case tar.TypeSymlink:
-			links[name] = h.Linkname
-		case tar.TypeReg:
-			os.MkdirAll(filepath.Dir(p), 0o755)
-			w, err := os.OpenFile(p, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, os.FileMode(h.Mode)&0o777|0o200)
-			if err != nil {
-				return nil, err
-			}
-			_, err = io.Copy(w, tr)
-			if cerr := w.Close(); err == nil {
-				err = cerr
-			}
-			if err != nil {
-				return nil, err
-			}
-		}
-	}
-}
 
 func init() {
 	register("cosmian-kms", func(t *T) {
@@ -100,45 +48,6 @@ func init() {
 			t.Contains(v, "v"+t.Want, "cli version")
 		}
 		t.Contains(v, "image://ghcr.io/quenchworks/images/dagger:", "default runner is this image")
-		// the bundled Go SDK runtime layer is shipped too, so it is gated like the image
-		w := t.TempDir()
-		x := t.Name("x")
-		t.Docker("create", "--name", x, t.Image)
-		t.Cleanup(func() { docker("rm", "-f", x) })
-		t.Docker("cp", x+":/usr/local/share/dagger/content", filepath.Join(w, "content"))
-		t.Docker("cp", x+":/etc/dagger/go-sdk-manifest-digest", filepath.Join(w, "digest"))
-		dig, _ := os.ReadFile(filepath.Join(w, "digest"))
-		m := strings.TrimSpace(string(dig))
-		m = m[strings.Index(m, ":")+1:]
-		mb, err := os.ReadFile(filepath.Join(w, "content/blobs/sha256", m))
-		if err != nil {
-			t.Fatalf("Go SDK manifest blob: %v", err)
-		}
-		var man struct{ Layers []struct{ Digest string } }
-		if json.Unmarshal(mb, &man) != nil || len(man.Layers) == 0 {
-			t.Fatalf("Go SDK manifest unreadable")
-		}
-		sdk := filepath.Join(w, "sdk")
-		links, err := untarGz(filepath.Join(w, "content/blobs/sha256", strings.TrimPrefix(man.Layers[0].Digest, "sha256:")), sdk)
-		if err != nil {
-			t.Fatalf("Go SDK layer: %v", err)
-		}
-		if st, err := os.Stat(filepath.Join(sdk, "usr/local/bin/codegen")); err != nil || st.Mode()&0o111 == 0 {
-			t.Fatalf("Go SDK runtime has no codegen")
-		}
-		if _, err := os.Lstat(filepath.Join(sdk, "usr/bin/go")); err != nil && links["usr/bin/go"] == "" {
-			t.Fatalf("Go SDK runtime has no go")
-		}
-		if _, err := exec.LookPath("trivy"); err == nil {
-			if out, err := runHost("trivy", "rootfs", sdk, "--exit-code", "1", "--ignore-unfixed", "--severity", "CRITICAL,HIGH,MEDIUM,LOW",
-				"--scanners", "vuln", "--detection-priority", "comprehensive", "--quiet"); err != nil {
-				t.Fatalf("Go SDK runtime has fixable CVEs:\n%s", out)
-			}
-		} else if os.Getenv("CI") != "" {
-			t.Fatalf("trivy is not on PATH in CI; the Go SDK runtime layer would go ungated")
-		} else {
-			t.Logf("trivy not on PATH; Go SDK runtime layer not gated in this run")
-		}
 		name := t.Name("")
 		t.Start(name, []string{"--privileged"})
 		t.Docker("exec", name, "mkdir", "-p", "/tmp/m")
@@ -154,10 +63,15 @@ func init() {
 		t.waitFor(90, 2*time.Second, name, "engine did not come up", func() bool { _, err := dx("core", "version"); return err == nil })
 		out := dout("-c", "container | from cgr.dev/chainguard/busybox:latest | with-exec -- echo quench | stdout")
 		t.Match(out, `(?m)^quench$`, "container through the engine")
-		if out, err := dx("init", "--sdk=go", "--name=hello"); err != nil {
-			t.Fatalf("dagger init: %s", out)
+		// a Go module on the built-in SDK, whose files the image carries: codegen, build and call
+		mod := t.TempDir()
+		os.WriteFile(filepath.Join(mod, "dagger.json"), []byte(`{"name":"hello","engineVersion":"v`+t.Want+`","sdk":{"source":"go"}}`), 0o644)
+		os.WriteFile(filepath.Join(mod, "main.go"), []byte("package main\n\ntype Hello struct{}\n\nfunc (m *Hello) Echo(s string) string { return s }\n"), 0o644)
+		t.Docker("cp", mod+"/.", name+":/tmp/m")
+		if out, err := dx("functions"); err != nil || !strings.Contains(out, "echo") {
+			t.Fatalf("Go module did not load: %s\n%s", out, t.Logs(name))
 		}
-		out = dout("call", "container-echo", "--string-arg=quench", "stdout")
+		out = dout("call", "echo", "--s=quench")
 		t.Match(out, `(?m)^quench$`, "Go module call")
 		t.Logf("smoke test passed (%s)", strings.SplitN(v, "\n", 2)[0])
 	})

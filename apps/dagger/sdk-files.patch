@@ -1,0 +1,146 @@
+diff --git a/core/schema/host.go b/core/schema/host.go
+index 56c7a9dc..1a59658f 100644
+--- a/core/schema/host.go
++++ b/core/schema/host.go
+@@ -8,6 +8,7 @@ import (
+ 	"fmt"
+ 	"net"
+ 	"net/url"
++	"os"
+ 	"path"
+ 	"path/filepath"
+ 	"strconv"
+@@ -15,9 +16,11 @@ import (
+ 
+ 	"github.com/containerd/containerd/v2/core/content"
+ 	"github.com/containerd/containerd/v2/core/images"
++	"github.com/containerd/containerd/v2/core/mount"
+ 	cerrdefs "github.com/containerd/errdefs"
+ 	"github.com/containerd/platforms"
+ 	"github.com/dagger/dagger/engine/client/pathutil"
++	bkclient "github.com/dagger/dagger/internal/buildkit/client"
+ 	"github.com/dagger/dagger/internal/buildkit/util/contentutil"
+ 	telemetry "github.com/dagger/otel-go"
+ 	"github.com/distribution/reference"
+@@ -29,6 +32,7 @@ import (
+ 	"github.com/dagger/dagger/dagql"
+ 	"github.com/dagger/dagger/dagql/call"
+ 	"github.com/dagger/dagger/engine"
++	"github.com/dagger/dagger/engine/distconsts"
+ 	"github.com/dagger/dagger/engine/engineutil"
+ 	"github.com/dagger/dagger/engine/filesync"
+ 	"github.com/dagger/dagger/engine/slog"
+@@ -227,6 +231,9 @@ func (s *hostSchema) bundledDirectory(ctx context.Context, parent dagql.ObjectRe
+ 	if err != nil {
+ 		return inst, fmt.Errorf("bundled directory digest: %w", err)
+ 	}
++	if src := filepath.Join(distconsts.EngineContainerSDKFilesDir, dgst.Encoded()); dirExists(src) {
++		return s.bundledFiles(ctx, srv, parent.Self(), src)
++	}
+ 	cache, err := dagql.EngineCache(ctx)
+ 	if err != nil {
+ 		return inst, err
+@@ -238,6 +245,38 @@ func (s *hostSchema) bundledDirectory(ctx context.Context, parent dagql.ObjectRe
+ 	return dagql.NewID[*core.Directory](call.NewEngineResultID(number, call.NewType((&core.Directory{}).Type()))).Load(ctx, srv)
+ }
+ 
++func dirExists(p string) bool {
++	fi, err := os.Stat(p)
++	return err == nil && fi.IsDir()
++}
++
++// bundledFiles is the directory of the engine image at src, copied into a snapshot.
++func (s *hostSchema) bundledFiles(ctx context.Context, srv *dagql.Server, query *core.Query, src string) (inst dagql.ObjectResult[*core.Directory], _ error) {
++	ref, err := query.SnapshotManager().New(ctx, nil,
++		bkcache.WithRecordType(bkclient.UsageRecordTypeRegular),
++		bkcache.WithDescription("built-in SDK files"))
++	if err != nil {
++		return inst, err
++	}
++	if err := core.MountRef(ctx, ref, func(root string, _ *mount.Mount) error {
++		return os.CopyFS(root, os.DirFS(src))
++	}); err != nil {
++		return inst, fmt.Errorf("built-in SDK files: %w", err)
++	}
++	snap, err := ref.Commit(ctx)
++	if err != nil {
++		return inst, err
++	}
++	out := &core.Directory{
++		Platform: query.Platform(),
++		Dir:      new(core.LazyAccessor[string, *core.Directory]),
++		Snapshot: new(core.LazyAccessor[bkcache.ImmutableRef, *core.Directory]),
++	}
++	out.SetPath("/")
++	out.SetSnapshot(snap)
++	return dagql.NewObjectResultForCurrentCall(ctx, srv, out)
++}
++
+ type hostDirectoryArgs struct {
+ 	Path string
+ 
+diff --git a/core/sdk/go_sdk_module.go b/core/sdk/go_sdk_module.go
+index 2982535f..1a68186a 100644
+--- a/core/sdk/go_sdk_module.go
++++ b/core/sdk/go_sdk_module.go
+@@ -104,10 +104,6 @@ func goSDKContainer(ctx context.Context, dag *dagql.Server) (dagql.ObjectResult[
+ 		}
+ 		return file.ID()
+ 	}
+-	apk, err := dirID("apk")
+-	if err != nil {
+-		return base, err
+-	}
+ 	sdk, err := dirID("sdk")
+ 	if err != nil {
+ 		return base, err
+@@ -115,11 +111,9 @@ func goSDKContainer(ctx context.Context, dag *dagql.Server) (dagql.ObjectResult[
+ 	sels := []dagql.Selector{
+ 		{Field: "container"},
+ 		{Field: "from", Args: []dagql.NamedInput{{Name: "address", Value: dagql.String(distconsts.GoSDKGolangImage)}}},
+-		// What installing git and SSH added to the image: a few hundred
+-		// files, copied.
+-		{Field: "withDirectory", Args: []dagql.NamedInput{
+-			{Name: "path", Value: dagql.String("/")},
+-			{Name: "source", Value: dagql.NewID[*core.Directory](apk)},
++		// The engine image does not ship these: they are installed once, on first use.
++		{Field: "withExec", Args: []dagql.NamedInput{
++			{Name: "args", Value: dagql.ArrayInput[dagql.String]{"apk", "add", "--no-cache", "git", "openssh", "openssl"}},
+ 		}},
+ 		{Field: "withEnvVariable", Args: []dagql.NamedInput{
+ 			{Name: "name", Value: dagql.String("GOTOOLCHAIN")},
+diff --git a/engine/distconsts/consts.go b/engine/distconsts/consts.go
+index 042fbaaf..c8823cc5 100644
+--- a/engine/distconsts/consts.go
++++ b/engine/distconsts/consts.go
+@@ -74,5 +74,8 @@ const (
+ )
+ 
+ const (
++	// EngineContainerSDKFilesDir holds the built-in SDKs' files, one directory per digest.
++	EngineContainerSDKFilesDir = "/usr/local/share/dagger/sdk"
++
+ 	EngineCustomCACertsDir = "/usr/local/share/ca-certificates"
+ )
+diff --git a/engine/server/image_entries.go b/engine/server/image_entries.go
+index 31b03d64..e518504f 100644
+--- a/engine/server/image_entries.go
++++ b/engine/server/image_entries.go
+@@ -6,6 +6,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"os"
++	"path/filepath"
+ 	"time"
+ 
+ 	"github.com/dagger/dagger/core"
+@@ -152,6 +153,9 @@ func (srv *Server) missingImageDirectories(dirs []digest.Digest) []digest.Digest
+ 		if dgst == "" {
+ 			continue
+ 		}
++		if _, err := os.Stat(filepath.Join(distconsts.EngineContainerSDKFilesDir, dgst.Encoded())); err == nil {
++			continue
++		}
+ 		if _, err := srv.engineCache.ImageEntryByContent(dgst, (&core.Directory{}).Type().Name()); err != nil {
+ 			missing = append(missing, dgst)
+ 		}
