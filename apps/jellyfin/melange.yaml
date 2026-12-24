@@ -1,0 +1,194 @@
+# Jellyfin server (.NET, self-contained publish) and web client (webpack) from their release tags, with libSkiaSharp
+# compiled here. Everything lands in /usr/lib/jellyfin, the web client in /usr/lib/jellyfin/jellyfin-web.
+package:
+  name: quench-jellyfin
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Jellyfin, built from source on Wolfi"
+  copyright:
+    - license: GPL-2.0-only
+  dependencies:
+    runtime:
+      # loaded by the self-contained .NET runtime (dlopen) or reached through a symlink, both invisible to the SCA
+      - ca-certificates-bundle
+      - ffmpeg
+      - fontconfig
+      - glibc
+      - icu
+      - libgcc
+      - libstdc++
+      - zlib
+      - so:libssl.so.4
+      - so:libcrypto.so.4
+      - so:libharfbuzz.so.0
+      - so:libsqlite3.so.0
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - git
+      - icu
+      - libstdc++
+      - zlib
+      - openssl
+      - nodejs-26
+      - npm
+      - gn
+      - ninja-build
+      - clang-21
+      - llvm-21
+      - lld-21
+      - build-base
+      - binutils
+      - python-3.14
+      - posix-libc-utils
+      - fontconfig-dev
+      - freetype-dev
+      - expat-dev
+      - libpng-dev
+      - libjpeg-turbo-dev
+      - libwebp-dev
+      - zlib-dev
+      - harfbuzz-dev
+      - sqlite-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/jellyfin/jellyfin/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Sources, .NET SDK and pdfium
+    runs: |
+      set -eu
+      get() { # <sha tool> <sum> <url> <file>
+        curl -fsSL --retry 6 --retry-all-errors -o "$4" "$3"; echo "$2  $4" | "$1" -c -
+      }
+      case "$(uname -m)" in
+        x86_64)  rid=linux-x64;   sha=__SDK_SHA_X64__; psha=__PDFIUM_SHA_X64__ ;;
+        aarch64) rid=linux-arm64; sha=__SDK_SHA_ARM__; psha=__PDFIUM_SHA_ARM__ ;;
+        *) echo "unsupported arch $(uname -m)" >&2; exit 1 ;;
+      esac
+      echo "$rid" > /tmp/rid
+      mkdir -p /opt/dotnet /tmp/pdfium /tmp/web /tmp/skia
+      get sha512sum "$sha" "https://builds.dotnet.microsoft.com/dotnet/Sdk/__SDK__/dotnet-sdk-__SDK__-$rid.tar.gz" /tmp/sdk.tgz
+      tar -xzf /tmp/sdk.tgz -C /opt/dotnet
+      get sha256sum "$psha" "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F__PDFIUM__/pdfium-$rid.tgz" /tmp/pdfium.tgz
+      tar -xzf /tmp/pdfium.tgz -C /tmp/pdfium
+      get sha256sum __WEB_SHA256__ "https://github.com/jellyfin/jellyfin-web/archive/refs/tags/v${{package.version}}.tar.gz" /tmp/web.tgz
+      tar -xzf /tmp/web.tgz -C /tmp/web --strip-components=1
+      get sha256sum __SKIA_SHA__ "https://github.com/mono/skia/archive/__SKIA__.tar.gz" /tmp/skia.tgz
+      tar -xzf /tmp/skia.tgz -C /tmp/skia --strip-components=1
+      grep -q 'wuffs-mirror-release-c.git@__WUFFS__"' /tmp/skia/DEPS
+      get sha256sum __WUFFS_SHA__ "https://github.com/google/wuffs-mirror-release-c/archive/__WUFFS__.tar.gz" /tmp/wuffs.tgz
+      mkdir -p /tmp/skia/third_party/externals/wuffs
+      tar -xzf /tmp/wuffs.tgz -C /tmp/skia/third_party/externals/wuffs --strip-components=1
+      rm -f /tmp/*.tgz
+
+  - name: Web client
+    runs: |
+      set -eu
+      cd /tmp/web
+      export HOME="$(mktemp -d)"
+      npm ci --no-audit --no-fund
+      npm run build:production
+      test -f dist/index.html
+
+  - name: libSkiaSharp against the system libraries
+    runs: |
+      set -eu
+      cd /tmp/skia
+      export PATH="$PATH:/usr/lib/llvm-21/bin:/usr/lib/ninja-build/bin"
+      # export the C API only, as SkiaSharp's own build does
+      echo 'libSkiaSharp { global: sk_*; gr_*; skottie_*; sksg_*; skresources_*; local: *; };' > /tmp/skia.map
+      # GL stays compiled in because the C API refers to it, with no window system behind it: Jellyfin draws on the CPU
+      gn gen out --args='is_official_build=true target_os="linux" cc="clang" cxx="clang++" ar="llvm-ar"
+        skia_enable_tools=false skia_enable_skottie=true skia_enable_ganesh=true skia_enable_graphite=false
+        skia_use_vulkan=false skia_use_gl=true skia_use_x11=false skia_use_egl=false skia_use_icu=false skia_use_harfbuzz=false
+        skia_use_partition_alloc=false skia_use_dng_sdk=false skia_use_piex=false
+        skia_use_system_expat=true skia_use_system_freetype2=true skia_use_system_libjpeg_turbo=true
+        skia_use_system_libpng=true skia_use_system_libwebp=true skia_use_system_zlib=true linux_soname_version="quench"
+        extra_cflags=["-DSKIA_C_DLL","-DHAVE_SYSCALL_GETRANDOM","-DXML_DEV_URANDOM","-DSK_AVOID_SLOW_RASTER_PIPELINE_BLURS","-DSK_ENABLE_LEGACY_SHADERCONTEXT","-DSK_USE_SAFE_INSET_FOR_TEXTURE_SAMPLING","-I/usr/include/freetype2"]
+        extra_ldflags=["-Wl,--version-script=/tmp/skia.map"]'
+      ninja -C out SkiaSharp
+      cp out/libSkiaSharp.so.quench /tmp/libSkiaSharp.so
+      # the point of building it: the image libraries must be linked, not copied in
+      for l in jpeg png16 freetype webp z expat fontconfig; do
+        readelf -d /tmp/libSkiaSharp.so | grep -q "NEEDED.*\[lib$l\.so" || { echo "lib$l is not a shared dependency"; exit 1; }
+      done
+
+  - name: Server
+    runs: |
+      set -eu
+      export DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1 DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1 HOME="$(mktemp -d)"
+      rid=$(cat /tmp/rid)
+      out="${{targets.destdir}}/usr/lib/jellyfin"
+      bump() { # <package> <version>
+        sed -i "s|\"$1\" Version=\"[^\"]*\"|\"$1\" Version=\"$2\"|" Directory.Packages.props
+        grep -q "\"$1\" Version=\"$2\"" Directory.Packages.props
+      }
+      bump SkiaSharp __SKIASHARP__
+      bump SkiaSharp.HarfBuzz __SKIASHARP__
+      bump SkiaSharp.NativeAssets.Linux __SKIASHARP__
+      bump HarfBuzzSharp.NativeAssets.Linux 14.4.0
+      bump Svg.Skia 6.0.0
+      # Svg.Skia 6 has no Drawable; the picture's cull rectangle is the same size
+      enc=src/Jellyfin.Drawing.Skia/SkiaEncoder.cs
+      sed -i 's/svg\.Drawable\.Bounds\./svg.Picture.CullRect./g; s/svg\.Drawable is null/svg.Picture is null/' $enc
+      grep -q 'svg.Picture.CullRect.Width' $enc
+      if grep -q 'svg\.Drawable' $enc; then echo "svg.Drawable is still used"; exit 1; fi
+      # upstream's own image tests, on the library built above (CS0618: SkiaSharp 4 marks SKPaint text members obsolete)
+      t=tests/Jellyfin.Drawing.Skia.Tests
+      /opt/dotnet/dotnet build $t -c Release -r "$rid" -p:NoWarn=CS0618 -o /tmp/skiatests
+      find /tmp/skiatests -name 'libSkiaSharp.so' -exec cp /tmp/libSkiaSharp.so {} \;
+      find /tmp/skiatests -name 'libHarfBuzzSharp.so' -exec cp -L /usr/lib/libharfbuzz.so.0 {} \;
+      cmp /tmp/libSkiaSharp.so "$(find /tmp/skiatests -name libSkiaSharp.so | head -1)"
+      /opt/dotnet/dotnet test /tmp/skiatests/Jellyfin.Drawing.Skia.Tests.dll
+
+      /opt/dotnet/dotnet publish Jellyfin.Server -c Release --self-contained true -r "$rid" -p:NoWarn=CS0618 -p:DebugType=none -o "$out"
+      cp /tmp/libSkiaSharp.so "$out/libSkiaSharp.so"
+      cp /tmp/pdfium/lib/libpdfium.so "$out/libpdfium.so"
+      ln -sf ../libharfbuzz.so.0 "$out/libHarfBuzzSharp.so"
+      ln -sf ../libsqlite3.so.0 "$out/libe_sqlite3.so"
+      # LTTng tracing provider: optional (the runtime skips it when absent) and the only user of liblttng-ust
+      rm -f "$out/libcoreclrtraceptprovider.so"
+      # every C function the .NET wrappers name must exist in the library that now answers
+      cat > /tmp/imports.py <<'EOF'
+      import re, subprocess, sys
+      dll, lib, prefixes = sys.argv[1], sys.argv[2], sys.argv[3]
+      need = {m.group(1).decode() for m in re.finditer(rb'(?<=\0)((?:' + prefixes.encode() + rb')[a-z0-9_]+)(?=\0)', open(dll, 'rb').read())}
+      have = {l.split()[2].split('@')[0] for l in subprocess.check_output(['nm', '-D', '--defined-only', lib], text=True).splitlines()}
+      print(f'{lib}: {len(need)} imports, missing: {sorted(need - have)}')
+      sys.exit(len(need) < 100 or bool(need - have))
+      EOF
+      python3 -I /tmp/imports.py "$out/SkiaSharp.dll" "$out/libSkiaSharp.so" 'sk_|gr_|skottie_|sksg_|skresources_'
+      python3 -I /tmp/imports.py "$out/HarfBuzzSharp.dll" /usr/lib/libharfbuzz.so.0 'hb_'
+      # Wolfi's sqlite has neither the encryption nor the snapshot calls of the bundled build; nothing may ask for them
+      find . -name '*.cs' -exec grep -lE 'sqlite3_(snapshot|key|rekey)' {} + > /tmp/sq || true
+      if [ -s /tmp/sq ]; then echo "sqlite calls that Wolfi's build lacks:"; cat /tmp/sq; exit 1; fi
+      # no other prebuilt native library may slip in with a dependency
+      find "$out" -name '*.so*' -type f | sed 's|.*/||' | grep -vE '^lib(SkiaSharp|pdfium|coreclr|clr[a-z]*|hostfxr|hostpolicy|mscordaccore|mscordbi|System\.[A-Za-z.]+)\.so$' > /tmp/extra || true
+      if [ -s /tmp/extra ]; then echo "unexpected native libraries:"; cat /tmp/extra; exit 1; fi
+      test -x "$out/jellyfin"
+      cp -R /tmp/web/dist "$out/jellyfin-web"
+      lic="${{targets.destdir}}/usr/share/licenses/jellyfin"
+      mkdir -p "$lic"
+      cp LICENSE "$lic/"
+      cp /tmp/skia/LICENSE "$lic/skia-LICENSE"
+      cp /tmp/pdfium/LICENSE "$lic/pdfium-binaries-LICENSE"
+
+test:
+  pipeline:
+    - runs: |
+        test -x /usr/lib/jellyfin/jellyfin
+        test -f /usr/lib/jellyfin/jellyfin-web/index.html
+        test -e /usr/lib/jellyfin/libHarfBuzzSharp.so
+        test -e /usr/lib/jellyfin/libe_sqlite3.so

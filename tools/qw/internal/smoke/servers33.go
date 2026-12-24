@@ -1,7 +1,14 @@
 package smoke
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/draw"
+	_ "image/jpeg"
+	"image/png"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -133,16 +140,40 @@ func init() {
 			}
 		}
 		_, ar := DoH("POST", b+"/Users/AuthenticateByName", `{"Username":"admin","Pw":"smoke-pw-12345"}`, auth)
-		var a struct{ AccessToken string }
+		var a struct {
+			AccessToken string
+			User        struct{ Id string }
+		}
 		if json.Unmarshal([]byte(ar), &a) != nil || a.AccessToken == "" {
 			t.Fatalf("no access token: %s", ar)
 		}
 		if c, _ := DoH("POST", b+"/Users/AuthenticateByName", `{"Username":"admin","Pw":"wrong"}`, auth); c != 401 {
 			t.Fatalf("a wrong password returned %d, expected 401", c)
 		}
+		// libSkiaSharp is built here, so make it decode and encode: upload a PNG avatar, read it back as JPEG and WebP
+		src := image.NewRGBA(image.Rect(0, 0, 200, 200))
+		draw.Draw(src, src.Bounds(), &image.Uniform{color.RGBA{200, 40, 40, 255}}, image.Point{}, draw.Src)
+		var pic bytes.Buffer
+		png.Encode(&pic, src)
+		tok := map[string]string{"Content-Type": "image/png", "Authorization": `MediaBrowser Client="smoke", Device="test", DeviceId="smoke-1", Version="1", Token="` + a.AccessToken + `"`}
+		img := b + "/UserImage?userId=" + a.User.Id
+		if c, r := DoH("POST", img, base64.StdEncoding.EncodeToString(pic.Bytes()), tok); c/100 != 2 {
+			t.Fatalf("avatar upload: %d %s\n%s", c, r, t.Logs(name))
+		}
+		c, jpg := DoH("GET", img+"&format=Jpg", "", tok)
+		m, kind, err := image.Decode(strings.NewReader(jpg))
+		if c != 200 || err != nil || kind != "jpeg" || m.Bounds().Dx() != 200 {
+			t.Fatalf("jpeg avatar: %d %s %v\n%s", c, kind, err, t.Logs(name))
+		}
+		if r, g, _, _ := m.At(100, 100).RGBA(); r>>8 < 150 || g>>8 > 90 {
+			t.Fatalf("the converted avatar lost its colour: %d %d", r>>8, g>>8)
+		}
+		if c, w := DoH("GET", img+"&format=Webp", "", tok); c != 200 || len(w) < 12 || w[8:12] != "WEBP" {
+			t.Fatalf("webp avatar: %d, %d bytes", c, len(w))
+		}
 		if regexp.MustCompile(`(?i)read-only file system|unauthorizedaccess`).MatchString(t.Logs(name)) {
 			t.Fatalf("the server hit the read-only root\n%s", t.Logs(name))
 		}
-		t.Logf("smoke test passed (jellyfin %s, read-only rootfs, user %s, ffmpeg present)", si.Version, u)
+		t.Logf("smoke test passed (jellyfin %s, read-only rootfs, avatar converted to JPEG and WebP by Skia, user %s, ffmpeg present)", si.Version, u)
 	})
 }
