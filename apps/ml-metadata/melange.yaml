@@ -1,0 +1,76 @@
+# Compiles metadata_store_server from the release tag against Wolfi's shared libraries, without Bazel, and runs
+# upstream's own store tests on the result.
+package:
+  name: quench-ml-metadata
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened ML Metadata store server, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - mariadb-connector-c  # its login plugins (caching_sha2_password) are loaded at run time
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - abseil-cpp-dev
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - gflags-dev
+      - glog-dev
+      - grpc-1.86-dev
+      - gtest-dev
+      - mariadb-connector-c-dev
+      - openssl-dev
+      - postgresql-18-dev
+      - protobuf-dev=37.0-r0  # the version grpc-1.86 links
+      - sqlite-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/google/ml-metadata/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - name: Build
+    runs: |
+      set -eu
+      m=ml_metadata
+      # The connector now checks the server's certificate unless told otherwise, and MySQL signs its own: every
+      # connection by host name failed. Check it only when ssl_options are set, as with upstream's older connector.
+      # And keep the handle when connecting fails, or the error that is logged is empty.
+      f=$m/metadata_store/mysql_metadata_source.cc
+      sed -i -e 's|^  mysql_options(db_, MYSQL_DEFAULT_AUTH.*|  if (!config_.has_ssl_options()) { my_bool verify = 0; mysql_options(db_, MYSQL_OPT_SSL_VERIFY_SERVER_CERT, \&verify); }\n&|' \
+        -e 's|^  db_ = mysql_real_connect(|  MYSQL* connected = mysql_real_connect(|' \
+        -e '/MYSQL\* connected/,/^  if (!db_) {/s|^  if (!db_) {|  if (!connected) {|' $f
+      [ "$(grep -cE '^  if \(!config_.has_ssl_options\(\)\) \{ my_bool|^  MYSQL\* connected = |^  if \(!connected\) \{' $f)" -eq 3 ] || { echo "the MySQL patch no longer fits"; exit 1; }
+      protoc -I. --cpp_out=. $m/proto/metadata_source.proto $m/proto/metadata_store.proto $m/proto/metadata_store_service.proto $m/simple_types/proto/simple_types.proto
+      protoc -I. --grpc_out=. --plugin=protoc-gen-grpc=/usr/bin/grpc_cpp_plugin $m/proto/metadata_store_service.proto
+      # Wolfi's compiler defaults turn on -fno-delete-null-pointer-checks, which Abseil's hash tables do not compile with
+      cat > cc.sh <<'EOF'
+      #!/bin/sh
+      exec g++ -std=c++20 -O2 -fPIE -fdelete-null-pointer-checks -DGLOG_USE_GLOG_EXPORT -I. $(pkg-config --cflags libmariadb libpq) -c "$1" -o "$1.o"
+      EOF
+      chmod +x cc.sh
+      ls $m/metadata_store/*.cc $m/util/*.cc $m/simple_types/*.cc $m/proto/*.pb.cc $m/simple_types/proto/*.pb.cc \
+        | grep -vE '_test\.cc|_test_suite|/test_|go_swig' > sources
+      xargs -P "$(nproc)" -n 1 ./cc.sh < sources
+      libs="$(pkg-config --libs grpc++ protobuf libpq libmariadb sqlite3) -lglog -lgflags"
+      g++ -pie -o metadata_store_server $(sed 's/$/.o/' sources) -Wl,--as-needed $libs 2> link.log || { cat link.log; exit 1; }
+      if grep 'may conflict with' link.log; then echo "two versions of one library: see build.conf"; exit 1; fi
+      install -Dm0755 metadata_store_server "${{targets.destdir}}/usr/bin/metadata_store_server"
+      strip "${{targets.destdir}}/usr/bin/metadata_store_server"
+      install -Dm0644 LICENSE "${{targets.destdir}}/usr/share/licenses/ml-metadata/LICENSE"
+
+      # upstream's store tests, on SQLite; the ones left out call filter_query, which upstream removed
+      printf '%s\n' $m/metadata_store/metadata_store_test.cc $m/metadata_store/metadata_store_test_suite.cc > tests
+      xargs -P "$(nproc)" -n 1 ./cc.sh < tests
+      g++ -pie -o store_test $(sed 's/$/.o/' tests) $(grep -v server_main sources | sed 's/$/.o/') $libs -lgmock -lgtest -lgtest_main
+      ./store_test --gtest_filter='-*GetLineageSubgraph*:*Filter*' > test.log || { grep -B 20 'FAILED' test.log | head -80; exit 1; }
+      grep -E 'PASSED  \] [0-9]{2,} tests' test.log

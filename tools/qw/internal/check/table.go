@@ -398,6 +398,7 @@ var table = map[string]check{
 	"keycloak":                          {src: ghRel("keycloak/keycloak")},
 	"kfp-api-server":                    {src: ghRel("kubeflow/pipelines"), n: 1},
 	"kfp-driver":                        {src: ghRel("kubeflow/pipelines"), n: 1},
+	"ml-metadata":                       {src: ghRel("google/ml-metadata"), n: 1},
 	"kfp-frontend":                      {src: ghRel("kubeflow/pipelines"), n: 1},
 	"kfp-launcher":                      {src: ghRel("kubeflow/pipelines"), n: 1},
 	"kfp-persistence-agent":             {src: ghRel("kubeflow/pipelines"), n: 1},
