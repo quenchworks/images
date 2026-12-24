@@ -52,12 +52,18 @@ func init() {
 		t.Start(name, []string{"--privileged"})
 		t.Docker("exec", name, "mkdir", "-p", "/tmp/m")
 		dargs := func(args ...string) []string {
-			return append([]string{"exec", "-e", "_EXPERIMENTAL_DAGGER_RUNNER_HOST=unix:///run/dagger/engine.sock", "-w", "/tmp/m", name, "dagger", "--progress=plain"}, args...)
+			return append([]string{"exec", "-e", "_EXPERIMENTAL_DAGGER_RUNNER_HOST=unix:///run/dagger/engine.sock", "-w", "/tmp/m", name, "dagger"}, args...)
 		}
 		dx := func(args ...string) (string, error) { return docker(dargs(args...)...) }
 		// stdout alone: progress goes to stderr and, combined, can land mid-line ("Containerquench")
 		dout := func(args ...string) string {
-			out, _ := exec.Command("docker", dargs(args...)...).Output()
+			c := exec.Command("docker", dargs(append([]string{"--progress=plain"}, args...)...)...)
+			var progress strings.Builder
+			c.Stderr = &progress
+			out, err := c.Output()
+			if err != nil {
+				t.Fatalf("dagger %s: %v\n%s\n%s", strings.Join(args, " "), err, out, progress.String())
+			}
 			return string(out)
 		}
 		t.waitFor(90, 2*time.Second, name, "engine did not come up", func() bool { _, err := dx("core", "version"); return err == nil })
@@ -68,10 +74,10 @@ func init() {
 		os.WriteFile(filepath.Join(mod, "dagger.json"), []byte(`{"name":"hello","engineVersion":"v`+t.Want+`","sdk":{"source":"go"}}`), 0o644)
 		os.WriteFile(filepath.Join(mod, "main.go"), []byte("package main\n\ntype Hello struct{}\n\nfunc (m *Hello) Echo(s string) string { return s }\n"), 0o644)
 		t.Docker("cp", mod+"/.", name+":/tmp/m")
-		if out, err := dx("functions"); err != nil || !strings.Contains(out, "echo") {
+		if out, err := dx("functions", "-m", "."); err != nil || !strings.Contains(out, "echo") {
 			t.Fatalf("Go module did not load: %s\n%s", out, t.Logs(name))
 		}
-		out = dout("call", "echo", "--s=quench")
+		out = dout("call", "-m", ".", "echo", "--s=quench")
 		t.Match(out, `(?m)^quench$`, "Go module call")
 		t.Logf("smoke test passed (%s)", strings.SplitN(v, "\n", 2)[0])
 	})
