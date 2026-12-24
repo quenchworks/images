@@ -88,11 +88,17 @@ func init() {
 				_, out = do("GET", "/api/50/execution/"+ex.ID.String()+"/output", "", "")
 				return strings.Contains(strings.ReplaceAll(out, " ", ""), `"execCompleted":true`)
 			})
+			// the output ends before the execution is recorded as finished
+			t.waitFor(30, time.Second, name, "the job was not recorded as succeeded", func() bool {
+				_, st := do("GET", "/api/50/execution/"+ex.ID.String(), "", "")
+				return strings.Contains(strings.ReplaceAll(st, " ", ""), `"status":"succeeded"`)
+			})
 			if !strings.Contains(out, "exec-42") || !strings.Contains(out, "script-43") {
 				t.Fatalf("job output: %s", out)
 			}
 		}
 		run()
+		t.Docker("stop", "-t", "60", name)
 		t.Docker("rm", "-f", name)
 		start()
 		if !login("admin", pw) {
