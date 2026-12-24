@@ -3,6 +3,7 @@ package smoke
 import (
 	"debug/elf"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -52,9 +53,15 @@ func init() {
 		t.Start(name, []string{"--privileged"})
 		t.Docker("exec", name, "mkdir", "-p", "/tmp/m")
 		dargs := func(args ...string) []string {
-			return append([]string{"exec", "-e", "_EXPERIMENTAL_DAGGER_RUNNER_HOST=unix:///run/dagger/engine.sock", "-w", "/tmp/m", name, "dagger"}, args...)
+			return append([]string{"exec", "-e", "_EXPERIMENTAL_DAGGER_RUNNER_HOST=unix:///run/dagger/engine.sock", "-w", "/tmp/m", name, "timeout", "300", "dagger"}, args...)
 		}
 		dx := func(args ...string) (string, error) { return docker(dargs(args...)...) }
+		// a hung engine says where it hangs: Go prints every goroutine on SIGQUIT
+		fail := func(what, out string) {
+			docker("exec", name, "sh", "-c", "kill -QUIT $(pidof dagger-engine)")
+			time.Sleep(3 * time.Second)
+			t.Fatalf("%s: %s\n%s", what, out, t.Logs(name))
+		}
 		// stdout alone: progress goes to stderr and, combined, can land mid-line ("Containerquench")
 		dout := func(args ...string) string {
 			c := exec.Command("docker", dargs(append([]string{"--progress=plain"}, args...)...)...)
@@ -62,7 +69,7 @@ func init() {
 			c.Stderr = &progress
 			out, err := c.Output()
 			if err != nil {
-				t.Fatalf("dagger %s: %v\n%s\n%s", strings.Join(args, " "), err, out, progress.String())
+				fail("dagger "+strings.Join(args, " "), fmt.Sprintf("%v\n%s\n%s", err, out, progress.String()))
 			}
 			return string(out)
 		}
@@ -75,7 +82,7 @@ func init() {
 		os.WriteFile(filepath.Join(mod, "main.go"), []byte("package main\n\ntype Hello struct{}\n\nfunc (m *Hello) Echo(s string) string { return s }\n"), 0o644)
 		t.Docker("cp", mod+"/.", name+":/tmp/m")
 		if out, err := dx("functions", "-m", "."); err != nil || !strings.Contains(out, "echo") {
-			t.Fatalf("Go module did not load: %s\n%s", out, t.Logs(name))
+			fail("Go module did not load", out)
 		}
 		out = dout("call", "-m", ".", "echo", "--s=quench")
 		t.Match(out, `(?m)^quench$`, "Go module call")
