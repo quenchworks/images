@@ -111,7 +111,8 @@ pipeline:
       #!/bin/sh
       # Prepares RDECK_BASE on the first start, then runs the server. Upstream's installer writes the logins admin:admin and
       # user:user and leaves stored keys unencrypted; a fresh volume gets one admin with its own password and an encrypted key
-      # storage instead. Existing files, such as a mounted configuration, are never changed.
+      # storage instead. Existing files, such as a mounted configuration, are left as they are, except for
+      # the two settings below.
       # LDAP: mount a jaas-loginmodule.conf and pass upstream's -Drundeck.jaaslogin settings in JAVA_TOOL_OPTIONS.
       set -eu
       umask 077
@@ -125,8 +126,7 @@ pipeline:
         printf 'admin:%s,user,admin\n' "$pw" > "$cfg/realm.properties"
         if [ "$own_config" = 0 ]; then
           key="$(random)"
-          url="${RUNDECK_GRAILS_URL:-http://localhost:4440}"
-          sed -i -e "s|^grails.serverURL=.*|grails.serverURL=$url|" -e 's|^server.address=.*|server.address=0.0.0.0|' "$cfg/rundeck-config.properties"
+          sed -i 's|^server.address=.*|server.address=0.0.0.0|' "$cfg/rundeck-config.properties"
           {
             echo
             echo 'rundeck.storage.provider.1.type=db'
@@ -134,6 +134,7 @@ pipeline:
             echo 'rundeck.storage.converter.1.type=aes-gcm-encryption'
             echo 'rundeck.storage.converter.1.path=keys'
             echo "rundeck.storage.converter.1.config.password=$key"
+            echo 'rundeck.metrics.monitoring.enabled=false'
             echo 'rundeck.projectsStorageType=db'
             echo 'rundeck.config.storage.converter.1.type=aes-gcm-encryption'
             echo 'rundeck.config.storage.converter.1.path=projects'
@@ -141,6 +142,14 @@ pipeline:
           } >> "$cfg/rundeck-config.properties"
         fi
       fi
+      # These two can change later. The file wins over the environment, so they are written there at every start.
+      # Monitoring is off by default: its pages, a thread dump among them, need no login.
+      put() {
+        [ -n "$2" ] && [ -w "$cfg/rundeck-config.properties" ] || return 0
+        sed -i "/^$1=/d" "$cfg/rundeck-config.properties"; echo "$1=$2" >> "$cfg/rundeck-config.properties"
+      }
+      put grails.serverURL "${RUNDECK_GRAILS_URL:-}"
+      put rundeck.metrics.monitoring.enabled "${RUNDECK_MONITORING_ENABLED:-}"
       unset RUNDECK_ADMIN_PASSWORD
       exec java -XX:MaxRAMPercentage="${JVM_MAX_RAM_PERCENTAGE:-75}" -Drdeck.base="$RDECK_BASE" \
         -jar /usr/share/rundeck/rundeck.war --skipinstall "$@"

@@ -65,6 +65,9 @@ func init() {
 		if code, r := do("GET", "/actuator/env", "", ""); code == 200 {
 			t.Fatalf("the actuator answers: %s", r)
 		}
+		if code, r := do("GET", "/monitoring/threaddump", "", ""); code != 404 {
+			t.Fatalf("the thread dump answers: %d %.200s", code, r)
+		}
 		const secret = "smoke-secret-value"
 		if code, r := do("POST", "/api/50/storage/keys/smoke", "application/x-rundeck-data-password", secret); code != 201 {
 			t.Fatalf("storing a key: %d %s", code, r)
@@ -100,7 +103,7 @@ func init() {
 		run()
 		t.Docker("stop", "-t", "60", name)
 		t.Docker("rm", "-f", name)
-		start()
+		start("-e", "RUNDECK_GRAILS_URL=https://ops.example.com", "-e", "RUNDECK_MONITORING_ENABLED=true")
 		if !login("admin", pw) {
 			t.Fatalf("the admin password changed on restart\n%s", t.Logs(name))
 		}
@@ -108,9 +111,15 @@ func init() {
 			t.Fatalf("the stored key is gone: %d %s", code, r)
 		}
 		run()
+		if _, r := do("GET", "/api/50/projects", "", ""); !strings.Contains(r, "https://ops.example.com/") {
+			t.Fatalf("the new address was not taken over: %s", r)
+		}
+		if code, _ := do("GET", "/monitoring/health/readiness", "", ""); code != 200 {
+			t.Fatalf("monitoring stayed closed: %d", code)
+		}
 		if out := t.Docker("exec", name, "sh", "-c", "grep -rl "+secret+" /home/rundeck || true"); strings.TrimSpace(out) != "" {
 			t.Fatalf("the stored key is in clear text in %s", out)
 		}
-		t.Logf("smoke test passed (rundeck %s, read-only root, default logins refused, job run by exec and script, encrypted key kept across a restart)", si.System.Rundeck.Version)
+		t.Logf("smoke test passed (rundeck %s, read-only root, default logins refused, monitoring closed, job run by exec and script, encrypted key kept across a restart)", si.System.Rundeck.Version)
 	})
 }
