@@ -74,7 +74,7 @@ func init() {
 			}
 			return strings.TrimSpace(b)
 		}
-		t.Logf("SELECT version() -> %s", must("SELECT version()"))
+		t.WantVersion(must("SELECT version()"))
 		must("CREATE TABLE IF NOT EXISTS smoke.t (id UInt32, name String) ENGINE = MergeTree ORDER BY id")
 		must("INSERT INTO smoke.t VALUES (1, 'alpha'), (2, 'beta')")
 		if n := must("SELECT count() FROM smoke.t"); n != "2" {

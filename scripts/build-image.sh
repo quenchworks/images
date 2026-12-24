@@ -265,7 +265,8 @@ if [ "${BOOT:-1}" = "1" ] && [ -x ./test.sh ]; then
       | sed -n -e 's/^Loaded image: //p' -e 's/^Loaded image ID: //p' | head -1)"
     [ -n "$boot_img" ] || {
       echo "❌ docker load produced no usable image ref:"; printf '%s\n' "$boot_out"; exit 1; }
-    docker tag "$boot_img" "$APP-boot:local"
+    # one name per version: a second version built meanwhile must not replace this one
+    docker tag "$boot_img" "$APP-boot:$VERSION"
     # Several tests create a scratch dir with `mktemp -d` and bind-mount it into the
     # container. This docker daemon refuses to share anything under /tmp ("mounts
     # denied: the path /tmp/tmp.XXXX is not shared from the host"), which fails the
@@ -277,7 +278,7 @@ if [ "${BOOT:-1}" = "1" ] && [ -x ./test.sh ]; then
     boot_extra="$VERSION"
     if declare -F boot_args >/dev/null; then boot_extra="$(boot_args "$VERSION")"; fi
     # shellcheck disable=SC2086
-    TMPDIR="$BOOT_TMP" ./test.sh "$APP-boot:local" $boot_extra || {
+    TMPDIR="$BOOT_TMP" ./test.sh "$APP-boot:$VERSION" $boot_extra || {
       echo "❌ boot test FAILED for $APP:$VERSION ($SCAN_ARCH) -- 0-CVE but does not run."
       exit 1
     }
