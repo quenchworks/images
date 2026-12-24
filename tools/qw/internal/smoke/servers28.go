@@ -64,6 +64,17 @@ func init() {
 		}
 		std, _ := t.RunFlags(ro, "-e", `require "openssl"; require "json"; require "digest"; puts "stdlib ok " + OpenSSL::OPENSSL_VERSION`)
 		t.Contains(std, "stdlib ok", "stdlib")
+		// psych and rdoc are swapped into Wolfi's Ruby (images#343): YAML must work under Bundler without psych in the
+		// lockfile, and irb must still find rdoc
+		gems, _ := t.RunFlags(append(ro, "--tmpfs", "/w:mode=1777", "-w", "/w"), "-e", `require "yaml"; require "rdoc"
+v = ->(a, b) { Gem::Version.new(a) >= Gem::Version.new(b) }
+abort "psych #{Psych::VERSION}" unless v[Psych::VERSION, "5.5.4"]
+abort "rdoc #{RDoc::VERSION}" unless v[RDoc::VERSION, "8.2.0"]
+File.write("Gemfile", "")
+system("bundle", "install", "--local", "--quiet") && system("bundle", "exec", "ruby", "-ryaml", "-e", "exit YAML.load(YAML.dump([1])) == [1]") or abort "YAML under bundler"
+system("irb", "--version") or abort "irb"
+puts "gems ok"`)
+		t.Contains(gems, "gems ok", "psych, rdoc, irb")
 		gv, _ := t.RunFlags(append(ro, "--entrypoint", "/usr/bin/gem"), "--version")
 		t.Match(gv, `^[0-9]`, "gem --version")
 		bv, _ := t.RunFlags(append(ro, "--entrypoint", "/usr/bin/bundle"), "--version")

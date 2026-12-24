@@ -1,5 +1,5 @@
-# Wolfi's ruby-__VER__ toolchain (interpreter, gem, bundler) with two vulnerable
-# default gems replaced. apko cannot strip a file from an upstream apk, so this
+# Wolfi's ruby-__VER__ toolchain (interpreter, gem, bundler) with its vulnerable
+# default gems (json, resolv, psych, rdoc) replaced. apko cannot strip a file from an upstream apk, so this
 # installs exactly the files Wolfi's ruby apks own and swaps the gems in place.
 #
 # json: the bundled default gem (2.9.1 on 3.4.x) is below 2.19.9 (CVE-2026-54696).
@@ -9,6 +9,13 @@
 # resolv: default gem 0.7.1 carries CVE-2026-80212/80213 and Wolfi has no fixed
 # package, so upstream's resolv 0.7.2 gem (rubygems.org, sha256-pinned) supplies
 # lib/resolv.rb and the gemspec. Pure Ruby, no rebuild.
+#
+# psych: the default gem is below 5.5.4 (GHSA-cc8r-2g8f-7gh9, GHSA-g66p-mmhj-j648). Wolfi's
+# ruby__VER__-psych is a separate gem, which Bundler hides from an app that does not lock
+# psych, so its files go over the stdlib copy and the default gemspec takes its version.
+#
+# rdoc: below 8.2.0 (GHSA-f2h7-gh53-jh39, GHSA-r7hm-9qmr-qfh4). 8.2.0 comes from rubygems.org
+# with what it needs (rbs 4 and, on 3.4, a newer prism); irb depends on it.
 #
 # bundler and json are bundled in because both depend on ruby-3.4; as separate
 # packages apk would re-pull Wolfi's ruby apk with the vulnerable json. So this
@@ -20,7 +27,7 @@ package:
   name: quench-ruby
   version: __FULLVER__
   epoch: 0
-  description: "Quenchworks hardened Ruby toolchain, repackaged from Wolfi ruby-__VER__ (+ bundler + fixed json) without the vulnerable json/resolv default gems (CVE-2026-54696, CVE-2026-80212, CVE-2026-80213 cleared)"
+  description: "Quenchworks hardened Ruby toolchain, repackaged from Wolfi ruby-__VER__ (+ bundler + fixed json) with fixed json, resolv, psych and rdoc gems"
   copyright:
     - license: Ruby
   dependencies:
@@ -48,6 +55,9 @@ environment:
       - curl                   # fetches the fixed resolv gem from rubygems.org
       - ruby-__VER__           # the Wolfi ruby interpreter + gem we repackage
       - ruby__VER__-bundler    # matching Bundler
+      - ruby__VER__-psych      # FIXED psych (>= 5.5.4), copied over the stdlib one
+      - ruby-__VER__-dev       # rbs and prism have C extensions
+      - build-base
       - ruby__VER__-json       # FIXED json (>= 2.19.9) that replaces the default gem
 
 pipeline:
@@ -143,3 +153,50 @@ pipeline:
       grep -q "VERSION = \"${RESOLV_VER}\"" "$RLIB"
       ls "$RSPEC_DIR"/resolv-"${RESOLV_VER}".gemspec >/dev/null
       test ! -e "$RSPEC_DIR"/resolv-0.7.1.gemspec
+
+      # ---- psych (YAML) ------------------------------------------------------
+      RL="$D/usr/lib/ruby/__VER__.0"
+      NEW_PSYCH="$(ls -d /usr/lib/ruby/gems/__VER__.0/gems/psych-*/lib/psych.rb | head -n1 | sed -E 's#.*/psych-([0-9.]+)/lib/psych.rb#\1#')"
+      OLD_PSPEC="$(ls "$RSPEC_DIR"/psych-*.gemspec)"
+      OLD_PSYCH="$(basename "$OLD_PSPEC" .gemspec | sed 's/^psych-//')"
+      if [ "$(printf '%s\n5.5.4\n' "$OLD_PSYCH" | sort -V | head -n1)" != 5.5.4 ]; then
+        P="/usr/lib/ruby/gems/__VER__.0/gems/psych-$NEW_PSYCH/lib"
+        rm -rf "$RL/psych" "$RL/psych.rb"
+        cp -R "$P/psych" "$P/psych.rb" "$RL/"
+        so="$(ls "$RL"/*-linux-gnu/psych.so)"
+        cp "$P/psych.so" "$so"
+        sed -e "s/psych ${OLD_PSYCH}/psych ${NEW_PSYCH}/" -e "s/\"${OLD_PSYCH}\"/\"${NEW_PSYCH}\"/" \
+          "$OLD_PSPEC" > "$RSPEC_DIR/psych-${NEW_PSYCH}.gemspec"
+        rm -f "$OLD_PSPEC"
+        [ ! -d "$RGEMS_DIR/psych-${OLD_PSYCH}" ] || mv "$RGEMS_DIR/psych-${OLD_PSYCH}" "$RGEMS_DIR/psych-${NEW_PSYCH}"
+        grep -q "VERSION = '${NEW_PSYCH}'" "$RL/psych/versions.rb"
+        grep -q "\"${NEW_PSYCH}\"" "$RSPEC_DIR/psych-${NEW_PSYCH}.gemspec"
+      fi
+
+      # ---- rdoc --------------------------------------------------------------
+      GD=/usr/lib/ruby/gems/__VER__.0
+      if [ ! -e "$GD/specifications/rdoc-8.2.0.gemspec" ]; then
+        ls "$GD/specifications" > /tmp/specs.before
+        gem install --no-document --platform ruby --bindir /tmp/gembin rdoc -v 8.2.0
+        for g in $(ls "$GD/specifications" | grep -vxFf /tmp/specs.before | sed 's/\.gemspec$//'); do
+          echo "adding gem $g"
+          cp "$GD/specifications/$g.gemspec" "$D$GD/specifications/"
+          cp -R "$GD/gems/$g" "$D$GD/gems/"
+          rm -rf "$D$GD/gems/$g/ext"
+          for x in "$GD"/extensions/*/*/"$g"; do
+            [ ! -d "$x" ] || { mkdir -p "$D$(dirname "$x")"; cp -R "$x" "$D$x"; }
+          done
+        done
+        # the old copy: a bundled gem on 4.0, a default gem with stdlib files on 3.4
+        for o in "$D$GD"/specifications/rdoc-*.gemspec "$RSPEC_DIR"/rdoc-*.gemspec; do
+          case "$o" in */rdoc-8.2.0.gemspec|*'*'*) continue ;; esac
+          rm -rf "$o" "$RGEMS_DIR/$(basename "$o" .gemspec)"
+        done
+        rm -rf "$RL/rdoc" "$RL/rdoc.rb"
+        # the gem command loads this file, and it names the gem's version
+        rm -f "$D$GD/plugins/rdoc_plugin.rb"
+        [ ! -e "$GD/plugins/rdoc_plugin.rb" ] || { mkdir -p "$D$GD/plugins"; cp "$GD/plugins/rdoc_plugin.rb" "$D$GD/plugins/"; }
+      fi
+      test -e "$D$GD/specifications/rdoc-8.2.0.gemspec"
+      ! grep -rl "rdoc-[0-7]\." "$D$GD/plugins" 2>/dev/null || exit 1
+      test "$(ls "$D$GD"/specifications/rdoc-*.gemspec "$RSPEC_DIR"/rdoc-*.gemspec 2>/dev/null | wc -l)" = 1

@@ -114,6 +114,16 @@ jobs:
           melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
           melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
+      - name: Package Ruby 4.0 with fixed psych and rdoc gems (apps/ruby recipe)
+        # Wolfi's ruby-4.0 ships psych and rdoc below their fixes (images#343); apko cannot swap a file in an apk, so
+        # build the catalog's quench-ruby package (it provides ruby-4.0) and install it in place of Wolfi's.
+        run: |
+          set -euo pipefail
+          v="$(bash -c 'source ../ruby/build.conf; for x in "${VERSIONS[@]}"; do case "$x" in 4.0.*) echo "$x";; esac; done' | tail -1)"
+          test -n "$v"
+          sed -e "s/__FULLVER__/${v}/g; s/__VER__/4.0/g" ../ruby/melange.yaml > ruby.rendered.yaml
+          melange build ruby.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+
       - name: Assemble single-arch image for the scan gate
         run: apko build apko.rendered.yaml "${GHCR_IMAGE}:scan-${{ matrix.arch.platform }}" image.tar --arch ${{ matrix.arch.name }}
 

@@ -11,8 +11,7 @@ package:
     - license: AGPL-3.0-only
   dependencies:
     runtime:
-      - ruby-4.0
-      - ruby4.0-bundler
+      - ruby-4.0                # satisfied by quench-ruby@local in the image (bundler included)
       - libpq-18
       - libvips-8.17
       - ffmpeg
@@ -113,6 +112,9 @@ pipeline:
       bundle lock --update puma --patch --conservative
       # webauthn 3.4.3 (GHSA-g35w-vq7x-8qcv, fixed 3.4.4, 2026-12-06), kept on its 3.4 line
       bundle lock --update webauthn --patch --conservative
+      # bootsnap 1.27.1 (GHSA-g89x-j74c-fw84), rdoc 8.2.0 (GHSA-f2h7-gh53-jh39, -r7hm-9qmr-qfh4)
+      bundle lock --update bootsnap rdoc --conservative
+      ruby -e 'l = File.read("Gemfile.lock"); { "bootsnap" => "1.27.1", "rdoc" => "8.2.0" }.each { |g, f| v = l[/^    #{g} \(([\d.]+)\)/, 1]; abort("#{g} #{v} below #{f}") if v && Gem::Version.new(v) < Gem::Version.new(f) }'
       # gf NAME MIN: move a locked gem within its Gemfile constraint, then fail unless it reached MIN (2026-12-21 scan;
       # crass and sanitize findings are UNKNOWN severity, which the CHML gate ignores and the nightly scan counts)
       gf() { grep -q "^    $1 (" Gemfile.lock || return 0; bundle lock --update "$1" --conservative
