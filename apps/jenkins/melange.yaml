@@ -26,7 +26,7 @@ environment:
     packages:
       - busybox
       - ca-certificates-bundle
-      - curl                  # fetch the fixed guava jar from Maven Central
+      - curl                  # fetch the fixed jars from Maven Central
       - unzip                 # unzip -Z1 (busybox unzip has no -Z)
       - zip                   # swap the jar inside the war
 
@@ -38,22 +38,26 @@ pipeline:
       expected-sha256: "__SHA256__"
       extract: false       # a bare noarch .war, not an archive: keep it as-is
   - runs: |
-      # guava 33.6.0-jre (2.572) and 33.7.1-jre (2.580.x, still in 2.580.2) carry
-      # CVE-2026-102554; 33.7.2-jre fixes it. The war is unsigned and Jetty loads every
-      # WEB-INF/lib jar, so swap the jar in place under its own versioned name (2026-11-01).
+      # The war is unsigned and Jetty loads every WEB-INF/lib jar, so replace a jar in place under its own
+      # versioned name. spring-security 7.1.2: CVE-2026-59273 (2026-12-24); its three jars move
+      # together. Guava needs no swap since 2.580.3 (33.8.0). Drop a line once the war ships that version or a newer one.
       set -eu
-      old="$(unzip -Z1 jenkins.war | grep -E '^WEB-INF/lib/guava-[0-9.]+-jre\.jar$')"
-      if [ "$old" != WEB-INF/lib/guava-33.7.2-jre.jar ]; then
-        mkdir -p swap/WEB-INF/lib
-        curl -fsSL -o swap/WEB-INF/lib/guava-33.7.2-jre.jar \
-          https://maven-central.storage-download.googleapis.com/maven2/com/google/guava/guava/33.7.2-jre/guava-33.7.2-jre.jar
-        echo "b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c  swap/WEB-INF/lib/guava-33.7.2-jre.jar" | sha256sum -c -
-        zip -qd jenkins.war "$old"
-        (cd swap && zip -q0 ../jenkins.war WEB-INF/lib/guava-33.7.2-jre.jar)
-        rm -rf swap
-      fi
-      [ "$(unzip -Z1 jenkins.war | grep -cE '^WEB-INF/lib/guava-[0-9.]+-jre\.jar$')" = 1 ]
-      unzip -Z1 jenkins.war | grep -qx WEB-INF/lib/guava-33.7.2-jre.jar
+      swap() { # <maven path> <artifact> <expected old version> <new version> <sha256>
+        new="WEB-INF/lib/$2-$4.jar"
+        if ! unzip -Z1 jenkins.war "$new" > /dev/null 2>&1; then
+          unzip -Z1 jenkins.war "WEB-INF/lib/$2-$3.jar" > /dev/null 2>&1 || { echo "$2: the war no longer ships $3, review this swap"; exit 1; }
+          mkdir -p swap/WEB-INF/lib
+          curl -fsSL --retry 5 -o "swap/$new" "https://maven-central.storage-download.googleapis.com/maven2/$1/$2/$4/$2-$4.jar"
+          echo "$5  swap/$new" | sha256sum -c -
+          zip -qd jenkins.war "WEB-INF/lib/$2-$3.jar"
+          (cd swap && zip -q0 ../jenkins.war "$new")
+          rm -rf swap
+        fi
+        [ "$(unzip -Z1 jenkins.war | grep -cE "^WEB-INF/lib/$2-[0-9][^/]*[.]jar$")" = 1 ]
+      }
+      swap org/springframework/security spring-security-web 7.1.2 7.1.3 921e3baaf6994ab9f3b9da191a589890cd0072ed74925e6495735cdc380f0bd6
+      swap org/springframework/security spring-security-core 7.1.2 7.1.3 3c04940e60549165b239536b4028c4d9631a30d4e04219f4030133f2dd950d53
+      swap org/springframework/security spring-security-crypto 7.1.2 7.1.3 94464a2d5f1cf2463f4a36d87a0b545e05c5d9beec00f77a400ed13f830e87d4
   - runs: |
       # install the noarch war under /usr/share/jenkins
       install -d "${{targets.destdir}}/usr/share/jenkins"
