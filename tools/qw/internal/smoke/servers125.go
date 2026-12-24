@@ -33,9 +33,15 @@ func init() {
 				t.Fatalf("git %v: %v\n%s", args, err, out)
 			}
 		}
-		// the repo is owned by the host user, not uid 1001: git refuses it without safe.directory
+		// the repo is owned by the host user, not uid 1001: git refuses it without safe.directory. Hugo hands git only the
+		// variables its security.exec.osEnv allows: GIT_CONFIG_* is not one of them, HOME is.
+		home := t.TempDir()
+		if err := os.WriteFile(filepath.Join(home, ".gitconfig"), []byte("[safe]\n\tdirectory = *\n"), 0o644); err != nil {
+			t.Fatalf("write .gitconfig: %v", err)
+		}
+		_ = os.Chmod(home, 0o755)
 		flags := []string{"--read-only", "--tmpfs", "/tmp:rw,mode=1777", "-v", dir + ":/w",
-			"-e", "GIT_CONFIG_COUNT=1", "-e", "GIT_CONFIG_KEY_0=safe.directory", "-e", "GIT_CONFIG_VALUE_0=*"}
+			"-v", home + ":/git-home:ro", "-e", "HOME=/git-home"}
 		if out, err := t.RunInputFlags(flags, "", "--source", "/w", "--destination", "/w/public", "--noBuildLock"); err != nil {
 			t.Fatalf("hugo build: %v\n%s", err, out)
 		}
