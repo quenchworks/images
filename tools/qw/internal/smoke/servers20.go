@@ -124,6 +124,11 @@ func init() {
 		if _, r := rpc("admin", "createTask", `{"title":"quench-smoke-task","project_id":`+string(pid)+`}`); r == nil {
 			t.Fatalf("createTask failed")
 		}
+		// the daily job is waiting for 08:00, and it runs
+		t.waitFor(20, time.Second, name, "the daily job is not running", func() bool {
+			return strings.Contains(t.Logs(name), "success: cron entered RUNNING state")
+		})
+		t.Docker("exec", name, "/bin/sh", "-c", "cd /var/www/app && php cli cronjob")
 		t.Docker("rm", "-f", name)
 		start()
 		_, tasks := rpc("admin", "getAllTasks", `{"project_id":`+string(pid)+`}`)
