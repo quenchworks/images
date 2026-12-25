@@ -315,7 +315,7 @@ spec:
 // finds it in a listing and the bucket in the service listing, and checks a wrong secret key is
 // refused, all with signed requests against base.
 func (t *T) s3RoundTrip(region, name, base, ak, sk, bucket string) {
-	payload := fmt.Sprintf("quenchworks-roundtrip-%d", time.Now().UnixNano())
+	payload := fmt.Sprintf("quenchworks-roundtrip-%d", time.Now().UnixNano()) + strings.Repeat(".", 8192) // not inlined in the metadata
 	t.waitFor(15, 2*time.Second, name, "S3 roundtrip failed", func() bool {
 		s3DoIn(region, "PUT", base+"/"+bucket, "", ak, sk) // may already exist
 		if c, _ := s3DoIn(region, "PUT", base+"/"+bucket+"/obj.txt", payload, ak, sk); c != 200 {
@@ -349,8 +349,11 @@ func init() {
 			return c == 200
 		})
 		// the filer/volume can lag the S3 gateway's first healthz: s3RoundTrip retries the bucket
-		t.s3RoundTrip("us-east-1", name, b, ak, sk, "gate")
+		// every bucket takes up to 7 volumes: the third one finds none left when the server allows only 10
+		for _, bucket := range []string{"gate", "second", "third", "fourth"} {
+			t.s3RoundTrip("us-east-1", name, b, ak, sk, bucket)
+		}
 		t.Logf("version: %s", t.Docker("exec", name, "/usr/bin/weed", "version"))
-		t.Logf("smoke test passed (nonroot user: %s, read-only rootfs, S3 bucket+object roundtrip OK)", u)
+		t.Logf("smoke test passed (nonroot user: %s, read-only rootfs, S3 object roundtrip OK in four buckets)", u)
 	})
 }
