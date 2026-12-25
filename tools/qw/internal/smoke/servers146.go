@@ -66,6 +66,9 @@ func init() {
 		if c, b := form("/notify/quench-smoke", url.Values{"title": {"Quench"}, "body": {"quench smoke two"}}); c != http.StatusOK || !delivered("quench smoke two") {
 			t.Fatalf("notify after a restart: %d %s", c, b)
 		}
+		if l := t.Logs(t.Name("again")); strings.Contains(l, "pruning did not complete") {
+			t.Fatalf("the daily prune fails:\n%s", l)
+		}
 		t.Logf("smoke test passed (apprise-api %s: read-only boot of upstream's runtime, config stored under a key, notification delivered to a JSON webhook, unknown key refused, config kept across a restart; user %s)", t.Want, u)
 	})
 }
