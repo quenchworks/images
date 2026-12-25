@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -83,6 +84,9 @@ func init() {
 		if got := leantimeLogin(base, email, pw); got == "" || strings.Contains(got, "/auth/login") {
 			t.Fatalf("admin sign-in failed: %q\n%s", got, t.Logs(name))
 		}
+		t.waitFor(130, time.Second, name, "the scheduler runs no job", func() bool { // it ticks on the full minute
+			return regexp.MustCompile(`Running \[.*DONE`).MatchString(t.Logs(name))
+		})
 		docker("rm", "-f", name)
 		// what a volume from an older release holds: a cached provider list that names a class this one does not have
 		t.Docker("run", "--rm", "-v", vol+":/var/lib/leantime", "--entrypoint", "/bin/sh", t.Image, "-c",
