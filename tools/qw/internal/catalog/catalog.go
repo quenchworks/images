@@ -144,7 +144,8 @@ func versionsOf(slug string) ([]lockVersion, error) {
 	for _, t := range keep {
 		vs = append(vs, lockVersion{Version: t, Digest: published[t].digest, Published: published[t].created})
 	}
-	sort.SliceStable(vs, func(i, j int) bool { return vs[i].Published > vs[j].Published })
+	// highest first, not last built first: a rebuild finishes in any order, and the site calls the first one the newest
+	sort.SliceStable(vs, func(i, j int) bool { return core.Vless(vs[j].Version, vs[i].Version) })
 	return vs, nil
 }
 
