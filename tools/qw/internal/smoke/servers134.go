@@ -79,6 +79,10 @@ func init() {
 		if got := snipeLogin(base, "admin", pw); got == "" || strings.HasSuffix(got, "/login") {
 			t.Fatalf("admin sign-in failed: %q\n%s", got, t.Logs(name))
 		}
+		t.waitFor(90, time.Second, name, "the scheduler does not run", func() bool { // says so when nothing is due, or DONE per job
+			l := t.Logs(name)
+			return strings.Contains(l, "No scheduled commands are ready to run") || strings.Contains(l, "DONE")
+		})
 		docker("rm", "-f", name)
 		start(t.Name("again"))
 		if got := snipeLogin(base, "admin", pw); got == "" || strings.HasSuffix(got, "/login") {
