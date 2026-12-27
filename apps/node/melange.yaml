@@ -13,12 +13,13 @@
 # fails on an entry it finds no stale copy of, and says so. (Third overlay; retired before in
 # d6f25352 and 5b87de1d.) glob RETIRED 2026-12-03: npm-12 12.2.3-r1 bundles glob 14.0.6 with path-scurry 3.0.0.
 # minimatch RETIRED 2026-12-07: npm-12 12.2.3-r5 bundles minimatch 11.0.10 (with its nested
-# @isaacs/nonrecursive-glob-match). postcss-selector-parser is back since 2026-12-23 (CVE-2026-144684).
+# @isaacs/nonrecursive-glob-match). postcss-selector-parser RETIRED 2026-12-27: npm-12 12.2.3-r6 bundles 7.1.8
+# (CVE-2026-144684). What is left is tar 7, with fixes that upstream released only in tar 8.
 package:
   name: quench-node-npm-fix
   version: __VER__
   epoch: 0
-  description: "a patched tar 7 and a fixed postcss-selector-parser over the copies bundled in Wolfi npm-12"
+  description: "a patched tar 7 over the copy bundled in Wolfi npm-12"
   copyright:
     - license: MIT AND ISC AND BlueOak-1.0.0
   dependencies:
@@ -46,39 +47,6 @@ pipeline:
       set -eu
       D="${{targets.destdir}}"
       NM="$D/usr/lib/node_modules/npm/node_modules"
-      mkdir -p "$D/var/lib/db/sbom"
-      # <package> <version> <sha256 of the registry tarball>. Each replaces the copy npm-12
-      # bundles, same major, so npm's own requires keep resolving.
-      #   postcss-selector-parser 7.1.8: CVE-2026-144684 on the bundled 7.1.6 (2026-12-23 scan)
-      FIXES="postcss-selector-parser 7.1.8 be2f20b744f4324c5b28d83cdc31d1ea3560e9202a14e9e50253d40380d309ff"
-      echo "$FIXES" | while read -r name ver sha; do
-        node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/pkg.tgz",Buffer.from(b)))' "https://registry.npmjs.org/$name/-/$name-$ver.tgz"
-        echo "$sha  /tmp/pkg.tgz" | sha256sum -c -
-        test -d "/usr/lib/node_modules/npm/node_modules/$name" || { echo "npm no longer bundles $name; drop it from FIXES"; exit 1; }
-        rm -rf /tmp/pkg && mkdir -p /tmp/pkg "$NM/$name"
-        tar -xzf /tmp/pkg.tgz -C /tmp/pkg
-        cp -a /tmp/pkg/package/. "$NM/$name/"
-        chmod -R a+rX,go-w "$NM/$name"
-        grep -q "\"version\": \"$ver\"" "$NM/$name/package.json"
-      done
-      src="$(ls /var/lib/db/sbom/npm-12-*.spdx.json)"
-      test "$(echo "$src" | wc -l)" = 1
-      FIXES="$FIXES" DESTDIR_="$D" SRC="$src" node -e '
-        const fs = require("fs"), path = require("path");
-        const want = Object.fromEntries(process.env.FIXES.trim().split("\n").map(l => l.trim().split(/\s+/).slice(0, 2)));
-        const doc = JSON.parse(fs.readFileSync(process.env.SRC, "utf8"));
-        const hit = {};
-        doc.packages = doc.packages.map(p => {
-          const v = want[p.name];
-          if (!v || p.versionInfo === v) return p;
-          hit[p.name] = (hit[p.name] || 0) + 1;
-          return JSON.parse(JSON.stringify(p).split(p.versionInfo).join(v));
-        });
-        for (const n of Object.keys(want))
-          if (!hit[n]) throw new Error("npm-12 SPDX lists no stale " + n + ": drop it from FIXES, or retire this package");
-        fs.writeFileSync(path.join(process.env.DESTDIR_, "var/lib/db/sbom", path.basename(process.env.SRC)), JSON.stringify(doc, null, 2) + "\n");
-        console.log("corrected " + JSON.stringify(hit) + " in " + path.basename(process.env.SRC));
-      '
       # tar: CVE-2026-140234 to 140252 (2026-12-01) are fixed in tar 8, a new API npm does not use, and,
       # untagged, on the 7.x code: isaacs/node-tar 2b84c67b is v7.5.24 plus 23b36812 (symlink containment),
       # f351e5b4 (parser framing) and 73b352e0 (small-archive limits), the last commit before the 8.0 rewrite
