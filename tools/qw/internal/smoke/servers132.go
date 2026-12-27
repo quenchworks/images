@@ -77,6 +77,11 @@ func init() {
 		if got := login(pw); strings.HasSuffix(got, "/login") || got == "" {
 			t.Fatalf("sign-in failed: %q\n%s", got, t.Logs(name))
 		}
+		// the daily job is waiting for 03:00, and it runs
+		t.waitFor(20, time.Second, name, "the daily job is not running", func() bool {
+			return strings.Contains(t.Logs(name), "success: cron entered RUNNING state")
+		})
+		t.Contains(t.Docker("exec", "-w", "/var/www/firefly-iii", name, "php", "artisan", "firefly-iii:cron"), "recurring", "the daily job's output")
 		docker("rm", "-f", name)
 		start(t.Name("again"))
 		if got := login(pw); strings.HasSuffix(got, "/login") || got == "" {
