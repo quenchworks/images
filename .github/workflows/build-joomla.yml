@@ -192,8 +192,13 @@ jobs:
       - name: Assemble the multi-arch index (tag = full version)
         id: merge
         run: |
-          docker buildx imagetools create -t "${GHCR_IMAGE}:${{ matrix.ver }}" \
-            "${GHCR_IMAGE}:${{ matrix.ver }}-amd64" "${GHCR_IMAGE}:${{ matrix.ver }}-arm64"
+          # GHCR sometimes answers "not found" for the tag that it just took; writing it again is harmless
+          for i in 1 2 3 4 5; do
+            docker buildx imagetools create -t "${GHCR_IMAGE}:${{ matrix.ver }}" \
+              "${GHCR_IMAGE}:${{ matrix.ver }}-amd64" "${GHCR_IMAGE}:${{ matrix.ver }}-arm64" && break
+            [ "$i" -lt 5 ] || exit 1
+            sleep $((i * 5))
+          done
           digest="$(docker buildx imagetools inspect "${GHCR_IMAGE}:${{ matrix.ver }}" --format '{{.Manifest.Digest}}')"
           echo "digest=${digest}" >> "$GITHUB_OUTPUT"
           echo "published ${GHCR_IMAGE}:${{ matrix.ver }}@${digest}"
