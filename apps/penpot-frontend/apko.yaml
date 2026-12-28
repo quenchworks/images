@@ -1,0 +1,53 @@
+# Penpot frontend runtime: penpot-frontend-entrypoint prepares /tmp/penpot, then runs upstream's entrypoint, which writes
+# config.js and the nginx configuration from the environment (PENPOT_FLAGS, PENPOT_PUBLIC_URI, PENPOT_BACKEND_URI, ...).
+# The exporter and the admin console are not in this image. Nonroot uid 1001, port 8080; the only writable path is /tmp.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - bash                      # upstream entrypoint
+    - gettext-envsubst          # fills the nginx templates
+    - nginx
+    - quench-penpot-frontend@local
+
+accounts:
+  groups:
+    - groupname: penpot
+      gid: 1001
+  users:
+    - username: penpot
+      uid: 1001
+      gid: 1001
+      homedir: /tmp
+  run-as: 1001
+
+entrypoint:
+  command: /usr/bin/penpot-frontend-entrypoint
+
+work-dir: /usr/share/penpot/www
+
+paths:
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-penpot-frontend"
+  org.opencontainers.image.licenses: "MPL-2.0"
+  org.opencontainers.image.version: "__VER__"

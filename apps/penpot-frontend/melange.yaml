@@ -1,0 +1,170 @@
+package:
+  name: quench-penpot-frontend
+  version: "__VER__"
+  epoch: 0
+  description: Penpot web app (static bundle), built from source
+  copyright:
+    - license: MPL-2.0
+  dependencies:
+    runtime:
+      - nginx
+      - busybox
+      - bash
+      - gettext-envsubst
+  options:
+    no-depends: true
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - bash
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cmake
+      - curl
+      - git
+      - jq
+      - nodejs-24
+      - openjdk-27
+      - openjdk-27-default-jdk
+      - pnpm
+      - python-3.13
+      - rsync
+      - xz
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/penpot/penpot/archive/refs/tags/__VER__.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: Toolchain (build only)
+    runs: |
+      set -eu
+      # Clojure CLI; its install.sh is Homebrew's (Ruby), so install by hand
+      curl -fsSL --retry 5 -o ct.tgz https://github.com/clojure/brew-install/releases/download/1.12.8.1686/clojure-tools-1.12.8.1686.tar.gz
+      echo "0615476c9e4f36212169653b7023a9a9703133c32c98d386b187bfb0c8f8d059  ct.tgz" | sha256sum -c
+      mkdir -p ct && tar -xzf ct.tgz -C ct --strip-components=1
+      P=/home/build/clojure; mkdir -p $P/libexec $P/bin
+      cp ct/deps.edn ct/example-deps.edn ct/tools.edn $P/ && cp ct/*.jar $P/libexec/
+      sed "s|PREFIX|$P|g" ct/clojure > $P/bin/clojure && chmod +x $P/bin/clojure
+      # Rust 1.99 with the emscripten target, through upstream's pinned rustup-init
+      case "$(uname -m)" in
+        x86_64)  ra=x86_64-unknown-linux-gnu;  rs=20a06e644b0d9bd2fbdbfd52d42540bdde820ea7df86e92e533c073da0cdd43c ;;
+        aarch64) ra=aarch64-unknown-linux-gnu; rs=e3853c5a252fca15252d07cb23a1bdd9377a8c6f3efa01531109281ae47f841c ;;
+      esac
+      curl -fsSL --retry 5 -o rustup-init "https://static.rust-lang.org/rustup/archive/1.28.2/$ra/rustup-init"
+      echo "$rs  rustup-init" | sha256sum -c
+      chmod +x rustup-init
+      RUSTUP_HOME=/home/build/rustup CARGO_HOME=/home/build/cargo ./rustup-init -y --no-modify-path --profile minimal --default-toolchain 1.99.0 --default-host "$ra"
+      RUSTUP_HOME=/home/build/rustup /home/build/cargo/bin/rustup target add wasm32-unknown-emscripten
+      # emsdk 4.0.6 (tag commit pinned); render-wasm/build sources /opt/emsdk/emsdk_env.sh
+      git clone -q https://github.com/emscripten-core/emsdk.git /opt/emsdk
+      git -C /opt/emsdk checkout -q 24fc909c0da13ef641d5ae75e89b5a97f25e37aa
+      # emsdk's own downloader has no timeout (a 300 MB fetch hung 274 KB short); it reuses a file already
+      # in downloads/, so fetch the 4.0.6 binaries here with a stall limit and a pinned hash.
+      eh=14767574a5c37ff9526a253a65ddbe0811cb3667
+      case "$(uname -m)" in
+        x86_64)  es="";       esum=27fc220a9ad98d323cad73531ff563e9838c9e1205f51ee2a5632bb4266a35d2 ;;
+        aarch64) es="-arm64"; esum=2d03f8eb3f81dd94821658eefbb442a92b0b7601f4cfb08590590fd7bc467ef8 ;;
+      esac
+      mkdir -p /opt/emsdk/downloads
+      ef="/opt/emsdk/downloads/$eh-wasm-binaries$es.tar.xz"
+      curl -fsSL --retry 5 --retry-all-errors --speed-limit 100000 --speed-time 60 -o "$ef" \
+        "https://storage.googleapis.com/webassembly/emscripten-releases-builds/linux/$eh/wasm-binaries$es.tar.xz"
+      echo "$esum  $ef" | sha256sum -c
+      /opt/emsdk/emsdk install 4.0.6 && /opt/emsdk/emsdk activate 4.0.6
+
+  - name: Build the web app
+    runs: |
+      set -eux
+      export HOME=/home/build PATH=/home/build/clojure/bin:/home/build/cargo/bin:$PATH
+      export RUSTUP_HOME=/home/build/rustup CARGO_HOME=/home/build/cargo CARGO_BUILD_JOBS=4
+      cd frontend
+      # css-what 8.0.0 ends up in js/libs.js through the plugins runtime (plugins/ workspace), and the
+      # frontend workspace has its own copy (GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4, GHSA-9j36-46c5-8qff).
+      # pnpm 12 reads overrides from pnpm-workspace.yaml only; add ours to each upstream section.
+      # @penpot/svgo (a git dependency) ships a prebuilt dist/svgo.mjs with css-what 8.0.0 inside, which
+      # no override reaches. Rebuild it from the commit the lockfile pins, with css-what 8.1.0, and use that.
+      mkdir -p /home/build/svgo
+      curl -fsSL --retry 5 -o svgo.tgz https://codeload.github.com/penpot/svgo/tar.gz/65b3a645df9edbe3c00acf4267dd06c2ca736021
+      echo "7234dd5b8be4656691843a3f58a3176e287d6de2cff8a2e54498b64a74260cad  svgo.tgz" | sha256sum -c
+      tar -xzf svgo.tgz -C /home/build/svgo --strip-components=1 && rm svgo.tgz
+      (cd /home/build/svgo && printf '\noverrides:\n  css-what@>=8.0.0 <8.1.0: ^8.1.0\n' >> pnpm-workspace.yaml \
+        && pnpm install --no-frozen-lockfile && pnpm run build)
+      grep -q 'css-what@8\.1\.' /home/build/svgo/dist/svgo.mjs
+      if grep -q 'css-what@8\.0\.' /home/build/svgo/dist/svgo.mjs; then echo "svgo still bundles css-what 8.0.x"; exit 1; fi
+      jq '.devDependencies["@penpot/svgo"] = "file:/home/build/svgo"' package.json > p.json && mv p.json package.json
+      for w in pnpm-workspace.yaml ../plugins/pnpm-workspace.yaml; do
+        grep -q '^overrides:$' "$w" || printf '\noverrides:\n' >> "$w"
+        sed -i 's/^overrides:$/overrides:\n  css-what@>=8.0.0 <8.1.0: ^8.1.0/' "$w"
+        grep -q '^  css-what@>=8.0.0 <8.1.0: \^8.1.0$' "$w"
+        # the build's installs are frozen and never re-resolve, so re-lock here
+        (cd "$(dirname "$w")" && pnpm install --lockfile-only --ignore-scripts --no-frozen-lockfile)
+        if grep -q 'css-what@8\.0\.' "$(dirname "$w")/pnpm-lock.yaml"; then echo "css-what 8.0.x still locked in $w"; exit 1; fi
+      done
+      ./scripts/build "__VER__"
+      v="$(grep -oE 'css-what@[0-9]+\.[0-9]+\.[0-9]+' target/dist/js/libs.js | sort -u)"
+      echo "bundled: $v"
+      [ -n "$v" ] && ! echo "$v" | grep -qE 'css-what@([0-7]\.|8\.0\.)' || { echo "css-what below 8.1.0 in the bundle"; exit 1; }
+      test -s target/dist/js/render-wasm.wasm
+      d="${{targets.destdir}}/usr/share/penpot/www"
+      install -d "$d"
+      cp -a target/dist/. "$d/"
+      rm -rf "$d/wasm-playground"
+
+  # upstream's nginx files and start script from the same source, with every path that is written at start moved to
+  # /tmp/penpot: the root filesystem is read-only
+  - name: Runtime config
+    runs: |
+      set -eu
+      src=docker/images/files out="${{targets.destdir}}" www=/usr/share/penpot/www
+      install -d "$out/etc/penpot" "$out/usr/bin"
+      for f in nginx.conf.template nginx-external-locations.conf nginx-security-headers.conf.template nginx-resolvers.conf.template \
+               nginx-admin-console-locations.conf.template nginx-mcp-locations.conf.template nginx-mime.types config.js; do
+        sed -e "s|/var/www/app|$www|g" -e 's|/etc/nginx/overrides|/tmp/penpot/overrides|g' -e 's|/etc/nginx/mime.types|/etc/penpot/nginx-mime.types|g' \
+            -e 's|/etc/nginx/nginx-security-headers.conf|/tmp/penpot/nginx-security-headers.conf|g' "$src/$f" > "$out/etc/penpot/$f"
+      done
+      # config.js is written at start, so it is not in the web root
+      sed -i 's|location = /js/config.js {|&\n                alias /tmp/penpot/config.js;|' "$out/etc/penpot/nginx.conf.template"
+      grep -q 'alias /tmp/penpot/config.js' "$out/etc/penpot/nginx.conf.template"
+      sed -e 's|/etc/nginx/overrides|/tmp/penpot/overrides|g' -e "s|/var/www/app/js/config.js|/tmp/penpot/config.js|g" \
+          -e 's|/etc/nginx/csp-script-hashes.txt|/etc/penpot/csp-script-hashes.txt|g' \
+          -e 's|/etc/nginx/nginx.conf|/tmp/penpot/nginx.conf|g' -e 's|/etc/nginx/nginx-security-headers.conf|/tmp/penpot/nginx-security-headers.conf|g' \
+          -e 's|/tmp/nginx.conf.template|/etc/penpot/nginx.conf.template|g' -e 's|/tmp/resolvers.conf.template|/etc/penpot/nginx-resolvers.conf.template|g' \
+          -e 's|/tmp/\(nginx-[a-z-]*\.conf\.template\)|/etc/penpot/\1|g' "$src/nginx-entrypoint.sh" > "$out/etc/penpot/entrypoint.sh"
+      if grep -nE '^[^#]*(/etc/nginx|/var/www)' "$out"/etc/penpot/*; then echo "a path of upstream's image is left"; exit 1; fi
+      cat > "$out/usr/bin/penpot-frontend-entrypoint" <<'SH'
+      #!/bin/sh
+      # Prepares /tmp/penpot, then runs upstream's entrypoint (/etc/penpot/entrypoint.sh) and nginx.
+      set -eu
+      o=/tmp/penpot/overrides
+      mkdir -p $o/main.d $o/http.d $o/server.d $o/assets.d $o/location.d /tmp/cache
+      cp /etc/penpot/config.js /tmp/penpot/config.js
+      cp /etc/penpot/nginx-external-locations.conf $o/location.d/external-locations.conf
+      # nginx does not start when a host in its configuration has no address. The exporter and the admin console are not part of
+      # this image: without an address for them, export answers 502 and the console is off.
+      export PENPOT_EXPORTER_URI="${PENPOT_EXPORTER_URI:-http://127.0.0.1:6061}"
+      [ -n "${PENPOT_ADMIN_CONSOLE_URI:-}" ] || export PENPOT_FLAGS="${PENPOT_FLAGS:-} disable-admin-console"
+      exec /bin/bash /etc/penpot/entrypoint.sh /usr/bin/nginx -e /dev/stderr -c /tmp/penpot/nginx.conf -g "daemon off;"
+      SH
+      chmod 0755 "$out/usr/bin/penpot-frontend-entrypoint"
+      # the hashes of the inline scripts are for nginx, not for the browser
+      mv "$out$www/csp-script-hashes.txt" "$out/etc/penpot/csp-script-hashes.txt"
+
+test:
+  environment:
+    contents:
+      packages:
+        - busybox
+  pipeline:
+    - runs: |
+        test -s /usr/share/penpot/www/index.html
+        test -s /usr/share/penpot/www/js/render-wasm.wasm
+        grep -q '^//var penpotFlags' /etc/penpot/config.js
