@@ -70,6 +70,10 @@ func init() {
 		if c, body := me(tok); c != http.StatusOK || !strings.Contains(body, email) {
 			t.Fatalf("/api/me with the token: %d %q", c, body)
 		}
+		t.waitFor(90, time.Second, name, "the scheduler does not run", func() bool { // says so when nothing is due, or DONE per job
+			l := t.Logs(name)
+			return strings.Contains(l, "No scheduled commands are ready to run") || strings.Contains(l, "DONE")
+		})
 		docker("rm", "-f", name)
 		start(t.Name("again"))
 		if c, tok := koelLogin(base, email, pw); c != http.StatusOK || tok == "" {
