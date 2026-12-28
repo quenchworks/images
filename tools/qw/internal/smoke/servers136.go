@@ -76,6 +76,10 @@ func init() {
 		if c, out := lycheeSession(base, "admin", pw); c != http.StatusNoContent {
 			t.Fatalf("admin sign-in: %d %q\n%s", c, out, t.Logs(name))
 		}
+		t.waitFor(90, time.Second, name, "the scheduler does not run", func() bool { // says so when nothing is due, or DONE per job
+			l := t.Logs(name)
+			return strings.Contains(l, "No scheduled commands are ready to run") || strings.Contains(l, "DONE")
+		})
 		docker("rm", "-f", name)
 		start(t.Name("again"))
 		if c, out := lycheeSession(base, "admin", pw); c != http.StatusNoContent {
