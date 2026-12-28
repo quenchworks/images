@@ -164,6 +164,9 @@ pipeline:
       # falls back to `git clone git@github.com:...`, and the build has no ssh
       git config --global url."https://github.com/".insteadOf "git@github.com:"
       composer install --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader
+      # composer.json says to resolve for PHP 8.2; the image runs 8.5. robrichards/xmlseclibs (SAML) is fixed only in
+      # 5.0.3, which needs PHP 8.3. Not 8.5: two development packages in the lock stop at 8.3 and 8.4
+      composer config platform.php 8.3.0
       # the ranges allow every fixed release (laravel/framework ^12.69, symfony/yaml ^7.2, lightsaml ^4.0 through
       # socialiteproviders/saml2, jmespath ^2.8 through the aws sdk); -W moves the symfony http stack they pull in
       composer update --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies \
@@ -179,7 +182,7 @@ pipeline:
         exit($bad);'
       composer dump-autoload --no-dev --optimize --no-scripts
       for want in laravel/framework=12.71.0 phpseclib/phpseclib=3.0.58 symfony/http-foundation=7.4.22 symfony/http-kernel=7.4.23 \
-                  symfony/yaml=7.4.18 litesaml/lightsaml=4.7.1 mtdowling/jmespath.php=2.9.1 symfony/filesystem=7.4.23; do
+                  symfony/yaml=7.4.18 litesaml/lightsaml=4.7.1 robrichards/xmlseclibs=5.0.3 mtdowling/jmespath.php=2.9.1 symfony/filesystem=7.4.23; do
         p=${want%=*} min=${want#*=}
         have=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' composer.lock | sed 's/^v//')
         [ "$(printf '%s\n%s\n' "$min" "$have" | sort -V | head -1)" = "$min" ] || { echo "FATAL: $p $have below $min"; exit 1; }
