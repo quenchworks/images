@@ -38,7 +38,13 @@ pipeline:
       # link Wolfi's OpenSSL instead of the vendored copy
       sed -i '/^\[dependencies.openssl\]$/,/^$/{/^features = \["vendored"\]$/d}' Cargo.toml
       ! grep -q '"vendored"' Cargo.toml || { echo "FATAL: vendored openssl still enabled"; exit 1; }
+      sed -i 's/^zip = { version = "2\.4\.2"/zip = { version = "9.0.5"/' Cargo.toml
+      grep -q '^zip = { version = "9.0.5"' Cargo.toml || { echo "FATAL: zip was not raised"; exit 1; }
       cargo update
+      # evidence for vex.openvex.json: cookie is built without its private jar, which would add aes-gcm to its dependencies
+      sed -n '/^name = "cookie"$/,/^$/p' Cargo.lock > cookie.lock
+      grep -q '"percent-encoding"' cookie.lock || { echo "FATAL: no cookie entry in Cargo.lock"; exit 1; }
+      if grep -q 'aes-gcm' cookie.lock; then echo "FATAL: cookie's private jar is on, the VEX statement is wrong"; exit 1; fi
       cargo auditable build --release --locked
       install -Dm755 target/release/microbin "${{targets.destdir}}/usr/bin/microbin"
       readelf -S "${{targets.destdir}}/usr/bin/microbin" | grep -q '\.dep-v0'

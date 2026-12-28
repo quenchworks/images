@@ -1,6 +1,7 @@
 package smoke
 
 import (
+	"archive/zip"
 	"bytes"
 	"io"
 	"mime/multipart"
@@ -8,11 +9,17 @@ import (
 	"strings"
 )
 
-// microbinPost sends a multipart form without following redirects and returns the status and Location.
+// microbinPost sends a multipart form without following redirects and returns the status and Location. A field named
+// file:<name> uploads a file.
 func microbinPost(url string, fields [][2]string) (int, string) {
 	var b bytes.Buffer
 	w := multipart.NewWriter(&b)
 	for _, f := range fields {
+		if name, ok := strings.CutPrefix(f[0], "file:"); ok {
+			p, _ := w.CreateFormFile("file", name)
+			_, _ = p.Write([]byte(f[1]))
+			continue
+		}
 		_ = w.WriteField(f[0], f[1])
 	}
 	_ = w.Close()
@@ -62,6 +69,23 @@ func init() {
 		if got := raw(slug); !strings.Contains(got, text) {
 			t.Fatalf("raw paste %s: %q", slug, got)
 		}
+		// the recipe swaps the library that writes this zip
+		_, loc = microbinPost(base+"/upload", [][2]string{{"expiration", "24hour"}, {"burn_after", "0"}, {"syntax_highlight", "none"}, {"privacy", "public"}, {"content", ""}, {"file:one.txt", text}, {"file:two.txt", "second"}})
+		_, zb := Get(base + "/archive/" + loc[strings.LastIndex(loc, "/")+1:])
+		z, err := zip.NewReader(strings.NewReader(zb), int64(len(zb)))
+		if err != nil || len(z.File) != 2 {
+			t.Fatalf("archive of two files at %q: %v %.200q", loc, err, zb)
+		}
+		for _, f := range z.File {
+			r, err := f.Open()
+			if err != nil {
+				t.Fatalf("archive: %s: %v", f.Name, err)
+			}
+			b, err := io.ReadAll(r) // checks the CRC too
+			if want := map[string]string{"one.txt": text, "two.txt": "second"}[f.Name]; err != nil || string(b) != want {
+				t.Fatalf("archive: %s: %v %q, want %q", f.Name, err, b, want)
+			}
+		}
 		if code, loc := microbinPost(base+"/admin", [][2]string{{"username", "admin"}, {"password", "wrong-password-1"}}); code != http.StatusFound || !strings.Contains(loc, "incorrect") {
 			t.Fatalf("a wrong admin password got %d %q, want a redirect to incorrect", code, loc)
 		}
@@ -73,6 +97,6 @@ func init() {
 		if got := raw(slug); !strings.Contains(got, text) {
 			t.Fatalf("raw paste %s after a restart: %q", slug, got)
 		}
-		t.Logf("smoke test passed (microbin %s: read-only boot, paste uploaded and read back raw, wrong admin password refused, admin page opens, paste kept across a restart; user %s)", t.Want, u)
+		t.Logf("smoke test passed (microbin %s: read-only boot, paste uploaded and read back raw, two files downloaded as a zip, wrong admin password refused, admin page opens, paste kept across a restart; user %s)", t.Want, u)
 	})
 }
