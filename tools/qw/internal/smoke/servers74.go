@@ -50,7 +50,14 @@ func init() {
 				t.Fatalf("runtime tool %s missing", b)
 			}
 		}
-		t.Logf("smoke test passed (nextcloud %s: read-only rootfs, status.php, front controller, occ, extensions; user %s)", t.Want, u)
+		// once installed, the background jobs run without a visitor
+		t.Docker("exec", "-w", "/var/www/html", name, "php", "occ", "maintenance:install", "--admin-user", "admin", "--admin-pass", "Smoke-Nc-2026!", "--no-interaction")
+		t.waitFor(180, time.Second, name, "no background job ran", func() bool {
+			out, _ := docker("exec", "-w", "/var/www/html", name, "php", "occ", "config:app:get", "core", "lastcron")
+			mode, _ := docker("exec", "-w", "/var/www/html", name, "php", "occ", "config:app:get", "core", "backgroundjobs_mode")
+			return strings.TrimSpace(out) != "" && strings.TrimSpace(mode) == "cron"
+		})
+		t.Logf("smoke test passed (nextcloud %s: read-only rootfs, status.php, front controller, occ, extensions, background jobs run by cron.php; user %s)", t.Want, u)
 	})
 
 	// Kafka traffic through the proxy: a read-only boot answers /livez and serves metrics, then a
