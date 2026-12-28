@@ -97,24 +97,27 @@ func init() {
 			t.Fatalf("API token: %d\n%s", c, t.Logs(name))
 		}
 		auth := map[string]string{"Authorization": "Token " + tok}
-		var body bytes.Buffer
-		mw := multipart.NewWriter(&body)
-		fw, _ := mw.CreateFormFile("document", "smoke.pdf")
-		fw.Write(minimalPDF("Quench " + word + " document"))
-		mw.WriteField("title", "Quench smoke")
-		mw.Close()
-		req, _ := http.NewRequest("POST", base+"/api/documents/post_document/", &body)
-		req.Header.Set("Content-Type", mw.FormDataContentType())
-		req.Header.Set("Authorization", "Token "+tok)
-		r, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatalf("post_document: %v", err)
+		post := func(file, title string, content []byte) {
+			var body bytes.Buffer
+			mw := multipart.NewWriter(&body)
+			fw, _ := mw.CreateFormFile("document", file)
+			fw.Write(content)
+			mw.WriteField("title", title)
+			mw.Close()
+			req, _ := http.NewRequest("POST", base+"/api/documents/post_document/", &body)
+			req.Header.Set("Content-Type", mw.FormDataContentType())
+			req.Header.Set("Authorization", "Token "+tok)
+			r, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatalf("post_document %s: %v", file, err)
+			}
+			pb, _ := io.ReadAll(r.Body)
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("post_document %s: %d %s", file, r.StatusCode, pb)
+			}
 		}
-		pb, _ := io.ReadAll(r.Body)
-		r.Body.Close()
-		if r.StatusCode != http.StatusOK {
-			t.Fatalf("post_document: %d %s", r.StatusCode, pb)
-		}
+		post("smoke.pdf", "Quench smoke", minimalPDF("Quench "+word+" document"))
 		// consumed: the document exists and its extracted content holds the word
 		consumed := func() (bool, string) {
 			last := ""
@@ -151,6 +154,17 @@ func init() {
 			return true
 		}
 		found()
+		// a text file: its preview is drawn with a font of the image
+		post("smoke.txt", "Quench text", []byte("Invoice for one lighthouse\n"))
+		for i := 0; ; i++ {
+			if c, b := DoH("GET", base+"/api/documents/", "", auth); c == http.StatusOK && strings.Contains(b, "lighthouse") {
+				break
+			}
+			if i == 60 {
+				t.Fatalf("the worker did not import the text file:\n%s", t.Logs(worker))
+			}
+			time.Sleep(2 * time.Second)
+		}
 		if c, tok := token("wrong-password-1"); c == http.StatusOK || tok != "" {
 			t.Fatalf("a wrong password got a token (%d)", c)
 		}
