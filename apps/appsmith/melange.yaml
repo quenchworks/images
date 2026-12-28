@@ -23,9 +23,11 @@ environment:
     repositories:
       - https://packages.wolfi.dev/os
     packages:
+      - bash # upstream's git tests run its git.sh
       - busybox
       - ca-certificates-bundle
       - curl
+      - git
       - go-1.27
       - maven-3.9
       - nodejs-26
@@ -43,7 +45,8 @@ pipeline:
     runs: |
       set -eu
       export JAVA_HOME=/usr/lib/jvm/java-25-openjdk PATH="/usr/lib/jvm/java-25-openjdk/bin:$PATH"
-      export MAVEN_OPTS="-Xmx3g"
+      # a silent connection otherwise holds the build for 30 minutes
+      export MAVEN_OPTS="-Xmx3g -Daether.connector.requestTimeout=60000"
       cd app/server
       # Maven Central rate-limits CI runners; Google's mirror serves the same artifacts
       mkdir -p /tmp/m2
@@ -83,15 +86,32 @@ pipeline:
           s, n = re.subn(r"(<artifactId>graphql-java</artifactId>\s*<version>)21\.5(</version>)", r"\g<1>26.2\2", s)
           assert n == 1, p
           open(p, "w").write(s)
-      # sshj 0.35.0 brings bcpkix-jdk15on 1.70 (a dead line); the jdk18on build matches bcprov 1.85
+      # sshj 0.35.0 brings net.i2p.crypto:eddsa (CVE-2020-36843, no fixed release) and bcpkix-jdk15on 1.70 (a dead
+      # line). sshj dropped eddsa in 0.39 and closed CVE-2023-48795 (Terrapin) in 0.38
       p = "appsmith-interfaces/pom.xml"
       s = open(p).read()
-      ex = "<exclusion><groupId>org.bouncycastle</groupId><artifactId>bcpkix-jdk15on</artifactId></exclusion>"
-      s, n = re.subn(r"(<artifactId>sshj</artifactId>\s*<version>[^<]+</version>\s*<exclusions>)", r"\1" + ex, s)
+      s, n = re.subn(r"(<artifactId>sshj</artifactId>\s*<version>)0\.35\.0(</version>)", r"\g<1>0.41.2\2", s)
+      assert n == 1
+      # jgit 6 brings eddsa too, for git over SSH; 7.4 and newer do not
+      s, n = re.subn(r"(<artifactId>org\.eclipse\.jgit</artifactId>\s*<version>)6\.[^<]+", r"\g<1>7.8.1.202611041320-r", s)
       assert n == 1
       s, n = re.subn(r"(<artifactId>bcprov-jdk18on</artifactId>\s*<version>([^<]+)</version>\s*<scope>compile</scope>\s*</dependency>)",
           r"\1<dependency><groupId>org.bouncycastle</groupId><artifactId>bcpkix-jdk18on</artifactId><version>\2</version></dependency>", s)
       assert n == 1
+      open(p, "w").write(s)
+      p = "appsmith-git/pom.xml"
+      s = open(p).read()
+      s, n = re.subn(r"(<artifactId>org\.eclipse\.jgit\.ssh\.apache</artifactId>\s*<version>)6\.[^<]+", r"\g<1>7.8.1.202611041320-r", s)
+      assert n == 1
+      open(p, "w").write(s)
+      # upstream reads OpenSSH keys (the format of ssh-keygen) with the class for PEM keys, so a database tunnel
+      # refused every one of them
+      p = "appsmith-interfaces/src/main/java/com/appsmith/external/helpers/SSHUtils.java"
+      s = open(p).read()
+      for a, b in [("import net.schmizz.sshj.userauth.keyprovider.OpenSSHKeyFile;", "import com.hierynomus.sshj.userauth.keyprovider.OpenSSHKeyV1KeyFile;"),
+                   ("OpenSSHKeyFile openSSHKeyFile = new OpenSSHKeyFile()", "OpenSSHKeyV1KeyFile openSSHKeyFile = new OpenSSHKeyV1KeyFile()")]:
+          assert s.count(a) == 1, a
+          s = s.replace(a, b)
       open(p, "w").write(s)
       PY
       node scripts/check-field-constants.mjs
@@ -99,9 +119,14 @@ pipeline:
       # No "v": Trivy orders v2.7.3 below 1.99.
       mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo versions:set \
         -DnewVersion=__VER__ -DgenerateBackupPoms=false -DprocessAllModules=true
-      mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo package -DskipTests \
-        -Dspotless.check.skip -Dspotless.apply.skip \
+      set -- -Dspotless.check.skip -Dspotless.apply.skip \
         -Djackson-bom.version=2.18.11 -Dlog4j2.version=2.25.5 -Dhttpclient5.version=5.6.4
+      # once more after a lost download: the repository keeps what arrived
+      mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo package -DskipTests "$@" ||
+        mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo package -DskipTests "$@"
+      # upstream's own tests of the SSH tunnel and of git, against the newer sshj and jgit
+      mvn -B -s /tmp/m2/settings.xml -Dmaven.repo.local=/tmp/m2/repo test -pl appsmith-interfaces,appsmith-git -am \
+        -Dtest='SSHUtilsTest,Bitbucket*Test,FSGitHandler*Test' -Dsurefire.failIfNoSpecifiedTests=false "$@"
       d="${{targets.destdir}}/opt/appsmith/server/mongo"
       mkdir -p "$d/plugins"
       cp appsmith-server/target/server-*.jar "$d/server.jar"
@@ -117,6 +142,15 @@ pipeline:
         cp "$j" "$d/plugins/"
       done
       ls "$d/plugins" | grep -qi postgres
+      python3 -c '
+      import glob, sys, zipfile
+      jars = glob.glob(sys.argv[1] + "/**/*.jar", recursive=True)
+      names = [(j, n) for j in jars for n in zipfile.ZipFile(j).namelist()]
+      for lib in ("sshj-0.41.2", "org.eclipse.jgit.ssh.apache-7.8.1"):
+          assert any(lib in n for _, n in names), lib + " is not in the server"
+      old = [x for x in names if "net/i2p/crypto/eddsa" in x[1] or "/eddsa-" in x[1]]
+      assert not old, f"eddsa is back: {old[:3]}"
+      ' "$d"
 
   - name: RTS
     runs: |
