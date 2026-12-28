@@ -25,6 +25,7 @@ environment:
       - build-base
       - busybox
       - ca-certificates-bundle
+      - gettext            # msgfmt for the translations
       - postgresql-17-dev  # libpq for psycopg-c
       - python-3.13
       - python-3.13-dev
@@ -46,21 +47,15 @@ pipeline:
       # psycopg's C implementation against Wolfi's libpq, in place of the binary wheel (which bundles libpq and OpenSSL)
       uv pip uninstall --python $P psycopg-binary
       uv pip install --python $P --no-binary psycopg-c "psycopg-c==$($P -c 'import importlib.metadata as m; print(m.version("psycopg"))')"
-      # fixed releases over upstream's lock. Upstream's dev branch (2026-12-08) already moved Django 5.2.17, oauthlib 4,
-      # sqlparse 0.6, PyJWT 2.15 and urllib3 2.8. Pillow 13 and soupsieve 4 are new majors: Yamtrack imports neither
-      # (Pillow comes in through apprise, soupsieve through beautifulsoup4's select API).
-      set -- django==5.2.20 oauthlib==4.0.1 sqlparse==0.6.1 pyjwt==2.15.0 urllib3==2.8.0 certifi==2026.10.18 \
-        dnspython==2.9.2 aiohttp==3.14.4 multidict==6.9.1 pillow==13.0.0 soupsieve==4.1
-      uv pip install --python $P "$@"
-      for pv in "$@"; do
-        test "$($P -c "import importlib.metadata as m; print(m.version('${pv%%==*}'))")" = "${pv#*==}" || { echo "${pv%%==*} did not reach ${pv#*==}"; exit 1; }
-      done
       uv pip check --python $P
       $P -c "import django, psycopg; assert psycopg.pq.__impl__ == 'c', psycopg.pq.__impl__; print('django', django.get_version())"
       test -x .venv/bin/gunicorn && test -x .venv/bin/celery && test -x .venv/bin/supervisord
       # collectstatic at build time, as upstream's Dockerfile does (settings create src/db on import)
-      (cd src && ../.venv/bin/python manage.py collectstatic --noinput >/dev/null && rm -rf db)
+      (cd src && ../.venv/bin/python manage.py collectstatic --noinput >/dev/null && ../.venv/bin/python manage.py compilemessages && rm -rf db)
       test -d src/staticfiles
+      test -s src/locale/de_DE/LC_MESSAGES/django.mo
+      # nginx (below) sends requests to this port
+      grep -q '^bind = "localhost:23847"' src/config/gunicorn.py
 
   - name: Install
     runs: |
@@ -106,7 +101,7 @@ pipeline:
               add_header X-Content-Type-Options "nosniff" always;
               add_header Referrer-Policy "no-referrer-when-downgrade" always;
               location / {
-                  proxy_pass http://127.0.0.1:8001;
+                  proxy_pass http://127.0.0.1:23847;
                   proxy_set_header Host $http_host;
                   proxy_set_header X-Real-IP $remote_addr;
                   proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
