@@ -1,0 +1,107 @@
+# Libredesk from the release tag the way upstream's `make build` does it: pnpm builds the agent app, the chat widget and its
+# loader, go builds ./cmd (CGO off), stuffbin appends the static assets.
+package:
+  name: quench-libredesk
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Libredesk customer support desk, built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - git
+      - ca-certificates-bundle
+      - go-1.27
+      # build-only UI toolchain: pnpm (from npm, the version upstream names) + vite
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/abhinavxd/libredesk/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build the agent app, the chat widget and its loader
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" CI=true CYPRESS_INSTALL_BINARY=0 VITE_APP_VERSION="v${{package.version}}"
+      p="$(mktemp -d)"; npm install -g --prefix "$p" "$(node -p 'require("./frontend/package.json").packageManager.split("+")[0]')"
+      export PATH="$p/bin:$PATH"
+      cd frontend
+      # Libraries that end up in the browser's scripts, where scanners cannot read versions (2026-12-29). vue-i18n 9 has no
+      # fix for its cross-site scripting CVEs; the app uses only the composition API, which 11 keeps.
+      pnpm update --prod vue-i18n@^11.4.22 axios@^1.22.0
+      # typography pins 6.0.10; build tool only, moved within its major
+      printf '\noverrides:\n  "postcss-selector-parser@6": 6.1.6\n' >> pnpm-workspace.yaml
+      pnpm install --no-frozen-lockfile
+      node -e '
+        const at = (v, min) => { const a = v.split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; };
+        for (const [k, min] of [["vue-i18n", "11.4.22"], ["axios", "1.22.0"]]) {
+          const v = JSON.parse(require("fs").readFileSync("node_modules/" + k + "/package.json")).version;
+          if (!at(v, min)) { console.error(k, v, "is below", min); process.exit(1); }
+          console.log(k, v);
+        }'
+      # Node's own localStorage has no store here and hides the one of the tests' browser
+      NODE_OPTIONS=--no-experimental-webstorage pnpm test:run
+      pnpm build:main && pnpm build:widget && pnpm build:widget-loader
+      test -f dist/main/index.html && test -f dist/widget/index.html && test -s ../static/widget.min.js
+
+  - name: Build and pack the binary (static, CGO off)
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # floors, raised only when below (a bare go get downgrades once upstream passes it)
+      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 golang.org/x/sys@v0.50.0 golang.org/x/image@v0.47.0 github.com/klauspost/compress@v1.20.2 github.com/go-jose/go-jose/v4@v4.1.9"
+      need=""
+      for f in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${f%@*}")"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        [ "$(printf '%s\n%s\n' "$have" "${f#*@}" | sort -V | head -1)" = "${f#*@}" ] || need="$need $f"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      # upstream's asset packer, from the version go.mod pins (vendor/ would not carry its main)
+      sb="$(mktemp -d)/stuffbin"
+      go build -o "$sb" github.com/knadh/stuffbin/stuffbin
+      # CVE-2023-36308: imaging 1.6.2 (no fixed release, upstream inactive since 2020) indexes its
+      # palette table with raw pixel values. Before x/image v0.41.0, x/image/bmp (registered by
+      # imaging) returned Paletted images with indexes past the palette, and a crafted upload
+      # panicked a goroutine and killed the server. The x/image floor above rejects those at decode;
+      # this also sizes imaging's table for every uint8 index in case another decoder ever does.
+      go mod vendor
+      sc=vendor/github.com/disintegration/imaging/scanner.go
+      sed -i 's/s\.palette = make(\[\]color\.NRGBA, len(img\.Palette))/s.palette = make([]color.NRGBA, 256+len(img.Palette))/' "$sc"
+      grep -q '256+len(img.Palette)' "$sc"
+      v="v${{package.version}}"
+      go build -mod=vendor -trimpath \
+        -ldflags "-s -w -X 'main.buildString=$v' -X 'main.versionString=$v' -X 'github.com/abhinavxd/libredesk/internal/version.Version=$v'" -o libredesk ./cmd
+      "$sb" -a stuff -in libredesk -out libredesk frontend/dist i18n schema.sql static/email-templates static/public \
+        static/widget.min.js:static/widget.js
+      install -Dm755 libredesk "${{targets.destdir}}/usr/bin/libredesk"
+      # Upstream's sample as the defaults, minus its public encryption key: without LIBREDESK_APP__ENCRYPTION_KEY it does
+      # not start.
+      c="${{targets.destdir}}/etc/libredesk/config.toml"
+      install -Dm644 config.sample.toml "$c"
+      sed -i '/^encryption_key = /d; s/^log_level = "debug"/log_level = "info"/; s/^env = "dev"/env = "prod"/; s/^check_updates = true/check_updates = false/' "$c"
+      if grep -q "random-string-here" "$c"; then echo "the sample key is still there"; exit 1; fi
+      grep -q '^env = "prod"' "$c" && grep -q '^check_updates = false' "$c" && grep -q '^log_level = "info"' "$c"
+      "${{targets.destdir}}/usr/bin/libredesk" --version 2>&1 | grep -F "$v"
+
+test:
+  pipeline:
+    - runs: |
+        libredesk --version

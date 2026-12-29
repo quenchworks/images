@@ -439,6 +439,7 @@ var table = map[string]check{
 	"label-studio":                      {src: pypiPkg("label-studio"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"linkace":                           {src: ghRel("Kovah/LinkAce"), n: 1},
 	"linkding":                          {src: ghRel("sissbruecker/linkding"), n: 1},
+	"libredesk":                         {src: ghRel("abhinavxd/libredesk"), n: 1},
 	"listmonk":                          {src: ghRel("knadh/listmonk"), n: 1},
 	"litellm":                           {src: pypiPkg("litellm"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"litestream":                        {src: ghRel("benbjohnson/litestream")},
