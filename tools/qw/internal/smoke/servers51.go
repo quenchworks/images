@@ -88,6 +88,17 @@ func init() {
 		}
 		t.Logf("  wrong password correctly rejected")
 		t.Logf("  client -> %s", strings.TrimSpace(t.Docker("exec", name, "clickhouse", "client", "--user", user, "--password", pass, "--query", "SELECT version()")))
+		// without a password only the container itself may sign in
+		open := t.Name("open")
+		t.Start(open, []string{"--read-only", "--tmpfs", "/etc/clickhouse-server:rw,mode=1777", "--tmpfs", "/var/lib/clickhouse:rw,mode=1777,exec",
+			"--tmpfs", "/var/log/clickhouse-server:rw,mode=1777", "-p", "127.0.0.1:18124:8123"})
+		t.waitFor(60, time.Second, open, "clickhouse without a password did not answer inside", func() bool {
+			_, err := docker("exec", open, "clickhouse", "client", "--query", "SELECT 1")
+			return err == nil
+		})
+		if c, b := Get("http://127.0.0.1:18124/?query=SELECT%201"); c == 200 {
+			t.Fatalf("a stranger signed in without a password: %d %s", c, b)
+		}
 		t.Logf("PASS: clickhouse smoke test green")
 	})
 	register("dragonfly", func(t *T) {

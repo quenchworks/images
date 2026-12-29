@@ -136,8 +136,12 @@ pipeline:
       if [ -n "$CH_PASSWORD" ]; then
         PW_HASH="$(printf '%s' "$CH_PASSWORD" | sha256sum | awk '{print $1}')"
         PW_TAG="<password_sha256_hex>${PW_HASH}</password_sha256_hex>"
+        CH_NETS="<ip>::/0</ip>"
       else
+        # no password: only this container may sign in, as in the official image
+        echo "CLICKHOUSE_PASSWORD is not set: user ${CH_USER} can connect from localhost only" >&2
         PW_TAG="<password></password>"
+        CH_NETS="<ip>::1</ip><ip>127.0.0.1</ip>"
       fi
       # replace="replace": fully replace the user node rather than merge it. Without
       # this, configuring the built-in `default` user collides with users.xml's empty
@@ -149,7 +153,7 @@ pipeline:
           <users>
               <${CH_USER} replace="replace">
                   ${PW_TAG}
-                  <networks><ip>::/0</ip></networks>
+                  <networks>${CH_NETS}</networks>
                   <profile>default</profile>
                   <quota>default</quota>
                   <access_management>${CH_ACCESS}</access_management>
