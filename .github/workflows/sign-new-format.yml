@@ -1,0 +1,66 @@
+name: sign-new-format
+
+# Adds the signature format of cosign 3 to images that are already published. From 3.1.6 on, `cosign verify` reads only
+# that format once an image carries any Sigstore bundle, and our SBOM and provenance attestations are bundles. The
+# signature that older cosign releases read stays. Signs only what our own lock lists, by digest.
+on:
+  workflow_dispatch:
+    inputs:
+      apps:
+        description: "Apps to sign, separated by spaces, or: all"
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  sign:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Sign what the newest cosign cannot verify yet
+        env:
+          APPS: ${{ inputs.apps }}
+        run: |
+          set -uo pipefail
+          python3 - > refs.txt <<'PY'
+          import os, yaml
+          want = os.environ["APPS"].split()
+          for name, app in yaml.safe_load(open("catalog.lock.yaml"))["apps"].items():
+              if want == ["all"] or name in want:
+                  for v in app.get("versions") or []:
+                      if v.get("digest"):
+                          print(f"ghcr.io/quenchworks/images/{name}@{v['digest']}")
+          PY
+          echo "$(wc -l < refs.txt) images"; test -s refs.txt
+          # the same signer as the image builds writes it; the newest cosign has to accept it
+          docker pull -q ghcr.io/sigstore/cosign/cosign:v3.1.7
+          ok() { docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.7 verify "$1" --certificate-identity-regexp '^https://github.com/quenchworks/images/' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null 2>&1; }
+          # only an image that already carries our older signature is signed again
+          old() { cosign verify "$1" --certificate-identity-regexp '^https://github.com/quenchworks/images/' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null 2>&1; }
+          failed=0
+          while read -r ref <&3; do
+            if ok "$ref"; then echo "already fine: $ref"; continue; fi
+            if ! old "$ref"; then echo "::error::no signature of ours: $ref"; failed=1; continue; fi
+            cosign sign --yes --new-bundle-format "$ref"
+            if ok "$ref"; then echo "signed: $ref"; else echo "::error::still fails: $ref"; failed=1; fi
+          done 3< refs.txt
+          exit "$failed"
