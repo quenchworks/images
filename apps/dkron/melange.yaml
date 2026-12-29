@@ -75,12 +75,15 @@ pipeline:
       pnpm build --outDir ../dkron/ui-dist --emptyOutDir
       test -s ../dkron/ui-dist/index.html
 
-  # A leader whose old address went to another server after a restart removed itself from Raft, and the cluster stopped
-  # recording jobs (still so on upstream's main, 2026-12-29). The boot test restarts a cluster with swapped addresses.
-  - name: Keep the leader in Raft
+  # Two bugs that upstream's main still has (2026-12-29). The boot test covers both.
+  # raft-own-address: a leader whose old address went to another server after a restart removed itself from Raft.
+  # gossip-name-conflict: a crashed server that came back quickly at a new address lost the vote on its own name, and its
+  # gossip stayed off while /health said 200.
+  - name: Keep restarted servers in the cluster
     runs: |
-      patch -p1 --fuzz=0 -i /home/build/raft-own-address.patch
+      for p in raft-own-address gossip-name-conflict; do patch -p1 --fuzz=0 -i "/home/build/$p.patch"; done
       grep -q moveOwnRaftAddress dkron/leader.go
+      grep -q "EnableNameConflictResolution = false" dkron/agent.go
 
   - name: Build
     runs: |

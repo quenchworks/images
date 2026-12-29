@@ -96,6 +96,23 @@ func init() {
 		t.Docker("start", names[dead])
 		t.waitFor(90, time.Second, names[dead], "the dead server did not come back with the job", func() bool { return count(dead) >= before+2 })
 
+		// A server crashes and is back at a new address while the others still think that the old one lives
+		// (gossip-name-conflict.patch). They are paused meanwhile, so that they cannot notice; the placeholder takes the
+		// old address.
+		for i := range 3 {
+			other, third := (i+1)%3, (i+2)%3
+			t.Docker("pause", names[other], names[third])
+			docker("rm", "-f", names[i])
+			t.Docker("run", "-d", "--name", names[i]+"-ip", "--network", network, "--entrypoint", "sleep", t.Image, "600")
+			t.Cleanup(func() { docker("rm", "-f", names[i]+"-ip") })
+			t.Start(names[i], flags[i], args...)
+			time.Sleep(2 * time.Second) // it is joining now
+			t.Docker("unpause", names[other], names[third])
+			t.waitFor(150, time.Second, names[i], "a server that crashed did not find the cluster again", func() bool { l := leader(i); return l != "" && l == leader(other) })
+			before = count(i)
+			t.waitFor(60, time.Second, names[i], "a server that crashed gets no new results", func() bool { return count(i) >= before+2 })
+		}
+
 		// Everything stops and comes back in another order, so each server gets an address that another one had. The
 		// leader must not remove itself (raft-own-address.patch), and the runs must still be recorded.
 		for _, order := range [][]int{{2, 0, 1}, {1, 2, 0}, {0, 2, 1}} {
@@ -109,6 +126,6 @@ func init() {
 			before = count(1)
 			t.waitFor(60, time.Second, names[1], "runs are not recorded after a full restart", func() bool { return count(1) >= before+3 })
 		}
-		t.Logf("smoke test passed (dkron %s: three servers, web UI, plugins, a scheduled shell job with its output, a killed leader replaced and back with its data, three full restarts with swapped addresses; user %s)", t.Want, u)
+		t.Logf("smoke test passed (dkron %s: three servers, web UI, plugins, a scheduled shell job with its output, a killed leader replaced and back with its data, crashed servers back at new addresses, three full restarts with swapped addresses; user %s)", t.Want, u)
 	})
 }
