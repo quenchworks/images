@@ -1,0 +1,78 @@
+# Dagu runtime: `dagu start-all` runs the web UI, the API and the scheduler on :8080. Workflows, history and accounts are
+# files under DAGU_HOME (/var/lib/dagu, the volume). The first admin comes from DAGU_AUTH_BUILTIN_INITIAL_ADMIN_USERNAME
+# and _PASSWORD; without them the first visitor sets it up. The steps of a workflow run in this container as uid 1001.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - tini
+    # for the steps of the workflows
+    - bash
+    - busybox
+    - curl
+    - git
+    - jq
+    - openssh-client
+    - quench-dagu@local
+
+accounts:
+  groups:
+    - groupname: dagu
+      gid: 1001
+  users:
+    - username: dagu
+      uid: 1001
+      gid: 1001
+      homedir: /var/lib/dagu
+  run-as: 1001
+
+environment:
+  DAGU_HOME: /var/lib/dagu
+  DAGU_HOST: 0.0.0.0
+  DAGU_PORT: "8080"
+  DAGU_TZ: Etc/UTC
+  DAGU_CHECK_UPDATES: "false"
+  HOME: /var/lib/dagu
+  SHELL: /bin/bash
+
+entrypoint:
+  command: /usr/bin/tini -- /usr/bin/dagu
+cmd: start-all
+
+work-dir: /var/lib/dagu
+
+paths:
+  - path: /var/lib
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /var/lib/dagu
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-dagu"
+  org.opencontainers.image.licenses: "GPL-3.0-or-later"
+  org.opencontainers.image.version: "__VER__"

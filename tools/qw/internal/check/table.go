@@ -124,6 +124,7 @@ var table = map[string]check{
 	"csi-snapshotter":                   {src: ghRel("kubernetes-csi/external-snapshotter"), lines: 3},
 	"snapshot-controller":               {src: ghRel("kubernetes-csi/external-snapshotter"), n: 1},
 	"cube":                              {src: ghRel("cube-js/cube"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
+	"dagu":                              {src: ghRel("dagucloud/dagu"), n: 1},
 	"dagger":                            {src: ghRel("dagger/dagger"), n: 1},
 	"dagster":                           {src: pypiPkg("dagster"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"dapr":                              {src: ghRel("dapr/dapr"), lines: 2},

@@ -1,0 +1,77 @@
+# Builds Dagu FROM SOURCE onto Wolfi: the web UI with pnpm and webpack, embedded with go:embed into the static binary.
+package:
+  name: quench-dagu
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Dagu (workflow engine), built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - go-1.27
+      - jq
+      - nodejs-26
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/dagucloud/dagu/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: Build the web UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" CI=true
+      # pnpm's standalone binary in the version package.json names, checked against the npm registry's sha512 when pinned
+      case "$(uname -m)" in
+        x86_64)  p=linux-x64;   sha=e341b5f8e42b38ac5c99060fafcfeb8f310ab7f3845239e194554c12b4f6394c ;;
+        aarch64) p=linux-arm64; sha=b89ab41370f0dcfe1a947399821a3be5b7e11cd523c9e3368d8ed9d5d1ba3c1c ;;
+      esac
+      grep -q '"packageManager": "pnpm@10.13.1+' ui/package.json
+      curl -fsSL -o "$HOME/pnpm.tgz" "https://registry.npmjs.org/@pnpm/${p}/-/${p}-10.13.1.tgz"
+      echo "${sha}  $HOME/pnpm.tgz" | sha256sum -c -
+      tar -xzf "$HOME/pnpm.tgz" -C "$HOME" --strip-components=1 package/pnpm
+      export PATH="$HOME:$PATH"
+      cd ui
+      # These libraries end up in the browser's scripts, where scanners cannot read versions. The newer API viewer brings
+      # fixed axios, unhead, uuid and ts-deepmerge. Upstream's own UI tests give the same results with and without this.
+      jq '.dependencies["@scalar/api-reference-react"] = "0.9.107"
+        | .pnpm.overrides = {"dompurify": "^3.5.0", "katex": "^0.18.2", "es-toolkit": "^1.53.1", "parse5@7": "^8.1.1",
+            "parse5@8": "^8.1.1", "fast-uri@3": "^3.1.9", "js-yaml@4": "^4.3.2", "brace-expansion@2": "^2.1.7", "axios@1": "^1.22.0"}' \
+        package.json > p.json && mv p.json package.json
+      pnpm install --no-frozen-lockfile
+      for m in dompurify:3.5.0 katex:0.18.2 es-toolkit:1.53.1 parse5:8.1.1 fast-uri:3.1.9 axios:1.22.0 unhead:2.1.13 ts-deepmerge:8.0.0; do
+        n=${m%%:*}; floor=${m#*:}
+        for v in $(find node_modules/.pnpm -maxdepth 1 -name "${n}@*" | sed "s|.*/${n}@||; s|[_(].*||"); do
+          echo "$n $v"
+          [ "$(printf '%s\n%s\n' "$floor" "$v" | sort -V | head -1)" = "$floor" ] || { echo "$n $v is below $floor"; exit 1; }
+        done
+      done
+      pnpm build
+      test -s dist/bundle.js
+      cp -r dist/. ../internal/service/frontend/assets/
+
+  - name: Build dagu
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local
+      go build -trimpath -ldflags "-s -w -X main.version=${{package.version}}" -o "${{targets.destdir}}/usr/bin/dagu" ./cmd
+      install -Dm0644 LICENSE "${{targets.destdir}}/usr/share/doc/dagu/LICENSE"
+
+test:
+  pipeline:
+    - runs: |
+        dagu version 2>&1 | grep -F "${{package.version}}"
