@@ -74,17 +74,6 @@ func helpFlag(entry, helpArg, flag string) func(*T) {
 }
 
 func init() {
-	register("calico-csi", func(t *T) {
-		t.Contains(t.RunEntryAny("/usr/bin/csi-driver", "-help"), "-endpoint", "csi-driver usage")
-		t.Logf("smoke test passed")
-	})
-	register("calico-pod2daemon-flexvol", func(t *T) {
-		out := t.RunEntryAny("/usr/local/bin/flexvol", "init")
-		t.Logf("%s", out)
-		t.Contains(out, `"status"`, "flexvol init status")
-		t.RunEntry("/bin/bash", "-c", "test -x /usr/local/bin/flexvol.sh && command -v cp mv chmod")
-		t.Logf("smoke test passed")
-	})
 	register("step-issuer", func(t *T) {
 		t.Contains(t.Run("-help"), "-disable-approval-check", "step-issuer -help")
 		u := t.User("1001")
@@ -123,26 +112,6 @@ func init() {
 			t.Logf("smoke test passed (%s %s: version, nonroot user %s)", t.App, t.Want, u)
 		})
 	}
-	register("calico-key-cert-provisioner", func(t *T) {
-		t.User("1001")
-		// it needs a pod to file its CSR: it must start and refuse to run unconfigured
-		out := t.RunAny()
-		t.Logf("%s", out)
-		if out == "" {
-			t.Fatalf("no output from key-cert-provisioner")
-		}
-		if m := regexpNoStart.FindString(out); m != "" {
-			t.Fatalf("binary did not start: %s", m)
-		}
-		t.Logf("smoke test passed")
-	})
-	register("calico-typha", func(t *T) {
-		t.User("1001")
-		out := t.RunEntryAny("/usr/bin/calico-typha", "--version")
-		t.Logf("/usr/bin/calico-typha --version: %s", out)
-		t.WantVersionV(out)
-		t.Logf("smoke test passed")
-	})
 	register("kfp-api-server", func(t *T) {
 		t.User("1001")
 		t.Contains(t.RunEntryAny("/usr/bin/apiserver", "--help"), "-sampleconfig", "apiserver --help")
@@ -259,18 +228,6 @@ echo tools present`))
 		// 0.20.8 logs its version at V(1), so ask for debug
 		t.WantVersionV(t.RunAny("--zap-log-level=debug"))
 		t.Logf("smoke test passed (kueue %s: CLI, version in startup log, nonroot user %s)", t.Want, u)
-	})
-	register("calico-cni", func(t *T) {
-		// the CNI spec's VERSION handshake on every plugin
-		for _, b := range []string{"calico", "calico-ipam", "bandwidth", "host-local", "loopback", "portmap", "tuning", "flannel"} {
-			out, _ := t.RunFlags([]string{"-e", "CNI_COMMAND=VERSION", "--entrypoint", "/opt/cni/bin/" + b})
-			t.Contains(out, `"supportedVersions"`, b+" CNI VERSION reply")
-			t.Logf("%s: ok", b)
-		}
-		v := t.RunEntryAny("/opt/cni/bin/calico", "-v")
-		t.Logf("calico -v: %s", v)
-		t.WantVersionV(v)
-		t.Logf("smoke test passed")
 	})
 	register("emissary-apiext", func(t *T) {
 		// outside a cluster it stops at its in-cluster config, after its start line
@@ -499,21 +456,6 @@ java="$(command -v java || true)"; [ -n "$java" ] || java="$JAVA_HOME/bin/java"
 for b in ceph rados rbd radosgw-admin ceph-volume ip s5cmd toolbox.sh set-ceph-debug-level; do command -v $b >/dev/null || { echo "missing $b"; exit 1; }; done
 ceph --version
 test -d /etc/ceph-monitoring && test -f /etc/rook-external/create-external-cluster-resources.py`))
-		t.Logf("smoke test passed")
-	})
-	register("calico-kube-controllers", func(t *T) {
-		t.User("1001")
-		for _, b := range []string{"/usr/bin/calico-kube-controllers -version", "/usr/bin/check-status -v"} {
-			f := strings.Fields(b)
-			out := t.RunEntryAny(f[0], f[1])
-			t.Logf("%s: %s", b, out)
-			t.WantVersionV(out)
-		}
-		// the operator runs this image as uid 999, gid 0; its probes read /status/status.json
-		es := t.Entries("status/status.json")
-		if len(es) != 1 || es[0].Mode&0o777 != 0o664 || es[0].Uid != 999 || es[0].Gid != 0 {
-			t.Fatalf("/status/status.json must be 0664 999:0, got %v", es)
-		}
 		t.Logf("smoke test passed")
 	})
 }

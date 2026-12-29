@@ -29,7 +29,6 @@ func registrar(want string) func(*T) {
 
 func init() {
 	register("csi-node-driver-registrar", registrar(""))
-	register("calico-node-driver-registrar", registrar("2.18.0"))
 	register("buildah", func(t *T) {
 		const base = "ghcr.io/quenchworks/images/crane:0.22.1"
 		u := t.User("1001")
