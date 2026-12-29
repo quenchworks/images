@@ -77,6 +77,9 @@ pipeline:
       n=$(ls "$out"/*.o | wc -l); echo "BPF objects: $n"
       [ "$n" -gt 100 ]
       # felix links libbpf statically, against the headers its cgo code was written for
+      # arm64's asm/ptrace.h now uses __u128, which libbpf's own linux/types.h lacks: add the kernel's definition
+      sed -i 's/^#include <asm\/posix_types.h>$/&\ntypedef unsigned __int128 __u128 __attribute__((aligned(16)));/' felix/bpf-gpl/libbpf/include/linux/types.h
+      grep -q __u128 felix/bpf-gpl/libbpf/include/linux/types.h
       # -Wno-error: glibc 2.44 types strstr and strchr by their argument, which this libbpf predates
       make -C felix/bpf-gpl/libbpf/src -j"$(nproc)" BUILD_STATIC_ONLY=1 OBJDIR=$arch EXTRA_CFLAGS="-fPIC -Wno-error"
 
