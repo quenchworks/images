@@ -36,7 +36,7 @@ func init() {
 		if c, b := Get(base + "/getIP"); c != http.StatusOK || !strings.Contains(b, "processedString") {
 			t.Fatalf("getIP: %d %s", c, b)
 		}
-		if _, b := Get(base + "/stats"); !strings.Contains(b, "Please set statistics_password") {
+		if _, b := Get(base + "/stats"); !strings.Contains(b, "Statistics are disabled") {
 			t.Fatalf("the stats page is not disabled by default: %.200s", b)
 		}
 		t.Logf("smoke test passed (librespeed %s: read-only root, web UI, 2 MiB download, upload, getIP, stats disabled by default; user %s)", t.Want, u)
