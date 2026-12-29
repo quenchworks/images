@@ -95,6 +95,20 @@ func init() {
 		t.waitFor(60, time.Second, names[live], "the schedule stopped with the old leader", func() bool { return count(live) >= before+2 })
 		t.Docker("start", names[dead])
 		t.waitFor(90, time.Second, names[dead], "the dead server did not come back with the job", func() bool { return count(dead) >= before+2 })
-		t.Logf("smoke test passed (dkron %s: three servers, web UI, plugins, a scheduled shell job with its output, a killed leader replaced and back with its data; user %s)", t.Want, u)
+
+		// Everything stops and comes back in another order, so each server gets an address that another one had. The
+		// leader must not remove itself (raft-own-address.patch), and the runs must still be recorded.
+		for _, order := range [][]int{{2, 0, 1}, {1, 2, 0}, {0, 2, 1}} {
+			docker(append([]string{"rm", "-f"}, names...)...)
+			for _, i := range order {
+				t.Start(names[i], flags[i], args...)
+			}
+			for i := range 3 {
+				t.waitFor(60, time.Second, names[i], "no leader after a full restart", func() bool { l := leader(i); return l != "" && l == leader(0) })
+			}
+			before = count(1)
+			t.waitFor(60, time.Second, names[1], "runs are not recorded after a full restart", func() bool { return count(1) >= before+3 })
+		}
+		t.Logf("smoke test passed (dkron %s: three servers, web UI, plugins, a scheduled shell job with its output, a killed leader replaced and back with its data, three full restarts with swapped addresses; user %s)", t.Want, u)
 	})
 }

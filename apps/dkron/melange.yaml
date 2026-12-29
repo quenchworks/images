@@ -23,6 +23,7 @@ environment:
       - go-1.27
       - nodejs-26
       - npm
+      - patch
 
 pipeline:
   - uses: fetch
@@ -73,6 +74,13 @@ pipeline:
       pnpm type-check
       pnpm build --outDir ../dkron/ui-dist --emptyOutDir
       test -s ../dkron/ui-dist/index.html
+
+  # A leader whose old address went to another server after a restart removed itself from Raft, and the cluster stopped
+  # recording jobs (still so on upstream's main, 2026-12-29). The boot test restarts a cluster with swapped addresses.
+  - name: Keep the leader in Raft
+    runs: |
+      patch -p1 --fuzz=0 -i /home/build/raft-own-address.patch
+      grep -q moveOwnRaftAddress dkron/leader.go
 
   - name: Build
     runs: |

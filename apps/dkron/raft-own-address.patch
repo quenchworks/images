@@ -1,0 +1,41 @@
+diff --git a/dkron/leader.go b/dkron/leader.go
+index 418d4bf..ae97bcf 100644
+--- a/dkron/leader.go
++++ b/dkron/leader.go
+@@ -319,6 +319,14 @@ func (a *Agent) addRaftPeer(m serf.Member, parts *ServerParts) error {
+ 				return nil
+ 			}
+ 			if server.Address == raft.ServerAddress(addr) {
++				// QuenchWorks: after a restart another server can get the address that we had before. Removing that
++				// entry would remove ourselves, and Raft would shut down until the next restart. Move it instead.
++				if server.ID == raft.ServerID(a.config.NodeName) {
++					if err := a.moveOwnRaftAddress(configFuture.Configuration().Servers); err != nil {
++						return err
++					}
++					continue
++				}
+ 				future := a.raft.RemoveServer(server.ID, 0, 0)
+ 				if err := future.Error(); err != nil {
+ 					return fmt.Errorf("error removing server with duplicate address %q: %s", server.Address, err)
+@@ -378,3 +386,21 @@ func (a *Agent) removeRaftPeer(m serf.Member, parts *ServerParts) error {
+ 
+ 	return nil
+ }
++
++// moveOwnRaftAddress puts this server's current address into the Raft configuration. A server that is still listed with
++// that address, from before it restarted, is removed first; reconcile adds it again with its new one.
++func (a *Agent) moveOwnRaftAddress(servers []raft.Server) error {
++	own := raft.ServerAddress(a.raftLayer.Addr().String())
++	for _, server := range servers {
++		if server.Address == own && server.ID != raft.ServerID(a.config.NodeName) {
++			if err := a.raft.RemoveServer(server.ID, 0, 0).Error(); err != nil {
++				return fmt.Errorf("error removing server with duplicate address %q: %s", server.Address, err)
++			}
++		}
++	}
++	if err := a.raft.AddVoter(raft.ServerID(a.config.NodeName), own, 0, 0).Error(); err != nil {
++		return fmt.Errorf("error moving our own raft address to %q: %s", own, err)
++	}
++	a.logger.WithField("address", own).Info("dkron: moved our own raft address")
++	return nil
++}
