@@ -1,0 +1,92 @@
+# Rauthy from the release tag: the WebAssembly modules, the Svelte UI, then the server (cargo auditable).
+package:
+  name: quench-rauthy
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Rauthy (single sign-on server), built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - binaryen            # wasm-opt
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - clang
+      - cmake               # aws-lc-sys
+      - nodejs-24
+      - npm
+      - perl
+      - pkgconf
+      - rustup              # Rust with the wasm32 target (no Wolfi rust ships a wasm32 std)
+      - wasm-pack
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/sebadob/rauthy/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - name: Toolchain
+    runs: |
+      set -eu
+      export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo PATH="/tmp/cargo/bin:$PATH"
+      rustup-init -y --no-modify-path --profile minimal --default-toolchain none
+      rustup toolchain install 1.101.0 --profile minimal --target wasm32-unknown-unknown
+      rustup default 1.101.0
+      # wasm-pack takes the wasm-bindgen it finds only when it equals the locked crate
+      wb="$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)"
+      cargo install wasm-bindgen-cli --version "$wb" --locked
+  - name: Generate the translation files
+    runs: |
+      set -eu
+      export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo PATH="/tmp/cargo/bin:$PATH"
+      cargo run --locked -p rauthy-i18n-prep --features rauthy-i18n/__i18n-prep
+      ls src/i18n/static/common/*.br > /dev/null
+  - name: Build the WebAssembly modules
+    runs: |
+      set -eu
+      export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo PATH="/tmp/cargo/bin:$PATH"
+      cd src/wasm-modules
+      for m in spow md; do
+        wasm-pack build --mode no-install -d "../../frontend/src/wasm/$m" --no-pack --out-name "$m" --features "$m"
+        test -s "../../frontend/src/wasm/$m/${m}_bg.wasm"
+      done
+  - name: Build the UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" CI=true
+      mkdir -p templates/html static/v1
+      cd frontend
+      npm ci --no-audit --no-fund
+      npm run build
+      test -s ../templates/html/index.html
+      ls ../static/v1/*
+  - name: Build rauthy (cargo auditable)
+    runs: |
+      set -eu
+      export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo PATH="/tmp/cargo/bin:$PATH"
+      # evidence for vex.openvex.json: cookie is built without its private jar, which would add aes-gcm to its dependencies
+      sed -n '/^name = "cookie"$/,/^$/p' Cargo.lock > cookie.lock
+      grep -q '"percent-encoding"' cookie.lock || { echo "FATAL: no cookie entry in Cargo.lock"; exit 1; }
+      if grep -q 'aes-gcm' cookie.lock; then echo "FATAL: cookie's private jar is on, the VEX statement is wrong"; exit 1; fi
+      # an empty passkey dataset, see build.conf: bincode's fixed-width form of number 0, next update 0, no entries, no
+      # certificates is 32 zero bytes. The boot test checks that Rauthy reads it.
+      mkdir -p assets/fido_mds
+      head -c 32 /dev/zero > assets/fido_mds/dataset.bin
+      export HQL_MIGRATIONS=../../migrations/hiqlite/
+      # arm64 kernels with 64k pages: jemalloc must be built for the largest page size
+      if [ "$(uname -m)" = aarch64 ]; then export JEMALLOC_SYS_WITH_LG_PAGE=16; fi
+      cargo auditable build --release --locked --bin rauthy
+      install -Dm755 target/release/rauthy "${{targets.destdir}}/usr/bin/rauthy"
+      readelf -S "${{targets.destdir}}/usr/bin/rauthy" | grep '\.dep-v0' >/dev/null
+      "${{targets.destdir}}/usr/bin/rauthy" --version | grep -F "${{package.version}}"

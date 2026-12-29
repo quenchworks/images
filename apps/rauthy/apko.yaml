@@ -1,0 +1,57 @@
+# Rauthy runtime: the binary, no shell, uid 1001. It reads /app/config.toml (mount it, or give every value as an
+# environment variable) and keeps its database in /app/data. `rauthy generate-config` writes a first config.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - libgcc
+    - quench-rauthy@local
+
+accounts:
+  groups:
+    - groupname: rauthy
+      gid: 1001
+  users:
+    - username: rauthy
+      uid: 1001
+      gid: 1001
+      homedir: /app
+  run-as: 1001
+
+paths:
+  - path: /app
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /app/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+environment:
+  # upstream defaults for jemalloc
+  MALLOC_CONF: abort_conf:true,narenas:8,tcache_max:4096,dirty_decay_ms:5000,muzzy_decay_ms:5000
+
+work-dir: /app
+entrypoint:
+  command: /usr/bin/rauthy
+cmd: serve
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-rauthy"
+  org.opencontainers.image.licenses: "Apache-2.0"
