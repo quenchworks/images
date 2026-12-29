@@ -305,7 +305,7 @@ pipeline:
       # cannot take them: guava 33.7 and org.json add module-info.class).
       jswap() {
         hit=0
-        for j in "$D"/lib/main/"$1"-*.jar; do
+        for j in "$D"/lib/main/"$1"-*.jar "$D"/lib/boot/"$1"-*.jar; do
           [ -f "$j" ] || continue
           have="${j##*/$1-}"; have="${have%.jar}"
           case "$have" in [0-9]*) ;; *) continue ;; esac
@@ -318,13 +318,16 @@ pipeline:
           cp /tmp/jswap.jar "$j"; chmod 644 "$j"
           { unzip -Z1 "$j" | grep -E "$rx" || true; } | sort | comm -13 /tmp/jswap.old - > /tmp/jswap.extra
           [ ! -s /tmp/jswap.extra ] || zip -q -d "$j" -@ < /tmp/jswap.extra
-          CH="$CH ${j#$D/}"
+          # lib/boot is on the class path of quarkus-run.jar, not in the index
+          case "$j" in "$D"/lib/main/*) CH="$CH ${j#$D/}" ;; esac
           echo "swapped ${j#$D/} -> $3"
         done
         [ "$hit" = 1 ] || { echo "no $1 jar in the dist; re-audit"; exit 1; }
       }
       jswap com.google.guava.guava com/google/guava/guava 33.7.2-jre b530942257fb935f8b2cfaa5f8eb5bd59c555fd8e8d01b8ce98912e077ea606c
       jswap org.json.json org/json/json 20260814 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe
+      # CVE-2026-9563 (crafted JSON uses up memory or processor time), fixed in 1.1.8
+      jswap org.eclipse.parsson.parsson org/eclipse/parsson/parsson 1.1.9 03dc4dc834a928730d52a50952de0f30c35e0daf048889132be19ee1e5053a6c
 
       # CVE-2026-118259 (W3C tracestate parsing, quadratic CPU) is fixed only in opentelemetry-api 1.67.0
       # (open-telemetry/opentelemetry-java cc4f5f22ae). The fix touches two classes, and 1.62.0 has exactly those two in
