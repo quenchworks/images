@@ -434,6 +434,7 @@ var table = map[string]check{
 	"kvrocks":                           {src: ghRel("apache/kvrocks"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"kyverno":                           {src: ghRel("kyverno/kyverno"), n: 1},
 	"label-studio":                      {src: pypiPkg("label-studio"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
+	"linkace":                           {src: ghRel("Kovah/LinkAce"), n: 1},
 	"linkding":                          {src: ghRel("sissbruecker/linkding"), n: 1},
 	"listmonk":                          {src: ghRel("knadh/listmonk"), n: 1},
 	"litellm":                           {src: pypiPkg("litellm"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},

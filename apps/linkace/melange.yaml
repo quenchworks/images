@@ -1,0 +1,351 @@
+# LinkAce from source (git tag) on Wolfi php-8.5-fpm + nginx (nginx comes from the sibling quench-nginx
+# package, installed by apko): composer for the PHP side, npm and vite for the stylesheets and scripts.
+package:
+  name: quench-linkace
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened LinkAce (bookmark archive) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-fpm
+      - php-8.5-fpm-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-ftp
+      - php-8.5-ftp-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pcntl
+      - php-8.5-pcntl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-posix
+      - php-8.5-posix-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      # Laravel loads LinkAce's first schema with the client of the database
+      - sqlite
+      - postgresql-18-client
+      - mariadb-12.3-client
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - git
+      - jq
+      - nodejs-26
+      - npm
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-ftp
+      - php-8.5-ftp-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pcntl
+      - php-8.5-pcntl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-posix
+      - php-8.5-posix-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/Kovah/LinkAce/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: PHP dependencies from upstream's lock, scripts and styles with vite
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)"
+      # package.json carries the version that LinkAce shows
+      [ "$(jq -r .version package.json)" = '${{package.version}}' ]
+      composer config --global github-protocols https
+      composer install --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader
+      APP_KEY=base64:$(head -c 32 /dev/urandom | base64) php artisan package:discover --ansi
+      test -s bootstrap/cache/packages.php
+      npm ci --ignore-scripts --no-audit --no-fund
+      npm run build
+      test -s public/build/manifest.json
+      # as upstream's image: the texts of the backup mails, under the locale names LinkAce uses
+      cd vendor/spatie/laravel-backup/resources/lang
+      for l in cs_CZ de_DE en_US es_ES fr_FR it_IT ja_JP nl_NL no_NO pl_PL pt_PT ro_RO ru_RU uk_UA; do mv "${l%_*}" "$l"; done
+
+  - name: Lay out /var/www/linkace and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/var/www/linkace"
+      install -d "$d/lang/vendor"
+      cp -a app artisan bootstrap composer.json composer.lock config database lang LICENSE.md package.json public resources routes vendor "$d/"
+      mkdir -p "$d/lang/vendor" && cp -a vendor/spatie/laravel-backup/resources/lang "$d/lang/vendor/backup"
+      # storage/ lives on the volume: the SQLite database, sessions, cache and compiled views
+      install -d "${{targets.destdir}}/usr/share/linkace"
+      cp -a storage "${{targets.destdir}}/usr/share/linkace/storage-skel"
+      ln -s /var/lib/linkace/storage "$d/storage"
+      install -d "${{targets.destdir}}/usr/libexec"
+      cat > "${{targets.destdir}}/usr/libexec/linkace-init" <<'SH'
+      #!/bin/sh
+      # seeds storage/ on the volume, migrates, creates the first admin from the environment (once) and closes
+      # the setup pages, then runs supervisord (php-fpm, nginx and the scheduler)
+      set -eu
+      case "${APP_KEY:-}" in
+        ""|someRandomStringWith32Characters) echo "APP_KEY is not set: base64:<32 random bytes>, e.g. from openssl rand -base64 32" >&2; exit 1 ;;
+      esac
+      S=/var/lib/linkace/storage
+      mkdir -p "$S"
+      [ -n "$(ls -A "$S")" ] || cp -r /usr/share/linkace/storage-skel/. "$S/"
+      mkdir -p "$S/framework/views" "$S/framework/cache/data" "$S/framework/sessions" "$S/logs" "$S/app"
+      if [ "${DB_CONNECTION:-sqlite}" = sqlite ]; then
+        f="${DB_DATABASE:-$S/database.sqlite}"
+        [ -f "$f" ] || : > "$f"
+      else
+        i=0
+        until php -r '$pg = getenv("DB_CONNECTION") === "pgsql"; new PDO(sprintf("%s:host=%s;port=%s;dbname=%s", $pg ? "pgsql" : "mysql", getenv("DB_HOST"), getenv("DB_PORT") ?: ($pg ? "5432" : "3306"), getenv("DB_DATABASE")), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));' 2>/dev/null; do
+          i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database (DB_HOST) did not answer" >&2; exit 1; }
+          sleep 2
+        done
+      fi
+      cd /var/www/linkace
+      php artisan migrate --force
+      php /usr/libexec/linkace-admin.php
+      php artisan view:clear >/dev/null
+      exec /usr/bin/supervisord -c /etc/linkace/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/linkace-init"
+      # Laravel calls "mysql". MariaDB's client insists on TLS, which LinkAce itself uses only with MYSQL_SSL_CA
+      install -d "${{targets.destdir}}/usr/bin"
+      cat > "${{targets.destdir}}/usr/bin/mysql" <<'SH'
+      #!/bin/sh
+      [ -n "${MYSQL_SSL_CA:-}" ] || set -- --skip-ssl-verify-server-cert "$@"
+      exec /usr/bin/mariadb "$@"
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/bin/mysql"
+      # LinkAce's setup pages let the first visitor become the admin. This makes the first admin before the
+      # server listens, with LinkAce's own code and rules, and marks the setup as completed.
+      cat > "${{targets.destdir}}/usr/libexec/linkace-admin.php" <<'PHP'
+      <?php
+      require '/var/www/linkace/vendor/autoload.php';
+      $app = require '/var/www/linkace/bootstrap/app.php';
+      $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+      // LinkAce's migrations add a system user with the id 0, which cannot sign in
+      if (App\Models\User::query()->withTrashed()->notSystem()->count() === 0) {
+          $email = getenv('ADMIN_EMAIL');
+          $password = getenv('ADMIN_PASSWORD');
+          if (!$email || !$password) {
+              fwrite(STDERR, "no users yet: set ADMIN_EMAIL and ADMIN_PASSWORD (and ADMIN_NAME) for the first admin\n");
+              exit(1);
+          }
+          try {
+              $user = (new App\Actions\Fortify\CreateNewUser())->create([
+                  'name' => getenv('ADMIN_NAME') ?: 'admin',
+                  'email' => $email,
+                  'password' => $password,
+                  'password_confirmation' => $password,
+              ]);
+          } catch (Illuminate\Validation\ValidationException $e) {
+              fwrite(STDERR, "the first admin is refused: " . implode(' ', $e->validator->errors()->all()) . "\n");
+              exit(1);
+          }
+          $user->assignRole(App\Enums\Role::ADMIN);
+          echo "first admin created: $email\n";
+      }
+      $settings = $app->make(App\Settings\SystemSettings::class);
+      if (!$settings->setup_completed) {
+          $settings->setup_completed = true;
+          $settings->save();
+      }
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/linkace.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /var/www/linkace/public;
+          index index.php;
+          charset utf-8;
+          client_max_body_size 20M;
+          access_log off;
+
+          location ~ /\. { return 403; }
+          location / { try_files $uri /index.php$is_args$args; }
+          location ~ \.php$ {
+              try_files $uri =404;
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_pass   127.0.0.1:9000;
+          }
+          location ~* \.(js|css|png|jpg|svg|ico|woff2?|ttf|eot|map)$ { expires 30d; access_log off; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-linkace.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; APP_KEY, DB_*, APP_URL and the other settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-linkace.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 20M
+      post_max_size = 20M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      max_execution_time = 60
+      error_reporting = E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/linkace" "$d/etc/supervisor.d"
+      cat > "$d/etc/linkace/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+      # every minute: the queue (imports, link metadata); every two hours: the link check. Upstream leaves this to cron
+      printf '%s\n' '[program:scheduler]' 'command=/usr/bin/php /var/www/linkace/artisan schedule:work' \
+        'autostart=true' 'autorestart=true' 'priority=30' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/scheduler.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/linkace/public/index.php
+        test -L /var/www/linkace/storage
+        php -m | grep -qi pdo_sqlite
+        php -m | grep -qi sqlite3
+        php -m | grep -qix ftp
