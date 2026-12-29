@@ -75,7 +75,7 @@ pipeline:
       ROOT="$(pwd)"
       MC="https://maven-central.storage-download.googleapis.com/maven2"
       PW="$ROOT/.patchwork"; DL="$PW/dl"; ST="$PW/stage"
-      mkdir -p "$DL" "$ST/jackson" "$ST/shiro" "$ST/mail" "$ST/lz4" "$ST/log4j" "$ST/jsoup" "$ST/amqp" "$ST/hc" "$ST/osj" "$ST/guava" "$ST/json"
+      mkdir -p "$DL" "$ST/jackson" "$ST/shiro" "$ST/mail" "$ST/lz4" "$ST/log4j" "$ST/jsoup" "$ST/amqp" "$ST/hc" "$ST/osj" "$ST/guava" "$ST/json" "$ST/parsson"
       getj() { curl -fsSL -o "$DL/$2" "$1"; echo "$3  $DL/$2" | sha256sum -c -; }
       # Each stage runs only when the jar bundles its library BELOW the fix, read from the jar's own
       # META-INF/maven pom.properties: 7.2 ships newer jackson, shiro, lz4, log4j and httpcomponents than the
@@ -131,6 +131,14 @@ pipeline:
       G="$G $ST/json"
       getj "$MC/org/json/json/20260814/json-20260814.jar" json-20260814.jar 7dd2de1533e766e2b6c07d8194da85145ad313a167a4760050f5c9b6839604fe
       ( cd "$ST/json" && unzip -qo "$DL/json-20260814.jar" 'org/json/*' 'META-INF/maven/org.json/*' )
+      fi
+
+      # --- parsson -> 1.1.9 (CVE-2026-9563, HIGH, unbounded resource use while parsing JSON, fixed in
+      #     1.1.8). Unrelocated in the opensearch3 storage plugin only; 1.1.9 has every file 1.1.7 has.
+      if below "$(bundled "$OSP" org.eclipse.parsson/parsson)" 1.1.9; then
+      P="$P $ST/parsson"
+      getj "$MC/org/eclipse/parsson/parsson/1.1.9/parsson-1.1.9.jar" parsson-1.1.9.jar 03dc4dc834a928730d52a50952de0f30c35e0daf048889132be19ee1e5053a6c
+      ( cd "$ST/parsson" && unzip -qo "$DL/parsson-1.1.9.jar" 'org/eclipse/parsson/*' 'META-INF/maven/org.eclipse.parsson/*' )
       fi
 
       # --- shiro family 2.2.1 (all 9 bundled modules, in lockstep) ---
