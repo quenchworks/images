@@ -132,14 +132,16 @@ pipeline:
           sleep 1
         done
 
+        # a quote or a backslash in a password must not end the SQL string
+        q() { printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/''/g"; }
         SQL="$(mktemp)"
         {
-          printf "ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';\n" "$MARIADB_ROOT_PASSWORD"
-          printf "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY '%s';\n" "$MARIADB_ROOT_PASSWORD"
+          printf "ALTER USER 'root'@'localhost' IDENTIFIED BY '%s';\n" "$(q "$MARIADB_ROOT_PASSWORD")"
+          printf "CREATE USER IF NOT EXISTS 'root'@'%%' IDENTIFIED BY '%s';\n" "$(q "$MARIADB_ROOT_PASSWORD")"
           printf "GRANT ALL PRIVILEGES ON *.* TO 'root'@'%%' WITH GRANT OPTION;\n"
           [ -n "${MARIADB_DATABASE:-}" ] && printf "CREATE DATABASE IF NOT EXISTS \`%s\`;\n" "$MARIADB_DATABASE"
           if [ -n "${MARIADB_USER:-}" ]; then
-            printf "CREATE USER IF NOT EXISTS '%s'@'%%' IDENTIFIED BY '%s';\n" "$MARIADB_USER" "${MARIADB_PASSWORD:-}"
+            printf "CREATE USER IF NOT EXISTS '%s'@'%%' IDENTIFIED BY '%s';\n" "$MARIADB_USER" "$(q "${MARIADB_PASSWORD:-}")"
             printf "GRANT ALL PRIVILEGES ON \`%s\`.* TO '%s'@'%%';\n" "${MARIADB_DATABASE:-*}" "$MARIADB_USER"
           fi
           printf "FLUSH PRIVILEGES;\n"

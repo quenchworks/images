@@ -100,7 +100,7 @@ func init() {
 		t.Logf("smoke test passed (nonroot user: %s, read-only rootfs, /v2/ + / + metrics)", t.User("1001"))
 	})
 	register("mariadb", func(t *T) {
-		const pw = "qw-smoke-pass"
+		const pw = `qw-smoke'pass\n` // a quote and a backslash: the entrypoint must escape them
 		sock := "--socket=/run/mysqld/mysqld.sock"
 		name := t.Name("")
 		t.Start(name, []string{"-e", "MARIADB_ROOT_PASSWORD=" + pw, "-e", "MARIADB_DATABASE=qwapp"})
