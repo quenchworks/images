@@ -190,7 +190,15 @@ jobs:
           echo "published ${GHCR_IMAGE}:${{ matrix.ver }}@${digest}"
 
       - name: Sign the multi-arch index (cosign keyless)
-        run: cosign sign --yes "${GHCR_IMAGE}@${{ steps.merge.outputs.digest }}"
+        env:
+          REF: ${{ env.GHCR_IMAGE }}@${{ steps.merge.outputs.digest }}
+        # two formats: cosign up to 3.1.5 reads the first, 3.1.6 and newer only the second; the newest has to accept it
+        run: |
+          cosign sign --yes "$REF"
+          cosign sign --yes --new-bundle-format "$REF"
+          docker run --rm ghcr.io/sigstore/cosign/cosign:v3.1.7 verify "$REF" \
+            --certificate-identity-regexp '^https://github.com/quenchworks/images/' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com >/dev/null
 
       - name: Generate SBOM (SPDX) for the signed index
         uses: anchore/sbom-action@3ad7283483fc7af8ff2b4ea19663c2d5ca935e26 # v0.24.2
