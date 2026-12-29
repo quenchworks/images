@@ -1,0 +1,81 @@
+# The reference CNI plugins Calico installs on each node, with its small installer, all from source.
+package:
+  name: quench-calico-third-party-cni-plugins
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks CNI plugins for Calico (host-local, portmap, loopback, tuning, flannel)"
+  copyright:
+    - license: Apache-2.0
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - go-1.27
+      - patch
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/projectcalico/calico/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      set -eu
+      export CGO_ENABLED=0 GOFLAGS=-mod=mod GOTOOLCHAIN=local GOWORK=off
+      # FLOORS, not pins: raise a module only where go.mod has it below the floor.
+      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 golang.org/x/mod@v0.42.0 golang.org/x/sys@v0.50.0 google.golang.org/grpc@v1.83.2 github.com/google/cel-go@v0.29.2 github.com/gopacket/gopacket@v1.7.2 github.com/klauspost/compress@v1.20.2"
+      # CVE-2026-128085 (otel 1.47.0): floor every otel v1 module the build uses, as one family
+      for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
+        FLOOR="$FLOOR $m"
+      done
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      floorpass() {
+        need=""
+        for mv in $FLOOR; do
+          have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+          case "$have" in v[0-9]*) ;; *) continue ;; esac
+          vlt "$have" "${mv#*@}" && need="$need $mv"
+        done
+        echo "raising:${need:- nothing}"
+        [ -z "$need" ] || go get $need
+        go mod tidy
+      }
+      d="${{targets.destdir}}"
+      mkdir -p "$d/plugins" "$d/usr/local/bin" "$d/licenses"
+      cp LICENSE.md "$d/licenses/LICENSE"
+      # metadata.mk pins what the plugins are built from
+      CNI=268232e54c89bae2bf2b1548e03ff183a7a6f9e9 FL=v1.2.0-flannel2-go1.22.7
+      grep -qx "CNI_VERSION=$CNI" metadata.mk && grep -qx "FLANNEL_VERSION=$FL" metadata.mk || { echo "FATAL: the plugin versions moved"; exit 1; }
+      floorpass
+      go build -buildvcs=false -trimpath -ldflags "-s -w" -o "$d/usr/local/bin/install-cni-plugins" ./third_party/cni-plugins/cmd/install
+
+      mkdir /tmp/cni && cd /tmp/cni
+      curl -fsSL -o c.tgz "https://github.com/containernetworking/plugins/archive/$CNI.tar.gz"
+      echo "5d2b4e4fe60fecb19a4163b7471fb1cebb614bfafad9b50dc861a33deb05727f  c.tgz" | sha256sum -c -
+      tar -xzf c.tgz --strip-components=1
+      rm -rf vendor
+      floorpass   # upstream's own patch raises dependencies too; the floors here are higher
+      for p in ipam/host-local main/loopback meta/portmap meta/tuning; do
+        go build -buildvcs=false -trimpath -ldflags "-s -w -X github.com/containernetworking/plugins/pkg/utils/buildversion.BuildVersion=v${{package.version}}" -o "$d/plugins/${p##*/}" "./plugins/$p"
+      done
+
+      mkdir /tmp/fl && cd /tmp/fl
+      curl -fsSL -o f.tgz "https://github.com/projectcalico/flannel-cni-plugin/archive/refs/tags/$FL.tar.gz"
+      echo "b9be5266b8f6b3f59439e5b49f5fb2040c29ad092fa518eeda7c1c73137c9bc5  f.tgz" | sha256sum -c -
+      tar -xzf f.tgz --strip-components=1
+      rm -rf vendor
+      floorpass
+      go build -buildvcs=false -trimpath -ldflags "-s -w -X main.Version=$FL" -o "$d/plugins/flannel" .
+
+test:
+  pipeline:
+    - runs: |
+        CNI_COMMAND=VERSION /plugins/portmap

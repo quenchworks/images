@@ -18,6 +18,7 @@ environment:
       - build-base
       - busybox
       - ca-certificates-bundle
+      - curl
       - go-1.27
 
 pipeline:
@@ -46,20 +47,28 @@ pipeline:
       B="${{targets.destdir}}/usr/bin"
       mkdir -p "$B"
       floorpass
-      # pkg/render/istio go:embeds the Istio charts the Makefile downloads (ISTIO_VERSION
-      # 1.29.2 in v1.42.2). Re-check the version and these sums when the operator moves.
-      for c in base:d91cb59b82612dd35949233613b015e7eb7bd787871368d7db9a85c45b82237b \
-               istiod:27a325a48cebad6dbdb0afea485b124b2d3fe618378e98edd5bd9b6805a270e7 \
-               cni:93a1bb04518059d8f74025367a7c37d2581c0705e2a47bd1cca447ab86633b34 \
-               ztunnel:6e19281c8f44e4b036f4eff01217f4420cd51e7705a1ecfd8703c03e8d2a2b2b; do
-        # Istio's OCI chart registry serves the same tgz as the chart layer (digest = these sums); the
-        # istio-release GCS bucket started refusing anonymous reads (403) on 2026-12-10.
-        wget -q -O "pkg/render/istio/${c%%:*}.tgz" "https://gcr.io/v2/istio-release/charts/${c%%:*}/blobs/sha256:${c#*:}"
-        echo "${c#*:}  pkg/render/istio/${c%%:*}.tgz" | sha256sum -c -
+      # pkg/render/istio go:embeds the four Istio charts the Makefile downloads. Istio's chart bucket and
+      # registry stopped serving anonymous readers in 2026-12, so take them from its GitHub release, which
+      # carries the same charts with the version filled in. Re-check when ISTIO_VERSION moves.
+      ISTIO=1.29.10
+      grep -q "^ISTIO_VERSION ?= $ISTIO$" Makefile || { echo "FATAL: Makefile ISTIO_VERSION moved; update the charts"; exit 1; }
+      wget -q -O /tmp/istio.tgz "https://github.com/istio/istio/releases/download/$ISTIO/istio-$ISTIO-linux-amd64.tar.gz"
+      echo "a7179e97494fb4bb4f2a5d554b48970bd350634d987e31033f32898445910231  /tmp/istio.tgz" | sha256sum -c -
+      mkdir /tmp/istio && tar -xzf /tmp/istio.tgz -C /tmp/istio "istio-$ISTIO/manifests"
+      ch="/tmp/istio/istio-$ISTIO/manifests/charts"
+      mv "$ch/istio-control/istio-discovery" "$ch/istiod"; mv "$ch/istio-cni" "$ch/cni"
+      for c in base istiod cni ztunnel; do
+        grep -qx "version: $ISTIO" "$ch/$c/Chart.yaml"
+        tar -czf "pkg/render/istio/$c.tgz" -C "$ch" "$c"
       done
-      grep -q '^ISTIO_VERSION ?= 1.29.2$' Makefile || { echo "FATAL: Makefile ISTIO_VERSION moved; update the charts"; exit 1; }
+      # pkg/render/gatewayapi go:embeds the Envoy Gateway chart; its layer on Docker Hub, by digest
+      grep -q '^ENVOY_GATEWAY_VERSION ?= v1.9.3$' Makefile || { echo "FATAL: Makefile ENVOY_GATEWAY_VERSION moved; update the chart"; exit 1; }
+      eg=1a152513adbcdb0527d7bbe3ea9b090abeb87e4ec9f34b2c18ac8c37f3177541
+      tok="$(curl -fsSL 'https://auth.docker.io/token?service=registry.docker.io&scope=repository:envoyproxy/gateway-helm:pull' | sed 's/.*"token":"\([^"]*\)".*/\1/')"
+      curl -fsSL -H "Authorization: Bearer $tok" -o pkg/render/gatewayapi/gateway-helm.tgz "https://registry-1.docker.io/v2/envoyproxy/gateway-helm/blobs/sha256:$eg"
+      echo "$eg  pkg/render/gatewayapi/gateway-helm.tgz" | sha256sum -c -
       go build -buildvcs=false -trimpath -tags osusergo,netgo \
-        -ldflags "-s -w -X github.com/tigera/operator/version.VERSION=v${{package.version}}" -o "$B/operator" ./cmd/main.go
+        -ldflags "-s -w -X github.com/tigera/operator/version.VERSION=v${{package.version}}" -o "$B/operator" ./cmd
       for b in operator; do
         v="$(go version -m "$B/$b" | awk '$2 == "golang.org/x/sys" { print $3 }')"
         [ -z "$v" ] || ! vlt "$v" v0.47.0 || { echo "FATAL: $b links golang.org/x/sys $v"; exit 1; }

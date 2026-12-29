@@ -679,6 +679,8 @@ var table = map[string]check{
 	"calico-node":                     {src: ghRel("projectcalico/calico"), n: 1},
 	"calico-pod2daemon-flexvol":       {src: ghRel("projectcalico/calico"), n: 1},
 	"calico-typha":                    {src: ghRel("projectcalico/calico"), n: 1},
+	"calico-calico":                   {src: ghRel("projectcalico/calico"), n: 1},
+	"calico-third-party-cni-plugins":  {src: ghRel("projectcalico/calico"), n: 1},
 	"clamav":                          {src: ghRel("Cisco-Talos/clamav"), lines: 2, f: filter{keep: prefix("clamav-"), clean: trim("clamav-")}},
 	"clickhouse": {src: ghRel("ClickHouse/ClickHouse"), lines: 2, f: filter{
 		keep:  func(t string) bool { return strings.Contains(t, "-stable") },

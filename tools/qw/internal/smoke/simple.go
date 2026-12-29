@@ -341,7 +341,10 @@ echo tools present`))
 		t.Logf("%s", out)
 		t.WantVersionV(out)
 		// its built-in image list is the Calico release the calico-* images are built from
-		t.Contains(t.Run("-print-images", "list"), "calico/node:v3.32.0", "operator image list")
+		list := t.Run("-print-images", "list")
+		for _, i := range []string{"calico", "node", "third-party-cni-plugins"} {
+			t.Contains(list, "calico/"+i+":v3.33.1", "operator image list")
+		}
 		t.Logf("smoke test passed")
 	})
 	register("duckdb", stamped(`v[0-9]+\.[0-9]+\.[0-9]+`, "--version"))
@@ -511,20 +514,6 @@ test -d /etc/ceph-monitoring && test -f /etc/rook-external/create-external-clust
 		if len(es) != 1 || es[0].Mode&0o777 != 0o664 || es[0].Uid != 999 || es[0].Gid != 0 {
 			t.Fatalf("/status/status.json must be 0664 999:0, got %v", es)
 		}
-		t.Logf("smoke test passed")
-	})
-	register("calico-node", func(t *T) {
-		out := t.RunEntry("/usr/bin/calico-node", "-v")
-		t.Logf("%s", out)
-		t.WantVersionV(out)
-		// BIRD, the BPF objects, Wolfi's runit services, and no Go modules left in the Wolfi SPDX
-		t.Logf("%s", t.RunEntry("/bin/bash", "-c", `set -e
-for b in calico-node mountns bird bird6 birdcl start_runit ip ipset iptables-nft modprobe conntrack; do command -v $b >/dev/null || { echo "missing $b"; exit 1; }; done
-bird --version 2>&1 | head -1
-ls /usr/lib/calico/bpf/*.o >/dev/null
-test -d /etc/service/available/felix && test -d /etc/calico/confd/templates
-f=$(ls /var/lib/db/sbom/calico-node-*.spdx.json)
-! grep -q "pkg:golang/" $f || { echo "Wolfi SPDX still lists Go modules: $f"; exit 1; }`))
 		t.Logf("smoke test passed")
 	})
 }

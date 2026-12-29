@@ -1,20 +1,13 @@
-# Go binaries of calico-node built from source, laid over Wolfi's calico-node-__MINOR__.
+# calico-node, all from source since 3.33.1: Calico's combined binary with cgo (Felix, confd, node startup),
+# its BPF programs (clang), BIRD from projectcalico/bird and the nftables release Calico pins. Service
+# scripts and confd templates come from the same tag. Sources of the GPL parts are in /included-source.
 package:
   name: quench-calico-node
   version: __VER__
   epoch: 0
-  description: "Quenchworks calico-node Go binaries over Wolfi's Calico node package"
+  description: "Quenchworks Calico node agent (Felix, BIRD, confd)"
   copyright:
-    - license: Apache-2.0
-  # Do not advertise cmd:calico-node: calico-node-__MINOR__ provides it too, and apk
-  # disqualifies a second provider; `replaces` lets our files win instead.
-  options:
-    no-commands: true
-  dependencies:
-    replaces:
-      - calico-node-__MINOR__    # our calico-node, mountns and corrected SPDX win over its copies
-    runtime:
-      - calico-node-__MINOR__=__WOLFI__
+    - license: Apache-2.0 AND GPL-2.0-only
 
 environment:
   contents:
@@ -23,121 +16,144 @@ environment:
     repositories:
       - https://packages.wolfi.dev/os
     packages:
+      - autoconf
+      - automake
+      - bash
+      - bison
       - build-base
       - busybox
       - ca-certificates-bundle
-      - go-1.27
-      - libbpf-dev
+      - clang-22
+      - coreutils
+      - curl
       - elfutils-dev
+      - findutils
+      - flex
+      - gawk
+      - gmp-dev
+      - go-1.27
+      - jansson-dev
+      - libbpf-dev
+      - libmnl-dev
+      - libpcap-dev
+      - libtool
+      - linux-headers
+      - llvm-22
+      - ncurses-dev
+      - patch
+      - pkgconf
+      - readline-dev
+      - xz
       - zlib-dev
-      - libpcap-dev          # gopacket/pcap
-      - jq
-      - calico-node-__MINOR__=__WOLFI__   # its SPDX is rewritten below
 
 pipeline:
   - uses: fetch
     with:
       uri: https://github.com/projectcalico/calico/archive/refs/tags/v${{package.version}}.tar.gz
       expected-sha256: __SHA256__
-  - runs: |
+  - name: BPF programs
+    runs: |
+      set -eu
+      export PATH="/usr/lib/llvm-22/bin:$PATH"
+      get() { curl -fsSL -o "$2" "$1"; echo "$3  $2" | sha256sum -c -; }
+      grep -qx 'LIBBPF_VERSION=v1.6.2' metadata.mk || { echo "FATAL: libbpf moved"; exit 1; }
+      get https://github.com/libbpf/libbpf/archive/refs/tags/v1.6.2.tar.gz /tmp/libbpf.tgz 16f31349c70764cba8e0fad3725cc9f52f6cf952554326aa0229daaa21ef4fbd
+      mkdir -p felix/bpf-gpl/libbpf
+      tar -xzf /tmp/libbpf.tgz -C felix/bpf-gpl/libbpf --strip-components=1
+      touch felix/bpf-gpl/.libbpf-v1.6.2
+      # tc.c wants iproute2's bpf_elf.h, which Wolfi does not package
+      get https://mirrors.edge.kernel.org/pub/linux/utils/net/iproute2/iproute2-6.18.0.tar.xz /tmp/ip.txz 6ba520e1975e4c50dc931eeae91ea37c198b8a173744885f8895b84325f9d456
+      mkdir -p /tmp/inc/iproute2
+      tar -xJf /tmp/ip.txz -O iproute2-6.18.0/include/bpf_elf.h > /tmp/inc/iproute2/bpf_elf.h
+      case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+      # the GPL sources, before the build litters them
+      inc="${{targets.destdir}}/included-source"; mkdir -p "$inc"
+      tar -cJf "$inc/felix-ebpf-gpl.tar.xz" --exclude=libbpf felix/bpf-gpl
+      out="${{targets.destdir}}/usr/lib/calico/bpf"; mkdir -p "$out"
+      for d in bpf-gpl bpf-apache; do
+        C_INCLUDE_PATH=/tmp/inc make -C "felix/$d" -j"$(nproc)" ARCH=$arch LIBBPF_VERSION=v1.6.2 all
+        cp -r "felix/$d/bin/." "$out/"
+      done
+      n=$(ls "$out"/*.o | wc -l); echo "BPF objects: $n"
+      [ "$n" -gt 100 ]
+      # felix links libbpf statically, against the headers its cgo code was written for
+      # -Wno-error: glibc 2.44 types strstr and strchr by their argument, which this libbpf predates
+      make -C felix/bpf-gpl/libbpf/src -j"$(nproc)" BUILD_STATIC_ONLY=1 OBJDIR=$arch EXTRA_CFLAGS="-fPIC -Wno-error"
+
+  - name: Calico
+    runs: |
       set -eu
       export CGO_ENABLED=1 GOFLAGS=-mod=mod GOTOOLCHAIN=local GOWORK=off
-      export CGO_CFLAGS="-I/usr/include/bpf" CGO_LDFLAGS="-lbpf -lelf -lz"
+      case "$(uname -m)" in x86_64) arch=amd64 ;; aarch64) arch=arm64 ;; esac
+      export CGO_CFLAGS="-I$PWD/felix/bpf-gpl/libbpf/src -I$PWD/felix/bpf-gpl/libbpf/include/uapi -I$PWD/felix/bpf-gpl"
+      export CGO_LDFLAGS="-L$PWD/felix/bpf-gpl/libbpf/src/$arch -lbpf -lelf -lz"
       # FLOORS, not pins: raise a module only where go.mod has it below the floor.
-      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 golang.org/x/mod@v0.42.0 golang.org/x/sys@v0.50.0 google.golang.org/grpc@v1.83.2 go.opentelemetry.io/otel/sdk@v1.47.0 github.com/google/cel-go@v0.29.0 github.com/gopacket/gopacket@v1.7.2 github.com/klauspost/compress@v1.20.2"
+      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 golang.org/x/mod@v0.42.0 golang.org/x/sys@v0.50.0 google.golang.org/grpc@v1.83.2 github.com/google/cel-go@v0.29.2 github.com/gopacket/gopacket@v1.7.2 github.com/klauspost/compress@v1.20.2"
       # CVE-2026-128085 (otel 1.47.0): floor every otel v1 module the build uses, as one family
       for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
         FLOOR="$FLOOR $m"
       done
       # Go semver order (a release outranks its prereleases); busybox sort -V does not.
       vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
-      # Port of upstream 04415b7057 (on master and release-v3.32, in no 3.32 tag): under Go
-      # 1.26's map implementation encoding/json panics on uniquelabels' unique.Handle keys
-      # ("makeslice: len out of range") and json-iterator trips the concurrent map check.
-      # Typha crash-looped in the chart's kind gate. Marshal labels as map[string]string
-      # and drop the jsoniter wrapper for encoding/json, as upstream did.
-      cat > libcalico-go/lib/json/json.go <<'GO'
-      package json
+      floorpass() {
+        need=""
+        for mv in $FLOOR; do
+          have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+          case "$have" in v[0-9]*) ;; *) continue ;; esac
+          vlt "$have" "${mv#*@}" && need="$need $mv"
+        done
+        echo "raising:${need:- nothing}"
+        [ -z "$need" ] || go get $need
+        go mod tidy
+      }
+      d="${{targets.destdir}}"
+      mkdir -p "$d/usr/bin" "$d/etc" "$d/licenses"
+      floorpass
+      go build -buildvcs=false -trimpath -ldflags "-s -w -X github.com/projectcalico/calico/pkg/buildinfo.Version=v${{package.version}}" -o "$d/usr/bin/calico" ./cmd/calico
+      go build -buildvcs=false -trimpath -ldflags "-s -w" -o "$d/usr/bin/mountns" ./node/cmd/mountns
+      cp -a node/filesystem/etc/calico node/filesystem/etc/service node/filesystem/etc/rc.local "$d/etc/"
+      cp -a node/filesystem/sbin/. "$d/usr/bin/"
+      cp LICENSE.md "$d/licenses/LICENSE"
 
-      import "encoding/json"
-
-      func Marshal(v any) ([]byte, error) { return json.Marshal(v) }
-
-      func Unmarshal(data []byte, v any) error { return json.Unmarshal(data, v) }
-      GO
-      ul=lib/std/uniquelabels/unique_labels.go
-      sed -i 's|return json.Marshal(i.m)|return json.Marshal(i.RecomputeOriginalMap())|' "$ul"
-      awk '/^func \(i \*Map\) UnmarshalJSON\(data \[\]byte\) error \{$/ {
-          print
-          print "\tvar sm map[string]string"
-          print "\tif err := json.Unmarshal(data, &sm); err != nil {\n\t\treturn err\n\t}"
-          print "\tif sm == nil {\n\t\ti.m = nil\n\t\treturn nil\n\t}"
-          print "\thm := make(handleMap, len(sm))"
-          print "\tfor k, v := range sm {\n\t\thm[uniquestr.Make(k)] = uniquestr.Make(v)\n\t}"
-          print "\ti.m = hm\n\treturn nil"
-          skip = 1; next }
-        skip && /^}$/ { skip = 0 }
-        !skip' "$ul" > "$ul.new" && mv "$ul.new" "$ul"
-      grep -q 'json.Marshal(i.RecomputeOriginalMap())' "$ul" && grep -q 'var sm map\[string\]string' "$ul" \
-        && ! grep -q jsoniter libcalico-go/lib/json/json.go || { echo "FATAL: Go 1.26 JSON port did not apply"; exit 1; }
-
-      need=""
-      for mv in $FLOOR; do
-        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
-        case "$have" in v[0-9]*) ;; *) continue ;; esac
-        vlt "$have" "${mv#*@}" && need="$need $mv"
+  - name: BIRD and nftables
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"; inc="$d/included-source"
+      get() { curl -fsSL -o "$2" "$1"; echo "$3  $2" | sha256sum -c -; }
+      grep -qx 'BIRD_VERSION=v0.3.3-211-g9111ec3c' metadata.mk || { echo "FATAL: BIRD moved"; exit 1; }
+      get https://github.com/projectcalico/bird/archive/9111ec3c3ff3e769727a5940d3d829a0be8b5201.tar.gz "$inc/bird.tar.gz" 5aaf11e2f0ba3c44cdf27746c0b5da631befd67636579ff5e2ac65b144bee0b3
+      mkdir /tmp/bird && tar -xzf "$inc/bird.tar.gz" -C /tmp/bird --strip-components=1
+      cd /tmp/bird && autoreconf
+      # two builds, one per address family, as create_binaries.sh does; gnu11 and -fcommon for its C dialect
+      for fam in 6 4; do
+        mkdir "o$fam" && cd "o$fam"
+        [ $fam = 6 ] && opt="--enable-ipv6=yes --with-sysconfig=linux-v6" || opt="--with-sysconfig=linux"
+        CFLAGS="-O2 -fcommon -std=gnu11 -fno-strict-aliasing -Wno-error=implicit-function-declaration -Wno-error=incompatible-pointer-types" \
+          ../configure --with-protocols="bfd bgp pipe static" --enable-client=no --enable-pthreads=yes --runstatedir=/var/run/calico $opt
+        make -j"$(nproc)" bird birdcl
+        s=$([ $fam = 6 ] && echo 6 || true)
+        install -Dm755 bird "$d/usr/bin/bird$s"; install -Dm755 birdcl "$d/usr/bin/birdcl$s"
+        cd ..
       done
-      echo "raising:${need:- nothing}"
-      [ -z "$need" ] || go get $need
-      go mod tidy
-
-      # felix includes libbpf's internal str_error.h (upstream builds libbpf from its own
-      # submodule); Wolfi's libbpf-dev ships only the public headers. Use the public
-      # libbpf_strerror instead and assert both edits took.
-      api=felix/bpf/libbpf/libbpf_api.h
-      sed -i 's|#include "str_error.h"|#define STRERR_BUFSIZE 128|' "$api"
-      sed -i 's|cp = libbpf_strerror_r(err, errmsg, sizeof(errmsg));|libbpf_strerror(err, errmsg, sizeof(errmsg)); cp = errmsg;|' "$api"
-      ! grep -q 'str_error.h\|libbpf_strerror_r' "$api" || { echo "FATAL: libbpf_api.h patch did not apply"; exit 1; }
-
-      B=github.com/projectcalico/calico/pkg/buildinfo
-      out="${{targets.destdir}}/usr/bin"
-      mkdir -p "$out"
-      go build -tags cgo -buildvcs=false -trimpath \
-        -ldflags "-s -w -X $B.Version=v${{package.version}} -X github.com/projectcalico/calico/node/pkg/lifecycle/startup.VERSION=v${{package.version}}" \
-        -o "$out/calico-node" ./node/cmd/calico-node
-      go build -tags cgo -buildvcs=false -trimpath -ldflags "-s -w" -o "$out/mountns" ./node/cmd/mountns
-
-      # The apk-level advisories VEXed in vex.openvex.json name gopacket, compress, grpc and otel;
-      # assert the binaries that replace Wolfi's carry the fixed versions.
-      for bin in "$out/calico-node" "$out/mountns"; do
-        go version -m "$bin" | awk '$1=="dep"||$1=="=>"{print $2, $3}' > /tmp/deps.txt
-        while read -r mod floor; do
-          v="$(awk -v m="$mod" '$1==m{print $2}' /tmp/deps.txt | tail -1)"
-          [ -z "$v" ] && continue
-          vlt "$v" "$floor" && { echo "FATAL: ${bin##*/} links $mod $v, below $floor"; exit 1; }
-          echo "${bin##*/}: $mod $v"
-        done <<'DEPS'
-      github.com/gopacket/gopacket v1.7.2
-      github.com/klauspost/compress v1.20.2
-      google.golang.org/grpc v1.83.2
-      go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.45.0
-      DEPS
-      done
-
-      # Wolfi's SPDX for the package lists the Go modules of ITS binaries, which these
-      # replace; keep its other entries (BIRD, files) and drop the pkg:golang ones.
-      src="$(ls /var/lib/db/sbom/calico-node-__MINOR__-*.spdx.json)"
-      test "$(echo "$src" | wc -l)" = 1
-      mkdir -p "${{targets.destdir}}/var/lib/db/sbom"
-      jq '.packages |= map(select(([.externalRefs[]?.referenceLocator | strings | startswith("pkg:golang/")] | any) | not))
-        | ([.packages[].SPDXID] + [.SPDXID] + [.files[]?.SPDXID]) as $ids
-        | .relationships |= map(select((.spdxElementId as $a | $ids | index($a)) and (.relatedSpdxElement as $b | $ids | index($b))))' \
-        "$src" > "${{targets.destdir}}/var/lib/db/sbom/${src##*/}"
-      n_before="$(jq '.packages | length' "$src")"; n_after="$(jq '.packages | length' "${{targets.destdir}}/var/lib/db/sbom/${src##*/}")"
-      echo "SPDX packages: $n_before -> $n_after"
-      [ "$n_after" -lt "$n_before" ] || { echo "FATAL: no pkg:golang entries removed; re-check the SPDX layout"; exit 1; }
+      cd "$OLDPWD" 2>/dev/null || true
+      cd /home/build
+      # Calico pins nftables 1.1.1: a newer nft writes tables an older one on the host cannot read
+      # (projectcalico/calico#11750). Built with upstream's one patch.
+      grep -qx 'NFTABLES_VER=1.1.1' metadata.mk && grep -qx 'LIBNFTNL_VER=1.2.8' metadata.mk || { echo "FATAL: nftables moved"; exit 1; }
+      get https://netfilter.org/projects/libnftnl/files/libnftnl-1.2.8.tar.xz "$inc/libnftnl-1.2.8.tar.xz" 37fea5d6b5c9b08de7920d298de3cdc942e7ae64b1a3e8b880b2d390ae67ad95
+      get https://netfilter.org/projects/nftables/files/nftables-1.1.1.tar.xz "$inc/nftables-1.1.1.tar.xz" 6358830f3a64f31e39b0ad421d7dadcd240b72343ded48d8ef13b8faf204865a
+      cp hack/rpms/nftables/patches/*.patch "$inc/"
+      mkdir /tmp/nl /tmp/nt
+      tar -xJf "$inc/libnftnl-1.2.8.tar.xz" -C /tmp/nl --strip-components=1
+      tar -xJf "$inc/nftables-1.1.1.tar.xz" -C /tmp/nt --strip-components=1
+      (cd /tmp/nl && ./configure --prefix=/tmp/nlroot --disable-shared --enable-static --with-pic && make -j"$(nproc)" install)
+      (cd /tmp/nt && patch -p1 < "$inc/nftables-set_make_key-tolerate-unknown-typeof-udata.patch" \
+        && PKG_CONFIG_PATH=/tmp/nlroot/lib/pkgconfig ./configure --prefix=/usr --disable-man-doc --with-json --without-cli --disable-shared \
+        && make -j"$(nproc)")
+      install -Dm755 /tmp/nt/src/nft "$d/usr/bin/nft"
+      strip "$d"/usr/bin/bird* "$d/usr/bin/nft"
 
 test:
   pipeline:
     - runs: |
-        /usr/bin/calico-node -v
+        /usr/bin/calico version
