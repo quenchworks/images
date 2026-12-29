@@ -1,0 +1,409 @@
+# InvoiceShelf from source (git tag) on Wolfi php-8.5-fpm + nginx (nginx comes from the sibling quench-nginx package,
+# installed by apko): composer for the PHP side, pnpm and vite for the web app.
+package:
+  name: quench-invoiceshelf
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened InvoiceShelf (invoices, estimates, expenses) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-fpm
+      - php-8.5-fpm-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-exif
+      - php-8.5-exif-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pcntl
+      - php-8.5-pcntl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-posix
+      - php-8.5-posix-config
+      - php-8.5-redis
+      - php-8.5-redis-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+      # InvoiceShelf's own backup dumps the database with its client
+      - sqlite
+      - postgresql-18-client
+      - mariadb-12.3-dump
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - git
+      - patch
+      - nodejs-26
+      - npm
+      - php-8.5
+      - php-8.5-config
+      - php-8.5-bcmath
+      - php-8.5-bcmath-config
+      - php-8.5-ctype
+      - php-8.5-ctype-config
+      - php-8.5-curl
+      - php-8.5-curl-config
+      - php-8.5-dom
+      - php-8.5-dom-config
+      - php-8.5-exif
+      - php-8.5-exif-config
+      - php-8.5-fileinfo
+      - php-8.5-fileinfo-config
+      - php-8.5-gd
+      - php-8.5-gd-config
+      - php-8.5-iconv
+      - php-8.5-iconv-config
+      - php-8.5-intl
+      - php-8.5-intl-config
+      - php-8.5-mbstring
+      - php-8.5-mbstring-config
+      - php-8.5-mysqlnd
+      - php-8.5-mysqlnd-config
+      - php-8.5-openssl
+      - php-8.5-openssl-config
+      - php-8.5-pcntl
+      - php-8.5-pcntl-config
+      - php-8.5-pdo
+      - php-8.5-pdo-config
+      - php-8.5-pdo_sqlite
+      - php-8.5-pdo_sqlite-config
+      - php-8.5-pdo_mysql
+      - php-8.5-pdo_mysql-config
+      - php-8.5-pdo_pgsql
+      - php-8.5-pdo_pgsql-config
+      - php-8.5-posix
+      - php-8.5-posix-config
+      - php-8.5-redis
+      - php-8.5-redis-config
+      - php-8.5-simplexml
+      - php-8.5-simplexml-config
+      - php-8.5-sodium
+      - php-8.5-sodium-config
+      - php-8.5-xml
+      - php-8.5-xml-config
+      - php-8.5-xmlreader
+      - php-8.5-xmlreader-config
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip
+      - php-8.5-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/InvoiceShelf/InvoiceShelf/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: PHP dependencies, tested with upstream's own suite
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)" COMPOSER_MEMORY_LIMIT=-1
+      [ "$(head -n 1 version.md | tr -d '\r')" = '${{package.version}}' ]
+      composer config --global github-protocols https
+      # the lock of 2.4.9 has open advisories in all of these (2026-12-30); their ranges in composer.json take the fixes
+      composer update --no-interaction --no-progress --no-scripts --prefer-dist --with-all-dependencies \
+        laravel/framework 'guzzlehttp/*' 'symfony/*' 'league/*' 'dompdf/*' mtdowling/jmespath.php nesbot/carbon
+      # in a copy: the tests leave uploads and folders behind
+      t="$(mktemp -d)"; cp -a . "$t/app"
+      ( cd "$t/app"; cp .env.testing .env; mkdir -p storage/framework/views storage/framework/sessions storage/framework/cache/data
+        php -d memory_limit=1G vendor/bin/pest --colors=never )
+      rm -rf "$t"
+      composer install --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader
+
+  # Upstream's setup pages open for everybody while the database does not answer, and take new database settings there. The
+  # image sets InvoiceShelf up before the server listens (invoiceshelf-setup.php), so they stay closed.
+  - name: Keep the setup pages closed, back up the uploads, send clean PDFs
+    runs: |
+      set -eu
+      patch -p1 --fuzz=0 -i /home/build/setup-stays-closed.patch
+      patch -p1 --fuzz=0 -i /home/build/backup-storage.patch
+      # upstream put a whole HTTP response into the body, so its PDFs start with header lines instead of %PDF
+      patch -p1 --fuzz=0 -i /home/build/pdf-body.patch
+      rm -rf bootstrap/cache/*.php
+      APP_KEY=base64:$(head -c 32 /dev/urandom | base64) php artisan package:discover --ansi
+      test -s bootstrap/cache/packages.php
+      rm -f bootstrap/cache/services.php
+
+  - name: Build the web app
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" CI=true
+      p="$(mktemp -d)"; npm install -g --prefix "$p" "$(node -p 'require("./package.json").packageManager.split("+")[0]')"
+      export PATH="$p/bin:$PATH"
+      # libraries that end up in the browser's scripts, where scanners cannot read versions: newest in upstream's ranges,
+      # and past upstream's exact pins for axios and vite
+      sed -i -E 's/"axios": "[0-9.]+"/"axios": "^1.23.0"/; s/"vite": "[0-9.]+"/"vite": "^8.3.7"/' package.json
+      rm pnpm-lock.yaml
+      pnpm install --no-frozen-lockfile --ignore-scripts
+      cat > "$HOME/check.cjs" <<'JS'
+      // every copy in the lock, not only the direct one
+      const lock = require("fs").readFileSync("pnpm-lock.yaml", "utf8");
+      const all = [...lock.matchAll(/^  '?(@?[^@'\s]+)@([0-9][^:'(]*)'?:/gm)];
+      const older = (v, min) => { const a = v.split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+      for (const [k, min] of Object.entries({ axios: "1.22.0", "vue-i18n": "11.4.22", "@intlify/core-base": "11.4.22", "@intlify/shared": "11.4.22", "@tiptap/core": "3.30.5", moment: "2.31.0", "prosemirror-view": "1.42.3", vite: "8.3.7" })) {
+        const have = all.filter(m => m[1] === k).map(m => m[2]);
+        if (!have.length) throw new Error("no " + k);
+        for (const v of have) { console.log(k, v); if (older(v, min)) throw new Error(k + " " + v + " is below " + min); }
+      }
+      JS
+      node "$HOME/check.cjs"
+      pnpm build
+      test -s public/build/manifest.json
+
+  - name: Lay out /var/www/invoiceshelf and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/var/www/invoiceshelf"
+      install -d "$d" "${{targets.destdir}}/usr/share/invoiceshelf" "${{targets.destdir}}/usr/libexec"
+      [ -z "$(find storage -type f ! -name '.git*')" ] || { find storage -type f; exit 1; }
+      cp -a app artisan bootstrap composer.json composer.lock config database lang LICENSE public resources routes vendor version.md "$d/"
+      # the volume holds storage/ (uploads, SQLite, sessions, custom PDF templates) and the modules from the marketplace
+      cp -a storage "${{targets.destdir}}/usr/share/invoiceshelf/storage-skel"
+      ln -s /var/lib/invoiceshelf/storage "$d/storage"
+      ln -s /var/lib/invoiceshelf/modules "$d/Modules"
+      rm -rf "$d/public/storage"; ln -s /var/lib/invoiceshelf/storage/app/public "$d/public/storage"
+      cat > "${{targets.destdir}}/usr/libexec/invoiceshelf-init" <<'SH'
+      #!/bin/sh
+      # seeds storage/ on the volume, migrates, sets up the first admin and company from the environment (once), then
+      # runs supervisord (php-fpm, nginx and the scheduler)
+      set -eu
+      case "${APP_KEY:-}" in
+        # the second one was printed in upstream's .env.example, so everybody knows it
+        ""|base64:kgk/4DW1vEVy7aEvet5FPp5un6PIGe/so8H0mvoUtW0=) echo "APP_KEY is not set: base64:<32 random bytes>, e.g. from openssl rand -base64 32" >&2; exit 1 ;;
+      esac
+      S=/var/lib/invoiceshelf/storage
+      mkdir -p "$S" /var/lib/invoiceshelf/modules
+      [ -n "$(ls -A "$S")" ] || cp -r /usr/share/invoiceshelf/storage-skel/. "$S/"
+      mkdir -p "$S/framework/views" "$S/framework/cache/data" "$S/framework/sessions" "$S/logs" "$S/fonts" "$S/app/public" "$S/app/templates/pdf"
+      case "${DB_CONNECTION:-sqlite}" in
+        sqlite)
+          f="${DB_DATABASE:-$S/app/database.sqlite}"
+          [ -f "$f" ] || : > "$f" ;;
+        pgsql|mysql|mariadb)
+          i=0
+          until php -r '$pg = getenv("DB_CONNECTION") === "pgsql"; new PDO(sprintf("%s:host=%s;port=%s;dbname=%s", $pg ? "pgsql" : "mysql", getenv("DB_HOST"), getenv("DB_PORT") ?: ($pg ? "5432" : "3306"), getenv("DB_DATABASE")), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));' 2>/dev/null; do
+            i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database (DB_HOST) did not answer" >&2; exit 1; }
+            sleep 2
+          done ;;
+        *) echo "DB_CONNECTION is sqlite, pgsql, mysql or mariadb, not $DB_CONNECTION" >&2; exit 1 ;;
+      esac
+      cd /var/www/invoiceshelf
+      php artisan migrate --force
+      php /usr/libexec/invoiceshelf-setup.php
+      php artisan view:clear >/dev/null
+      exec /usr/bin/supervisord -c /etc/invoiceshelf/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/invoiceshelf-init"
+      # MariaDB's client insists on a checked TLS certificate; InvoiceShelf's own connection does not
+      install -d "${{targets.destdir}}/etc"
+      printf '[client]\nskip-ssl-verify-server-cert\n' > "${{targets.destdir}}/etc/my.cnf"
+      # What upstream's setup pages do, before the server listens. Upstream's seeder makes an admin with a public password,
+      # so the seeder and the change to the real one are one transaction.
+      cat > "${{targets.destdir}}/usr/libexec/invoiceshelf-setup.php" <<'PHP'
+      <?php
+      require '/var/www/invoiceshelf/vendor/autoload.php';
+      $app = require '/var/www/invoiceshelf/bootstrap/app.php';
+      $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+      use App\Models\{Company, CompanySetting, Country, Currency, Setting, User};
+      use App\Space\InstallUtils;
+
+      function stop(string $why): never { fwrite(STDERR, $why . "\n"); exit(1); }
+
+      if (User::query()->exists() && Setting::getSetting('profile_complete') === 'COMPLETED') {
+          InstallUtils::setCurrentVersion();
+          exit(0);
+      }
+      $email = (string) getenv('ADMIN_EMAIL');
+      $password = (string) getenv('ADMIN_PASSWORD');
+      if ($email === '' || $password === '') {
+          stop('not set up yet: set ADMIN_EMAIL and ADMIN_PASSWORD (and ADMIN_NAME, COMPANY_NAME, COMPANY_COUNTRY, COMPANY_CURRENCY)');
+      }
+      filter_var($email, FILTER_VALIDATE_EMAIL) || stop("ADMIN_EMAIL is not an e-mail address: $email");
+      strlen($password) >= 8 || stop('ADMIN_PASSWORD needs at least 8 characters');
+      $zone = getenv('COMPANY_TIMEZONE') ?: 'UTC';
+      in_array($zone, timezone_identifiers_list(), true) || stop("COMPANY_TIMEZONE is not a time zone: $zone");
+
+      Illuminate\Support\Facades\DB::transaction(function () use ($email, $password, $zone) {
+          if (!User::query()->exists()) {
+              Illuminate\Support\Facades\Artisan::call('db:seed', ['--force' => true]);
+          }
+          $code = strtoupper(getenv('COMPANY_CURRENCY') ?: 'USD');
+          $currency = Currency::where('code', $code)->first() ?? stop("COMPANY_CURRENCY is not known: $code");
+          $iso = strtoupper(getenv('COMPANY_COUNTRY') ?: 'US');
+          $country = Country::where('code', $iso)->first() ?? stop("COMPANY_COUNTRY is not a two-letter country code: $iso");
+          $admin = User::where('role', 'super admin')->orderBy('id')->first() ?? stop('the database has users and no admin');
+          $admin->update(['name' => getenv('ADMIN_NAME') ?: 'admin', 'email' => $email, 'password' => $password]);
+          $admin->setSettings(['language' => 'en']);
+          $company = $admin->companies()->first() ?? stop('the admin has no company');
+          $name = getenv('COMPANY_NAME') ?: 'My company';
+          $company->update(['name' => $name, 'slug' => Illuminate\Support\Str::slug($name) ?: 'company']);
+          $company->address()->updateOrCreate(['company_id' => $company->id], ['country_id' => $country->id]);
+          CompanySetting::setSettings(['currency' => (string) $currency->id, 'time_zone' => $zone, 'notification_email' => $email], $company->id);
+          InstallUtils::setCurrentVersion();
+          Setting::setSetting('profile_complete', 'COMPLETED');
+      });
+      echo "InvoiceShelf is set up, first admin: $email\n";
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/invoiceshelf.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /var/www/invoiceshelf/public;
+          charset utf-8;
+          client_max_body_size 32M;
+          access_log off;
+
+          location ~ /\. { return 403; }
+          location / { try_files $uri /index.php$is_args$args; }
+          # uploads: files only, never PHP
+          location ^~ /storage/ { try_files $uri =404; add_header X-Content-Type-Options nosniff; }
+          location ^~ /build/ { expires 30d; }
+          location = /index.php {
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root/index.php;
+              fastcgi_pass   127.0.0.1:9000;
+              fastcgi_read_timeout 120s;
+          }
+          location ~ \.php$ { return 404; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-invoiceshelf.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; APP_KEY, DB_*, APP_URL and the other settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-invoiceshelf.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 32M
+      post_max_size = 32M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      max_execution_time = 60
+      error_reporting = E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/invoiceshelf" "$d/etc/supervisor.d"
+      cat > "$d/etc/invoiceshelf/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+      # every minute: recurring invoices; daily: overdue invoices and expired estimates
+      printf '%s\n' '[program:scheduler]' 'command=/usr/bin/php /var/www/invoiceshelf/artisan schedule:work' \
+        'autostart=true' 'autorestart=true' 'priority=30' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/scheduler.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/invoiceshelf/public/index.php
+        test -L /var/www/invoiceshelf/storage
+        for e in gd exif zip intl pdo_sqlite pdo_pgsql pdo_mysql redis; do php -m | grep -qix "$e"; done
