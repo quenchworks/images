@@ -1,0 +1,55 @@
+diff --git a/cmd/command.go b/cmd/command.go
+index 47a82b8..e019150 100644
+--- a/cmd/command.go
++++ b/cmd/command.go
+@@ -133,10 +133,14 @@ To run answer, use:
+ 				c, err := conf.ReadConfig(path.GetConfigFilePath())
+ 				if err != nil {
+ 					fmt.Println("read config failed: ", err.Error())
+-					return
++					os.Exit(1)
+ 				}
+ 
+ 				fmt.Println("config file read successfully, try to connect database...")
++				// An unreachable database is not an empty one: the installer must not open for it.
++				if !cli.CheckDBConnection(c.Data.Database) {
++					os.Exit(1)
++				}
+ 				if cli.CheckDBTableExist(c.Data.Database) {
+ 					fmt.Println("connect to database successfully and table already exists, do nothing.")
+ 					return
+@@ -159,11 +163,11 @@ To run answer, use:
+ 			c, err := conf.ReadConfig(path.GetConfigFilePath())
+ 			if err != nil {
+ 				fmt.Println("read config failed: ", err.Error())
+-				return
++				os.Exit(1)
+ 			}
+ 			if err = migrations.Migrate(c.Debug, c.Data.Database, c.Data.Cache, upgradeVersion); err != nil {
+ 				fmt.Println("migrate failed: ", err.Error())
+-				return
++				os.Exit(1)
+ 			}
+ 			fmt.Println("upgrade done")
+ 		},
+diff --git a/internal/install/install_main.go b/internal/install/install_main.go
+index 30fc6dd..584a091 100644
+--- a/internal/install/install_main.go
++++ b/internal/install/install_main.go
+@@ -47,8 +47,14 @@ func Run(configPath string) {
+ 	}
+ 
+ 	// try to install by env
+-	if installByEnv, err := TryToInstallByEnv(); installByEnv && err != nil {
+-		fmt.Printf("[auto-install] try to init by env fail: %v\n", err)
++	// An unattended install ends here, done or failed: the installer below answers to any visitor.
++	if installByEnv, err := TryToInstallByEnv(); installByEnv {
++		if err != nil {
++			fmt.Printf("[auto-install] try to init by env fail: %v\n", err)
++			os.Exit(1)
++		}
++		fmt.Println("[auto-install] done")
++		os.Exit(0)
+ 	}
+ 
+ 	installServer := NewInstallHTTPServer()

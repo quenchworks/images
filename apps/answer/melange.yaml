@@ -1,0 +1,120 @@
+# Apache Answer from the release tag the way upstream's `make ui build` does it: pnpm builds the React app into ui/build,
+# go embeds it (CGO off, modernc SQLite). The generated Go files (swag, wire) are in the release, so nothing generates them.
+package:
+  name: quench-answer
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Apache Answer question and answer platform, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - git
+      - patch
+      - ca-certificates-bundle
+      - go-1.27
+      # build-only UI toolchain: pnpm (from npm, the version upstream names) + vite
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/apache/answer/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  # Upstream's own commands (2.0.4) go on after a failure: `init` opened the installer, which makes whoever opens the page
+  # first the admin, when an unattended install failed or the database did not answer; `upgrade` ended with success when the
+  # migration failed. The boot test covers both.
+  - name: Stop on a failed install or upgrade
+    runs: |
+      patch -p1 --fuzz=0 -i /home/build/unattended-start.patch
+      grep -q 'the installer must not open for it' cmd/command.go
+
+  - name: Build the web app
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" CI=true
+      p="$(mktemp -d)"; npm install -g --prefix "$p" "$(node -p 'require("./ui/package.json").packageManager.split("+")[0]')"
+      export PATH="$p/bin:$PATH"
+      cd ui
+      # Libraries that end up in the browser's scripts, where scanners cannot read versions (2026-12-30): i18next 21, axios
+      # 1.7, react-router 7.0, qs, lodash, diff, semver and uuid have open CVEs; js-yaml 3 comes with front-matter.
+      node -e '
+        const fs = require("fs"), p = JSON.parse(fs.readFileSync("package.json"));
+        p.pnpm = { ...p.pnpm, overrides: { ...p.pnpm?.overrides, "js-yaml@3": "3.15.2", "js-yaml@4": "4.3.2", "@babel/runtime@7": "^7.26.10" } };
+        fs.writeFileSync("package.json", JSON.stringify(p, null, 2));'
+      pnpm install --no-frozen-lockfile --ignore-scripts
+      pnpm update --prod --ignore-scripts i18next@^26.3.4 react-i18next@^17.1.13 axios@^1.22.0 react-router-dom@^7.18.5 \
+        qs@^6.16.1 lodash@^4.18.0 diff@^5.2.2 semver@^7.8.6 uuid@13.0.1
+      # the new type files need TypeScript 5, which reads the target for regular expressions; Vite sets the real one
+      pnpm update -D --ignore-scripts typescript@^5.9.0
+      sed -i 's/"target": "es5"/"target": "es2020"/' tsconfig.json
+      sed -i -E 's/return this\.instance\.(get|post|put|delete)\(/return this.instance.\1<any, any>(/' src/utils/request.ts
+      cat > "$HOME/check.cjs" <<'JS'
+      // every copy in the lock, not only the direct one
+      const lock = require("fs").readFileSync("pnpm-lock.yaml", "utf8");
+      const all = [...lock.matchAll(/^  '?(@?[^@'\s]+)@([0-9][^:'(]*)'?:/gm)];
+      const older = (v, min) => { const a = v.split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+      for (const [k, min] of Object.entries({ i18next: "26.3.4", axios: "1.22.0", "react-router": "7.18.5", qs: "6.16.1", lodash: "4.18.0", diff: "4.0.4", "follow-redirects": "1.16.0", "form-data": "4.0.6", "js-yaml": "3.15.2", "@babel/runtime": "7.26.10" })) {
+        const have = all.filter(m => m[1] === k).map(m => m[2]);
+        if (!have.length) throw new Error("no " + k);
+        for (const v of have) { console.log(k, v); if (older(v, min)) throw new Error(k + " " + v + " is below " + min); }
+      }
+      JS
+      node "$HOME/check.cjs"
+      # Node's own localStorage has no store here and hides the one of the tests' browser
+      NODE_OPTIONS=--no-experimental-webstorage pnpm test
+      pnpm build
+      pnpm check-locales
+      test -s build/index.html
+
+  - name: Build the server (static, CGO off)
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # floors, raised only when below (a bare go get downgrades once upstream passes it)
+      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 golang.org/x/sys@v0.50.0 golang.org/x/image@v0.47.0 github.com/buger/jsonparser@v1.1.2 filippo.io/edwards25519@v1.1.1"
+      need=""
+      for f in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${f%@*}")"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        [ "$(printf '%s\n%s\n' "$have" "${f#*@}" | sort -V | head -1)" = "${f#*@}" ] || need="$need $f"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      # CVE-2023-36308: imaging 1.6.2 (no fixed release, upstream inactive since 2020) indexes its
+      # palette table with raw pixel values. Before x/image v0.41.0, x/image/bmp (registered by
+      # imaging) returned Paletted images with indexes past the palette, and a crafted upload
+      # panicked its request. The x/image floor above rejects those at decode; this also sizes
+      # imaging's table for every uint8 index in case another decoder ever does.
+      go mod vendor
+      sc=vendor/github.com/disintegration/imaging/scanner.go
+      sed -i 's/s\.palette = make(\[\]color\.NRGBA, len(img\.Palette))/s.palette = make([]color.NRGBA, 256+len(img.Palette))/' "$sc"
+      grep -q '256+len(img.Palette)' "$sc"
+      # upstream's check that the server finds the scripts of the new build in its index.html, then the tests of what the
+      # floors and the new libraries touch
+      go test -mod=vendor -count=1 -run '^TestGetStyleResolvesBuiltAssets$' -v ./internal/controller/ | tee /tmp/assets.log
+      grep -q '^--- PASS: TestGetStyleResolvesBuiltAssets' /tmp/assets.log
+      go test -mod=vendor ./internal/base/... ./internal/router/... ./internal/service/... ./pkg/...
+      go build -mod=vendor -trimpath -ldflags "-s -w -X github.com/apache/answer/cmd.Version=${{package.version}}" \
+        -o "${{targets.destdir}}/usr/bin/answer" ./cmd/answer
+      "${{targets.destdir}}/usr/bin/answer" --version | grep -F "${{package.version}}"
+
+test:
+  pipeline:
+    - runs: |
+        answer --version
