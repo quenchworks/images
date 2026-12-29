@@ -1,7 +1,7 @@
 name: build-semaphore
 
 # From-source build (Semaphore UI: Go with its Vue UI built and embedded; the image adds the catalog's
-# ansible package, git and an SSH client).
+# ansible and opentofu packages, bash, git and an SSH client).
 # build.conf is the SINGLE SOURCE OF TRUTH: NEWEST-ONLY, so prep emits the single
 # newest stable version (full X.Y.Z, as-is; the "last 3" slice is a no-op for one
 # entry). The build matrix fans it x both NATIVE arches (amd64 + arm64, no QEMU).
@@ -111,15 +111,17 @@ jobs:
           sed -e "$prog" melange.yaml > melange.rendered.yaml
           sed -e "$prog" apko.yaml    > apko.rendered.yaml
 
-      - name: Build packages from source (quench-ansible dep + semaphore, native ${{ matrix.arch.name }})
+      - name: Build packages from source (quench-ansible and quench-opentofu deps + semaphore, native ${{ matrix.arch.name }})
         run: |
           melange keygen "$RUNNER_TEMP/melange.rsa" && cp "$RUNNER_TEMP/melange.rsa.pub" .
-          # Inter-app dep: the image bundles quench-ansible@local, so build the ansible package into
-          # ./packages FIRST (at ansible's current newest version), then the semaphore package.
-          ( cd ../ansible && source build.conf
-            av="${VERSIONS[${#VERSIONS[@]}-1]}"
-            sed -e "$(render "$av")" melange.yaml > ansible.rendered.yaml )
-          melange build ../ansible/ansible.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          # Inter-app deps: the image bundles quench-ansible@local and quench-opentofu@local, so build these packages
+          # into ./packages FIRST (at their current newest version), then the semaphore package.
+          for dep in ansible opentofu; do
+            ( cd ../$dep && source build.conf
+              av="${VERSIONS[${#VERSIONS[@]}-1]}"
+              sed -e "$(render "$av")" melange.yaml > $dep.rendered.yaml )
+            melange build ../$dep/$dep.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
+          done
           melange build melange.rendered.yaml --arch ${{ matrix.arch.name }} --signing-key "$RUNNER_TEMP/melange.rsa" --out-dir ./packages
 
       - name: Assemble single-arch image for the scan gate

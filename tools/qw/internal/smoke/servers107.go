@@ -12,7 +12,7 @@ import (
 func init() {
 	// On a read-only rootfs with SQLite on a volume: `semaphore user add --admin` creates the first admin,
 	// the server serves its UI, the admin logs in and reads /api/user, a wrong password is refused, the
-	// admin survives a restart, and the bundled Ansible runs.
+	// admin survives a restart, and the bundled Ansible, bash and OpenTofu run.
 	register("semaphore", func(t *T) {
 		const base = "http://127.0.0.1:13000"
 		const pw = "Smoke-Admin-2026"
@@ -20,6 +20,12 @@ func init() {
 		t.Contains(t.RunAny("version"), t.Want, "semaphore version")
 		if out, err := t.RunFlags([]string{"--entrypoint", "/opt/ansible/venv/bin/ansible", "--read-only", "--tmpfs", "/tmp:rw,mode=1777"}, "--version"); err != nil || !strings.Contains(out, "ansible") {
 			t.Fatalf("the bundled ansible did not run: %v\n%s", err, out)
+		}
+		// what a Bash and an OpenTofu template start; terraform_data needs no provider download
+		tools := `set -e; mkdir /tmp/t; cd /tmp/t; echo 'resource "terraform_data" "x" { input = "made" }' > main.tf
+tofu init -no-color; tofu apply -auto-approve -no-color; rsync --version | head -1; sshpass -V | head -1`
+		if out, err := t.RunFlags([]string{"--entrypoint", "/bin/bash", "--read-only", "--tmpfs", "/tmp:rw,mode=1777"}, "-c", tools); err != nil || !strings.Contains(out, "1 added") || !strings.Contains(out, "rsync") || !strings.Contains(out, "sshpass 1") {
+			t.Fatalf("bash, tofu, rsync or sshpass did not run: %v\n%s", err, out)
 		}
 		vol := t.Name("data")
 		t.Docker("volume", "create", vol)
@@ -75,6 +81,6 @@ func init() {
 		again := t.Name("again")
 		start(again)
 		check(again)
-		t.Logf("smoke test passed (semaphore %s: read-only boot, admin created, UI served, login and /api/user, wrong password refused, kept across a restart, ansible runs; user %s)", t.Want, u)
+		t.Logf("smoke test passed (semaphore %s: read-only boot, admin created, UI served, login and /api/user, wrong password refused, kept across a restart, ansible, bash and tofu run; user %s)", t.Want, u)
 	})
 }
