@@ -84,7 +84,7 @@ func init() {
 		t.Logf("smoke test passed: superuser from env, /health, REST API create and search, read-only root, user %s", u)
 	})
 	register("mysql", func(t *T) {
-		const pw = "qw-smoke-pass"
+		const pw = `qw-smoke'pass\n` // a quote and a backslash: the entrypoint must escape them
 		name := t.Name("")
 		t.Start(name, []string{"-e", "MYSQL_ROOT_PASSWORD=" + pw, "-e", "MYSQL_DATABASE=qwapp"})
 		sock := "--socket=/run/mysqld/mysqld.sock"
