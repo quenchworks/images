@@ -1,0 +1,101 @@
+# Builds Dkron FROM SOURCE onto Wolfi: the web UI with pnpm and vite, embedded with go:embed into the static binary, and
+# upstream's nine plugins next to it.
+package:
+  name: quench-dkron
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Dkron (distributed cron), built from source on Wolfi"
+  copyright:
+    - license: LGPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - go-1.27
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/dkron-io/dkron/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build the web UI
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" CI=true
+      p="$(mktemp -d)"
+      npm install -g --prefix "$p" pnpm@10
+      export PATH="$p/bin:$PATH"
+      cd ui
+      # These libraries end up in the browser's scripts, where scanners cannot read versions. react-admin 5 allows
+      # react-router 7, and upstream's type check passes with it.
+      cat > raise.js <<'JS'
+      const fs = require("fs"), j = JSON.parse(fs.readFileSync("package.json", "utf8"));
+      j.dependencies["react-router"] = j.dependencies["react-router-dom"] = "^7.18.3";
+      j.pnpm = { overrides: { "react-router": "^7.18.3", "react-router-dom": "^7.18.3", "decode-uri-component": "0.5.1",
+        "dompurify": "^3.5.0", "lodash": "^4.18.1", "yaml@1": "^1.10.3" } };
+      fs.writeFileSync("package.json", JSON.stringify(j, null, 2));
+      JS
+      node raise.js
+      pnpm install --no-frozen-lockfile
+      # Every fixed decode-uri-component is ESM only, and query-string 7 (ra-core) is CommonJS: the same code gets a
+      # CommonJS entry, as in coolify-realtime. The build stops when a floor is missed or the file changes shape.
+      cat > check.js <<'JS'
+      const fs = require("fs"), path = require("path"), dirs = fs.readdirSync("node_modules/.pnpm");
+      const floor = { "react-router": "7.18.3", "react-router-dom": "7.18.3", "dompurify": "3.5.0", "lodash": "4.18.1", "yaml": "1.10.3", "decode-uri-component": "0.5.1" };
+      const older = (a, b) => { a = a.split(".").map(Number); b = b.split(".").map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] < b[i]; return false; };
+      for (const [n, min] of Object.entries(floor)) {
+        const have = dirs.filter(d => d.startsWith(n + "@")).map(d => d.slice(n.length + 1).split(/[_(]/)[0]);
+        if (!have.length) throw new Error("no " + n);
+        for (const v of have) { console.log(n, v); if (older(v, min)) throw new Error(n + " " + v + " is below " + min); }
+      }
+      const d = path.resolve("node_modules/.pnpm/decode-uri-component@0.5.1/node_modules/decode-uri-component");
+      const js = path.join(d, "index.js"), pj = path.join(d, "package.json"), decl = "export default function decodeUriComponent(";
+      const src = fs.readFileSync(js, "utf8"), j = JSON.parse(fs.readFileSync(pj, "utf8"));
+      if (src.split(decl).length !== 2 || /^\s*import\s/m.test(src)) throw new Error("decode-uri-component changed shape");
+      fs.writeFileSync(js, src.replace(decl, "function decodeUriComponent(") + "\nmodule.exports = decodeUriComponent;\n");
+      delete j.type; delete j.exports; j.main = "./index.js";
+      fs.writeFileSync(pj, JSON.stringify(j));
+      if (require(d)("%E2%82%AC") !== "\u20ac") throw new Error("decode-uri-component is broken");
+      JS
+      node check.js
+      pnpm type-check
+      pnpm build --outDir ../dkron/ui-dist --emptyOutDir
+      test -s ../dkron/ui-dist/index.html
+
+  - name: Build
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # 0-CVE FLOORS, not pins (docs/go-module-float.md): raise a module only where go.mod has it below the floor.
+      # go-jose CVE-2026-116585/116586/116587, compress CVE-2026-116591, x/crypto GO-2026-5932, x/net CVE-2026-97044
+      FLOOR="github.com/go-jose/go-jose/v4@v4.1.6 github.com/klauspost/compress@v1.20.2 golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0"
+      # Go semver order (a release outranks its prereleases); busybox sort -V does not.
+      vlt() { awk -v a="${1#v}" -v b="${2#v}" 'function pp(s,  p){sub(/\+.*/,"",s);p=index(s,"-");if(p){C=substr(s,1,p-1);P=substr(s,p+1)}else{C=s;P=""}} function cmp(x,y,  i,n,m,X,Y){n=split(x,X,".");m=split(y,Y,".");for(i=1;i<=n&&i<=m;i++){if(X[i]==Y[i])continue;if(X[i]~/^[0-9]+$/&&Y[i]~/^[0-9]+$/)return (X[i]+0<Y[i]+0)?-1:1;if(X[i]~/^[0-9]+$/)return -1;if(Y[i]~/^[0-9]+$/)return 1;return (X[i]<Y[i])?-1:1}return (n<m)?-1:(n>m)?1:0} BEGIN{pp(a);ca=C;pa=P;pp(b);cb=C;pb=P;c=cmp(ca,cb);if(c==0){if(pa==pb)c=0;else if(pa=="")c=1;else if(pb=="")c=-1;else c=cmp(pa,pb)}exit !(c<0)}'; }
+      need=""
+      for mv in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${mv%@*}" 2>/dev/null)"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        vlt "$have" "${mv#*@}" && need="$need $mv"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      out="${{targets.destdir}}/usr/bin"
+      mkdir -p "$out"
+      v=github.com/distribworks/dkron/v4/dkron
+      go build -trimpath -ldflags "-s -w -X $v.Version=${{package.version}} -X $v.Codename=Apat" -o "$out/dkron" .
+      go build -trimpath -ldflags "-s -w" -o "$out/" ./builtin/bins/...
+      [ "$(ls "$out" | grep -cE '^dkron-(executor|processor)-')" = 9 ]
+      "$out/dkron" version 2>&1 | grep -F "${{package.version}}"

@@ -1,0 +1,72 @@
+# Dkron runtime: `dkron agent --server` is a scheduler with the web UI and the API on :8080, and `dkron agent` a worker.
+# Serf uses :8946, Raft and gRPC :6868. Dkron has no sign-in: whoever reaches :8080 can run commands in this container.
+# Dkron looks for its plugins beside its own binary. Shell jobs run in this container as uid 1001.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - tini
+    # for the jobs
+    - bash
+    - busybox
+    - curl
+    - jq
+    - quench-dkron@local
+
+accounts:
+  groups:
+    - groupname: dkron
+      gid: 1001
+  users:
+    - username: dkron
+      uid: 1001
+      gid: 1001
+      homedir: /var/lib/dkron
+  run-as: 1001
+
+environment:
+  DKRON_DATA_DIR: /var/lib/dkron
+  DKRON_DISABLE_USAGE_STATS: "true"
+  HOME: /var/lib/dkron
+
+entrypoint:
+  command: /usr/bin/tini -- /usr/bin/dkron
+cmd: --help
+
+work-dir: /var/lib/dkron
+
+paths:
+  - path: /var/lib
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /var/lib/dkron
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-dkron"
+  org.opencontainers.image.licenses: "LGPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"

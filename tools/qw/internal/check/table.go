@@ -56,6 +56,7 @@ var table = map[string]check{
 	"cert-manager-controller":           {src: ghRel("cert-manager/cert-manager")},
 	"cert-manager-webhook":              {src: ghRel("cert-manager/cert-manager")},
 	"changedetection":                   {src: ghRel("dgtlmoon/changedetection.io"), n: 1},
+	"dkron":                             {src: ghRel("dkron-io/dkron"), n: 1},
 	"rauthy":                            {src: ghRel("sebadob/rauthy"), n: 1},
 	"volsync":                           {src: ghRel("backube/volsync"), n: 1},
 	"backrest":                          {src: ghRel("garethgeorge/backrest"), n: 1},
