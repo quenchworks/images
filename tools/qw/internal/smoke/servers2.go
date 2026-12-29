@@ -67,6 +67,8 @@ func init() {
 		}
 		_, langs := Get("http://127.0.0.1:8080/guacamole/api/languages")
 		t.Contains(langs, `"en":"English"`, "languages API")
+		_, root := Get("http://127.0.0.1:8080/")
+		t.Contains(root, `url=guacamole/`, "the bare address leads to the app")
 		logs := t.Logs(name)
 		t.Contains(logs, `Extension "PostgreSQL Authentication" (postgresql) loaded`, "postgresql extension")
 		t.Contains(logs, "Property postgresql-database is required", "extension read environment properties")
