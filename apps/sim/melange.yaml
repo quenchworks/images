@@ -12,7 +12,7 @@ package:
       - ca-certificates-bundle
       - tzdata
       - bun
-      - nodejs-24
+      - nodejs-26
       - ffmpeg
 
 environment:
@@ -25,7 +25,7 @@ environment:
       - busybox
       - ca-certificates-bundle
       - bun
-      - nodejs-24
+      - nodejs-26
       - python3
       - build-base
       - git
@@ -49,6 +49,12 @@ pipeline:
       set -eu
       export HOME="$(mktemp -d)" BUN_INSTALL_CACHE_DIR="$(mktemp -d)" HUSKY=0
       src="$(pwd)" b="$(mktemp -d)"
+      # the oracledb patch check pins Node 24, and the runtime worker runs it before every Oracle connection.
+      # Public Wolfi has no fixed nodejs-24 (images#241), so it is retargeted to 26; the source hashes, the
+      # driver version and the self-test below (the image's worker included) still run unchanged.
+      # Done before the prune, which copies the tree.
+      sed -i 's/^const EXPECTED_NODE_MAJOR = 24$/const EXPECTED_NODE_MAJOR = 26/' apps/sim/scripts/verify-oracledb-patch.cjs
+      grep -qx 'const EXPECTED_NODE_MAJOR = 26' apps/sim/scripts/verify-oracledb-patch.cjs || { echo "oracledb Node major not retargeted"; exit 1; }
       tv="$(bun -e "console.log(require('./package.json').devDependencies.turbo)")"
       bunx --bun "turbo@$tv" prune @sim/app --docker
       cp -a out/json/. "$b/"
@@ -56,7 +62,17 @@ pipeline:
       mkdir -p "$b/apps/sim/scripts"
       cp apps/sim/scripts/verify-oracledb-patch.cjs apps/sim/scripts/oracledb-patch-self-test.cjs "$b/apps/sim/scripts/"
       cd "$b"
+      # isolated-vm 6.2.0 (locked) does not compile against Node 26 V8 (class_handle.h, GetPrototype and the
+      # internal-field calls); 7.0 is the Node 26 port with the same JS API. 2026-12-13
+      # CVE floors: ws, semver, parse5 and minimatch. readdir-glob 4.0.0 (under archiver) is the
+      # release made for minimatch 11, e2b and pi-coding-agent already ask for 11; glob 13, which does not, is only used by
+      # the docs script and the react-email CLI, neither in the image. bunfig refuses versions younger than 7 days.
+      # semver and parse5 8: run on 2026-12-29 under bun and node, with jsdom and rehype-raw parsing HTML.
+      node -e 'const f="package.json",p=JSON.parse(require("fs").readFileSync(f));p.overrides=Object.assign(p.overrides||{},{"isolated-vm":"7.0.2","ws":"8.23.4","readdir-glob":"4.0.0","minimatch":"11.0.21","semver":"7.8.6","parse5":"8.1.1"});require("fs").writeFileSync(f,JSON.stringify(p,null,2)+"\n")'
       bun install --ignore-scripts --linker=hoisted
+      grep -q '"version": "7.0.2"' node_modules/isolated-vm/package.json || { echo "isolated-vm override did not apply"; exit 1; }
+      # archiver zips workspace files through readdir-glob: prove it still walks a tree
+      node -e 'const g=require("readdir-glob");let n=0;const m=(g.default||g.readdirGlob||g)("patches",{pattern:"**/*.patch"});m.on("match",()=>n++);m.on("error",e=>{throw e});m.on("end",()=>{console.log("readdir-glob:",n);if(!n)process.exit(1)})'
       node apps/sim/scripts/verify-oracledb-patch.cjs
       node apps/sim/scripts/oracledb-patch-self-test.cjs
       # timer.h uses uint32_t without <cstdint>; GCC 15+ no longer pulls it in transitively
@@ -75,7 +91,7 @@ pipeline:
       export NEXT_TELEMETRY_DISABLED=1 VERCEL_TELEMETRY_DISABLED=1 DOCKER_BUILD=1 \
         DATABASE_URL=postgresql://user:pass@localhost:5432/dummy NEXT_PUBLIC_APP_URL=http://localhost:3000
       bun run build
-      bun build apps/sim/bootstrap.ts --target=bun --outfile=apps/sim/bootstrap.js
+      bun build --development apps/sim/bootstrap.ts --target=bun --outfile=apps/sim/bootstrap.js
 
       # the runner layout from upstream's Dockerfile, in the same order (later copies win over the standalone tree)
       d="${{targets.destdir}}/app"
@@ -86,7 +102,6 @@ pipeline:
       cp -a apps/sim/.next/static "$d/apps/sim/.next/static"
       cp apps/sim/bootstrap.js "$d/apps/sim/bootstrap.js"
       cp packages/sim-cli/dist/runtime.js "$d/packages/sim-cli/dist/runtime.js"
-      cp -a apps/sim/content "$d/apps/sim/content"
       cp apps/sim/scripts/verify-oracledb-patch.cjs apps/sim/scripts/oracledb-patch-self-test.cjs "$d/apps/sim/scripts/"
       cp apps/sim/lib/internal/oracledb/oracle-worker.cjs "$d/apps/sim/lib/internal/oracledb/"
       for m in isolated-vm oracledb lib0 yjs y-protocols sharp @img @napi-rs ws; do
@@ -104,7 +119,7 @@ pipeline:
       install -d "$d/apps/sim/lib/execution/sandbox"
       rm -rf "$d/apps/sim/lib/execution/sandbox/bundles"
       cp -a apps/sim/lib/execution/sandbox/bundles "$d/apps/sim/lib/execution/sandbox/"
-      install -d "$d/apps/sim/.next/cache" "$d/apps/sim/.next/server/route-cache"
+      install -d "$d/apps/sim/.next/cache" "$d/apps/sim/.next/server/route-cache" "$d/apps/sim/uploads"
       (cd "$d" && node apps/sim/scripts/oracledb-patch-self-test.cjs --worker apps/sim/lib/internal/oracledb/oracle-worker.cjs)
 
 test:
