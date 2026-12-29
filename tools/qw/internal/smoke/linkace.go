@@ -111,8 +111,10 @@ func init() {
 			fresh()
 			start(name, flagsFor(kind, append(admin, "DB_CONNECTION="+kind, "DB_HOST=db-"+kind, "DB_DATABASE=links", "DB_USERNAME=linkace", "DB_PASSWORD="+pw)...))
 			signInAndSave(name)
+			t.Docker("exec", "-e", "BACKUP_ENABLED=true", name, "sh", "-c", `php artisan backup:run --only-db --disable-notifications >/tmp/b 2>&1 || { cat /tmp/b; exit 1; }
+				z="$(find /var/lib/linkace/storage -name '*.zip' | tail -1)" && test -n "$z" && unzip -p "$z" | grep -a -q '`+link+`'`)
 			docker("rm", "-f", name)
 		}
-		t.Logf("smoke test passed (linkace %s: read-only boot on SQLite, first admin from the environment, setup pages closed, wrong password refused, a link saved and kept across a restart; the same on PostgreSQL and MariaDB; user %s)", t.Want, u)
+		t.Logf("smoke test passed (linkace %s: read-only boot on SQLite, first admin from the environment, setup pages closed, wrong password refused, a link saved and kept across a restart; the same on PostgreSQL and MariaDB, with LinkAce's own backup of the database; user %s)", t.Want, u)
 	})
 }

@@ -63,6 +63,8 @@ package:
       - sqlite
       - postgresql-18-client
       - mariadb-12.3-client
+      # LinkAce's own backup (BACKUP_ENABLED) dumps the database with it
+      - mariadb-12.3-dump
       - supervisor
       - busybox
 
@@ -194,14 +196,10 @@ pipeline:
       exec /usr/bin/supervisord -c /etc/linkace/supervisord.conf
       SH
       chmod 0755 "${{targets.destdir}}/usr/libexec/linkace-init"
-      # Laravel calls "mysql". MariaDB's client insists on TLS, which LinkAce itself uses only with MYSQL_SSL_CA
-      install -d "${{targets.destdir}}/usr/bin"
-      cat > "${{targets.destdir}}/usr/bin/mysql" <<'SH'
-      #!/bin/sh
-      [ -n "${MYSQL_SSL_CA:-}" ] || set -- --skip-ssl-verify-server-cert "$@"
-      exec /usr/bin/mariadb "$@"
-      SH
-      chmod 0755 "${{targets.destdir}}/usr/bin/mysql"
+      # Laravel calls "mysql". MariaDB's client insists on a checked TLS certificate; LinkAce's own connection does not
+      install -d "${{targets.destdir}}/usr/bin" "${{targets.destdir}}/etc"
+      ln -s mariadb "${{targets.destdir}}/usr/bin/mysql"
+      printf '[client]\nskip-ssl-verify-server-cert\n' > "${{targets.destdir}}/etc/my.cnf"
       # LinkAce's setup pages let the first visitor become the admin. This makes the first admin before the
       # server listens, with LinkAce's own code and rules, and marks the setup as completed.
       cat > "${{targets.destdir}}/usr/libexec/linkace-admin.php" <<'PHP'
