@@ -490,6 +490,7 @@ var table = map[string]check{
 	"unthrottle":                        {src: ghRel("quenchworks/unthrottle"), n: 1},
 	"unoom":                             {src: ghRel("quenchworks/unoom"), n: 1},
 	"unevict":                           {src: ghRel("quenchworks/unevict"), n: 1},
+	"undrain":                           {src: ghRel("quenchworks/undrain"), n: 1},
 	"unprobe":                           {src: ghRel("quenchworks/unprobe"), n: 1},
 	"qwdiff":                            {src: ghRel("quenchworks/qwdiff"), n: 1},
 	"openbao":                           {src: ghRel("openbao/openbao")},
