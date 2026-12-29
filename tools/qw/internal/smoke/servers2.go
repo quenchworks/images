@@ -70,6 +70,16 @@ func init() {
 		logs := t.Logs(name)
 		t.Contains(logs, `Extension "PostgreSQL Authentication" (postgresql) loaded`, "postgresql extension")
 		t.Contains(logs, "Property postgresql-database is required", "extension read environment properties")
+		if strings.Contains(logs, "OpenID Authentication Extension") {
+			t.Fatalf("the OpenID extension loads without its settings")
+		}
+		// with a client ID the entrypoint adds the OpenID extension beside the PostgreSQL one
+		sso := t.Name("sso")
+		t.Start(sso, []string{"--read-only", "--tmpfs", "/tmp", "-e", "OPENID_CLIENT_ID=guacamole"})
+		t.waitFor(60, 2*time.Second, sso, "the OpenID extension did not load", func() bool {
+			return strings.Contains(t.Logs(sso), `Extension "OpenID Authentication Extension" (openid) loaded`)
+		})
+		t.Contains(t.Logs(sso), `Extension "PostgreSQL Authentication" (postgresql) loaded`, "postgresql extension beside openid")
 		t.Logf("smoke test passed")
 	})
 	register("nats-server-config-reloader", func(t *T) {
