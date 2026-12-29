@@ -18,9 +18,6 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  packages: write        # push to GHCR
-  id-token: write        # cosign keyless + attestation signing
-  attestations: write    # SLSA build provenance + SBOM attestation
 
 # one build per app; a newer dispatch replaces a pending one, so a late run cannot republish an old digest
 concurrency:
@@ -50,6 +47,9 @@ jobs:
           echo "vers=$(printf '%s\n' "${latest3[@]}" | jq -R . | jq -cs .)" >> "$GITHUB_OUTPUT"
 
   build:
+    permissions:
+      contents: read
+      packages: write
     needs: prep
     if: ${{ needs.prep.outputs.blocked != 'true' }}
     strategy:
@@ -161,6 +161,11 @@ jobs:
         run: apko publish apko.rendered.yaml "${GHCR_IMAGE}:${{ matrix.ver }}-${{ matrix.arch.platform }}" --arch ${{ matrix.arch.name }}
 
   merge:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
     needs: [prep, build]
     if: ${{ needs.prep.outputs.blocked != 'true' }}
     runs-on: ubuntu-24.04
