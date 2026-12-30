@@ -88,6 +88,7 @@ var table = map[string]check{
 	"connaisseur":                       {src: ghRel("sse-secure-systems/connaisseur"), lines: 2},
 	"coredns":                           {src: ghRel("coredns/coredns")},
 	"coroot":                            {src: ghRel("coroot/coroot"), n: 1},
+	"coturn":                            {src: ghTags("coturn/coturn"), n: 1, f: filter{keep: full(`\d+\.\d+\.\d+`)}},
 	"cosign":                            {src: ghRel("sigstore/cosign")},
 	"defectdojo":                        {src: ghRel("DefectDojo/django-DefectDojo"), n: 1},
 	"garak":                             {src: ghRel("NVIDIA/garak"), n: 1},

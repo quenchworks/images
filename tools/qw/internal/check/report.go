@@ -128,6 +128,10 @@ func reportLines(w io.Writer, app string, cands []string, depth int, f filter) [
 			wmap[lk] = c
 		}
 	}
+	if len(wmap) == 0 {
+		fmt.Fprintf(w, "%s\n  => BROKEN CHECK -- upstream returned NO candidates (not 'up to date')\n", app)
+		return nil
+	}
 	return lineReport(w, app, cur, wmap, depth, "", false)
 }
 

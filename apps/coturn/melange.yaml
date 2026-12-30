@@ -1,0 +1,100 @@
+# Builds coturn (TURN and STUN server) from the release tag onto Wolfi, with the SQLite, PostgreSQL, MariaDB and Redis
+# user databases and Prometheus metrics. MongoDB is left out: its C driver would come with the image for one backend.
+package:
+  name: quench-coturn
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened coturn TURN and STUN server, built from source on Wolfi"
+  copyright:
+    - license: BSD-3-Clause
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - mariadb-connector-c       # by name: Wolfi's old MariaDB 10.6 server also offers libmariadb.so.3
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - hiredis-dev
+      - libevent-dev
+      - libmicrohttpd-dev
+      - mariadb-connector-c-dev
+      - openssl-dev
+      - pkgconf
+      - postgresql-18-dev
+      - sqlite
+      - sqlite-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/coturn/coturn/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+  - runs: |
+      set -eu
+      D="${{targets.destdir}}"
+      CFLAGS="${CFLAGS:-} -O2" ./configure --prefix=/usr --sysconfdir=/etc/coturn --turndbdir=/var/lib/coturn \
+        --mandir=/unused/man --docsdir=/unused/docs --examplesdir=/unused/examples --disable-rpath | tee configure.log
+      # configure drops a backend it cannot find and goes on: stop here instead
+      for f in TURN_NO_SQLITE TURN_NO_PQ TURN_NO_MYSQL TURN_NO_HIREDIS TURN_NO_PROMETHEUS TURN_NO_GCM TURN_NO_TLS TURN_NO_DTLS; do
+        ! grep -q -- "-D$f" Makefile || { echo "$f: a feature is missing"; exit 1; }
+      done
+      make -j"$(nproc)"
+      make install DESTDIR="$D"
+      rm -rf "${D:?}/unused" "${D:?}/usr/include" "${D:?}/usr/lib" "${D:?}/etc/coturn/turnserver.conf.default"
+      # an empty database owned by root would be copied into a new volume, and turnadmin would then store nothing without
+      # an error; coturn makes its own on first use
+      rm "${D:?}/var/lib/coturn/turndb"
+      install -Dm0644 LICENSE "$D/usr/share/licenses/coturn/LICENSE"
+
+      # Without options coturn relays for anybody and to private addresses. This file is what the image starts with:
+      # a login is required (there is no user yet), and only public addresses can be peers.
+      cat > "$D/etc/coturn/turnserver.conf" <<'CONF'
+      listening-port=3478
+      tls-listening-port=5349
+      min-port=49152
+      max-port=65535
+      fingerprint
+      lt-cred-mech
+      realm=localhost
+      userdb=/var/lib/coturn/turndb
+      no-software-attribute
+      log-file=stdout
+      simple-log
+      pidfile="/tmp/turnserver.pid"
+      # Peers a client may not reach through this server. allowed-peer-ip=<ip or range> makes an exception.
+      denied-peer-ip=0.0.0.0-0.255.255.255
+      denied-peer-ip=10.0.0.0-10.255.255.255
+      denied-peer-ip=100.64.0.0-100.127.255.255
+      denied-peer-ip=127.0.0.0-127.255.255.255
+      denied-peer-ip=169.254.0.0-169.254.255.255
+      denied-peer-ip=172.16.0.0-172.31.255.255
+      denied-peer-ip=192.0.0.0-192.0.0.255
+      denied-peer-ip=192.0.2.0-192.0.2.255
+      denied-peer-ip=192.88.99.0-192.88.99.255
+      denied-peer-ip=192.168.0.0-192.168.255.255
+      denied-peer-ip=198.18.0.0-198.19.255.255
+      denied-peer-ip=198.51.100.0-198.51.100.255
+      denied-peer-ip=203.0.113.0-203.0.113.255
+      denied-peer-ip=240.0.0.0-255.255.255.255
+      denied-peer-ip=::1
+      denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
+      denied-peer-ip=::ffff:0.0.0.0-::ffff:255.255.255.255
+      denied-peer-ip=2001::-2001:1ff:ffff:ffff:ffff:ffff:ffff:ffff
+      denied-peer-ip=2002::-2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+      CONF
+
+test:
+  pipeline:
+    - runs: |
+        turnserver --version
+        turnadmin --version
