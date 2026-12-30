@@ -86,6 +86,18 @@ pipeline:
       # netty 4.2.19, httpclient5 5.6.5, libthrift 0.25.0 and snowflake-jdbc-thin 4.4.0
       # (listed from the 484 core tarball and plugin zips, 2026-10-19). The gate scans both.
       M=https://maven-central.storage-download.googleapis.com/maven2
+      # GHSA-x524-jrqf-vwq6, CRITICAL, 2026-12-30: brotli4j up to 1.23.0 bundles a Brotli decoder with an out-of-bounds write (CVE-2026-111497).
+      # Both lines ship 1.23.0; file names stay, as below.
+      for spec in "brotli4j cd0ac4425d2c8449723c93d66ec4379faf1093eb6609ede83e49947f90a772e8" "service 2fee8a977d617c4904f3260eca8a294927ec5364026478f82014484e96e8bfa5" "native-linux-x86_64 49e5c5bcefb2d4247d3a2859d15ae90086b4c4089e08f2a560b8ac011e61ab06" \
+                  "native-linux-aarch64 25a03e939aba702375563c9248797cc9c76480b91dbd92dfe4a21fc51ce0ffdf" "native-osx-x86_64 adf6e516de53d6c9836759eaf52e9b9cb2c1faca2897cdb8019219d27a72b2c1" \
+                  "native-osx-aarch64 e005668daaf6dfaa1d23b6960ab0256ca989e536c1925c4e6478769841f89aad"; do
+        set -- $spec
+        test -n "$(find "$dest" -name "*brotli4j_$1-1.23.0.jar")" || { echo "brotli4j $1 1.23.0 missing; dist moved"; exit 1; }
+        curl -fsSL -o /tmp/b4.jar "$M/com/aayushatharva/brotli4j/$1/1.24.0/$1-1.24.0.jar"
+        echo "$2  /tmp/b4.jar" | sha256sum -c -
+        chmod 644 /tmp/b4.jar
+        find "$dest" -name "*brotli4j_$1-1.23.0.jar" -exec cp /tmp/b4.jar {} \;
+      done
       if [ "$V" = 483 ]; then
       # jackson-databind 2.22.1 (CVE-2026-68497/-19032/-83557) (and tools.jackson 3.2.1) sit in lib/ and
       # every plugin; 2.22.3 and 3.2.3 fix them and CVE-2026-91776/-91777. jackson-core 2.22.1 and
