@@ -86,6 +86,15 @@ pipeline:
       php -r '$i=json_decode(file_get_contents("ui/vendor/composer/installed.json"),true);
         foreach($i["packages"] as $p){ if($p["name"]==="symfony/yaml"){ echo "symfony/yaml ",$p["version"],"\n";
           exit(version_compare(ltrim($p["version"],"v"),"5.4.56","<") ? 1 : 0); } } exit(1);'
+  - name: Raise the packages that have an open advisory
+    runs: |
+      set -eu
+      export COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit -d ui --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update -d ui --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --ignore-platform-req='ext-*' --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
   - name: Install the frontend, config, nginx, php-fpm and supervisor wiring
     runs: |
       set -eu
