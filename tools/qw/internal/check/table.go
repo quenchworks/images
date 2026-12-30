@@ -106,6 +106,8 @@ var table = map[string]check{
 	"commafeed":                         {src: ghRel("Athou/commafeed"), n: 1},
 	"netbox":                            {src: ghRel("netbox-community/netbox"), n: 1},
 	"nautobot":                          {src: pypiPkg("nautobot"), n: 1, f: filter{keep: numDots}},
+	"inventree":                         {src: ghRel("inventree/InvenTree"), n: 1},
+	"weblate":                           {src: ghRel("WeblateOrg/weblate"), n: 1, f: group(`weblate-(\d+\.\d+(?:\.\d+)?)`)},
 	"ejbca":                             {src: ghRel("Keyfactor/ejbca-ce"), n: 1, f: filter{keep: prefix("r"), clean: trim("r")}},
 	"bloodhound":                        {src: ghRel("SpecterOps/BloodHound"), n: 1},
 	"nuclei":                            {src: ghRel("projectdiscovery/nuclei"), n: 1},
@@ -581,7 +583,7 @@ var table = map[string]check{
 	"smokescreen":                       {src: ghRel("stripe/smokescreen"), n: 1},
 	"sonar-scanner-cli":                 {src: wolfiPkg("sonar-scanner-cli")},
 	"sozu":                              {src: ghRel("sozu-proxy/sozu"), n: 1},
-	"spark":                             {wolfiPrefix: "spark-", lines: 2, lineOnly: false},
+	"spark":                             {src: ghTags("apache/spark"), f: filter{keep: full(`v?\d+\.\d+\.\d+`), clean: trim("v")}, lines: 2}, // from source: Wolfi packages an older line
 	"spicedb":                           {src: ghRel("authzed/spicedb"), n: 1},
 	"spire":                             {src: ghRel("spiffe/spire"), n: 1},
 	"squid":                             {src: wolfiPkg("squid"), lines: 1},

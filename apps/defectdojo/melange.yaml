@@ -10,6 +10,7 @@ package:
     - license: BSD-3-Clause
   dependencies:
     runtime:
+      - libbrotlidec1           # Pillow, see the last step
       - bash               # the entrypoints are bash scripts
       - busybox
       - ca-certificates-bundle
@@ -28,6 +29,7 @@ environment:
     repositories:
       - https://packages.wolfi.dev/os
     packages:
+      - patchelf
       - bash
       - build-base
       - busybox
@@ -110,6 +112,20 @@ pipeline:
       done
       # the scripts call python3, uwsgi and celery from PATH: the venv's bin goes first (apko.yaml)
       head -1 "$D/app/venv/bin/celery" | grep -q '^#!/app/venv/bin/python'
+  # images#370: Pillow's wheel brings Brotli 1.2.0 (CVE-2026-111497, not visible to scanners). Its FreeType links to the
+  # system's instead. Drop this step when Pillow's own wheel has 1.2.1: the build stops here then.
+  - runs: |
+      set -eu
+      n=0
+      for lib in $(find "${{targets.destdir}}" -path '*/pillow.libs/libbrotli*-*.so.1.2.0'); do
+        b="${lib##*/}"; d="${lib%/*}"
+        case "$b" in libbrotlidec-*) l=libbrotlidec.so.1 ;; libbrotlicommon-*) l=libbrotlicommon.so.1 ;; *) echo "unknown $b"; exit 1 ;; esac
+        for e in $(find "$d" "$d/../PIL" -type f -name '*.so*'); do
+          case " $(patchelf --print-needed "$e" | tr '\n' ' ') " in *" $b "*) patchelf --replace-needed "$b" "$l" "$e" ;; esac
+        done
+        rm "$lib"; n=$((n+1))
+      done
+      [ "$n" -eq 2 ] || { echo "Pillow's Brotli files moved: $n found"; exit 1; }
 
 test:
   pipeline:

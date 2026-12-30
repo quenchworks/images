@@ -1,0 +1,77 @@
+# Assembles the InvenTree image: the venv and the application under /opt/inventree on Wolfi's python-3.14, nonroot uid
+# 1001, read-only-rootfs friendly. Mount /app/data (static and uploaded files, plugins, keys, backups; shared by all
+# roles) and a writable /tmp. Web on 8000 by default; other roles run the same image:
+#   inventree update         migrations and static files: run it before the first start and after every new version
+#   inventree qcluster       the background worker
+# Configure with upstream's INVENTREE_* variables: INVENTREE_SITE_URL and INVENTREE_DB_* are required.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - libpq-18           # before the app: keeps the solver off the libpq-19 provider
+    - quench-inventree@local
+
+accounts:
+  groups:
+    - groupname: inventree
+      gid: 1001
+  users:
+    - username: inventree
+      uid: 1001
+      gid: 1001
+      homedir: /app/data
+  run-as: 1001
+
+paths:
+  - path: /app
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /app/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+# CMD only: `docker run <image> inventree <command>` runs the other roles
+cmd: gunicorn -c /opt/inventree/src/backend/InvenTree/gunicorn.conf.py InvenTree.wsgi --chdir /opt/inventree/src/backend/InvenTree
+
+environment:
+  PATH: /opt/inventree/venv/bin:/usr/bin:/bin
+  HOME: /app/data
+  INVENTREE_DOCKER: "true"
+  INVENTREE_DEBUG: "False"
+  INVENTREE_DATA_DIR: /app/data
+  INVENTREE_STATIC_ROOT: /app/data/static
+  INVENTREE_MEDIA_ROOT: /app/data/media
+  INVENTREE_BACKUP_DIR: /app/data/backup
+  INVENTREE_PLUGIN_DIR: /app/data/plugins
+  INVENTREE_PLUGIN_FILE: /app/data/plugins.txt
+  INVENTREE_PLUGIN_NOINSTALL: "true"   # the packages are read-only; plugins go into /app/data/plugins
+  INVENTREE_CONFIG_FILE: /app/data/config.yaml
+  INVENTREE_SECRET_KEY_FILE: /app/data/secret_key.txt
+  INVENTREE_OIDC_PRIVATE_KEY_FILE: /app/data/oidc.pem
+  INVENTREE_GUNICORN_WORKERS: "2"
+  INVENTREE_BACKGROUND_WORKERS: "2"
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+
+work-dir: /app/data
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-inventree"
+  org.opencontainers.image.licenses: "MIT"

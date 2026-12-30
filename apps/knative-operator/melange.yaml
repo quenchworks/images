@@ -42,7 +42,17 @@ pipeline:
       done
       echo "raising:${need:- nothing}"
       [ -z "$need" ] || go get $need
+      # CVE-2026-162186/-162188/-162195 (otel 1.48.0): every otel v1 module the build uses moves as one family
+      otel=$(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.1"; else if ($1 ~ /\/exporters\/otlp\/otlplog\//) print $1"@v0.24.0"; else if ($1 ~ /\/exporters\/stdout\/stdoutlog$/) print $1"@v1.48.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.70.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.48.0" }')
+      [ -z "$otel" ] || go get $otel
       go mod tidy
+      # otel sdk 1.48 emits semconv 1.45.0 and no knative.dev/pkg is built on it yet (newest: 1.43.0); two schema
+      # URLs in one binary are a startup panic, so the vendored copy moves to the same schema (images#365)
+      go mod vendor; export GOFLAGS=-mod=vendor
+      kr=vendor/knative.dev/pkg/observability
+      grep -rl 'otel/semconv/v1.43.0"' "$kr" | xargs sed -i 's#otel/semconv/v1\.43\.0"#otel/semconv/v1.45.0"#'
+      grep -q 'otel/semconv/v1.45.0"' "$kr/semconv/semconv.go" \
+        || { echo "knative.dev/pkg does not use semconv 1.45.0:"; grep -r 'otel/semconv' "$kr"; exit 1; }
       for c in operator webhook; do
         go build -trimpath -ldflags "-s -w" -o "${{targets.destdir}}/$c" ./cmd/$c
       done

@@ -1,0 +1,180 @@
+# InvenTree from the tag archive: the React client with upstream's yarn.lock, a Python 3.14 venv from its pinned hashes.
+package:
+  name: quench-inventree
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened InvenTree, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - busybox
+      - ca-certificates-bundle
+      - font-liberation
+      - font-noto            # labels and reports in any script
+      - font-noto-cjk
+      - fontconfig
+      - harfbuzz
+      - libbrotlidec1        # Pillow, see the last step
+      - libgcc
+      - libpq-18             # psycopg-c
+      - libstdc++
+      - mariadb-connector-c  # mysqlclient
+      - pango                # WeasyPrint loads it by name
+      - poppler-utils        # pdf2image
+      - postgresql-18-client # pg_dump and pg_restore for the backup command
+      - python-3.14          # the venv references the system interpreter
+      - tzdata
+      - xmlsec-openssl       # loaded at run time by xmlsec
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - patchelf
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - cyrus-sasl-mit-dev
+      - gettext
+      - libffi-dev
+      - libxml2-dev
+      - libxslt-dev
+      - mariadb-connector-c-dev
+      - nodejs-26
+      - npm
+      - openldap-2.7-dev
+      - openssl-4.0-dev
+      - pkgconf
+      - postgresql-18-dev
+      - python-3.14
+      - python-3.14-dev
+      - rust
+      - uv
+      - xmlsec-dev
+      - xmlsec-openssl       # its .so; without it the linker takes the non-PIC .a
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/inventree/InvenTree/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Web client
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" YARN_PREFIX="$(mktemp -d)"
+      npm install -g --prefix "$YARN_PREFIX" yarn@1
+      export PATH="$YARN_PREFIX/bin:$PATH"
+      cd src/frontend
+      yarn install --frozen-lockfile --network-timeout 1000000
+      yarn run extract
+      yarn run compile
+      yarn run build
+      W=../backend/InvenTree/web/static/web
+      test -s "$W/.vite/manifest.json"
+      # css-what (no fixed 6.x) is in the lock for vanilla-extract, a build tool: it must not be in the bundle
+      node -e 'const d=require(process.argv[1]).map(p=>p.name); if (d.length<50||d.includes("css-what")) { console.error("bundle: "+d.length+" packages"); process.exit(1) }' "$PWD/$W/.vite/dependencies.json"
+
+  - name: Python app
+    runs: |
+      set -eu
+      export UV_PYTHON=/usr/bin/python3.14 UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR="$(mktemp -d)" UV_LINK_MODE=copy
+      export HOME="$(mktemp -d)" CARGO_HOME="$(mktemp -d)"
+      PY=/opt/inventree/venv/bin/python
+      # lxml and xmlsec must share one libxml2
+      export UV_NO_BINARY_PACKAGE="lxml xmlsec"
+      export UV_NO_CONFIG=1   # pyproject.toml pins uv to Python 3.12
+      uv venv /opt/inventree/venv
+      uv pip install --python $PY --require-hashes -r src/backend/requirements-3.14.txt -r contrib/container/requirements.txt
+      # psycopg's binary wheel brings its own libpq and OpenSSL
+      PG=$($PY -c 'import importlib.metadata as m; print(m.version("psycopg"))')
+      uv pip uninstall --python $PY psycopg-binary uv mariadb
+      uv pip install --python $PY "psycopg-c==$PG"
+
+      # Rust extensions rebuilt with cargo auditable (a PyPI Rust wheel embeds no crate list, so the scan
+      # would see none of its crates). The wrapper reroutes only build and rustc.
+      CW=$(mktemp -d)
+      printf '#!/bin/sh\ncase "$1" in build|rustc) exec /usr/bin/cargo auditable "$@";; esac\nexec /usr/bin/cargo "$@"\n' > "$CW/cargo"
+      chmod +x "$CW/cargo"
+      export PATH="$CW:$PATH"
+      BLINDPY='
+      import importlib.metadata as m, os
+      for d in m.distributions():
+          for f in d.files or ():
+              p = str(f.locate())
+              if ".so" not in f.name or os.path.islink(p):
+                  continue
+              b = open(p, "rb").read()
+              if (b"rustc version" in b or b"/cargo/registry/src/" in b) and b".dep-v0" not in b:
+                  print(d.metadata["Name"] + "==" + d.version)
+                  break
+      '
+      for spec in $($PY -c "$BLINDPY"); do
+        echo "rebuilding $spec"
+        uv pip install --python $PY --no-deps --reinstall --no-binary "${spec%%==*}" "$spec"
+      done
+      BLIND=$($PY -c "$BLINDPY")
+      test -z "$BLIND" || { echo "Rust extensions without .dep-v0: $BLIND"; exit 1; }
+
+      A=/opt/inventree/src/backend
+      install -d "$A"
+      cp -a src/backend/InvenTree "$A/"
+      cp src/backend/requirements-3.14.txt "$A/requirements.txt"
+      find "$A" -name 'test_*.py' -delete
+      rm -rf "$A/InvenTree/_testfolder"
+      ( cd "$A/InvenTree"
+        for d in $(find . -name locale -type d); do ( cd "$d/.." && $PY -m django compilemessages -v 0 ); done
+        test -s locale/ar/LC_MESSAGES/django.mo
+        /opt/inventree/venv/bin/pip-licenses --python $PY --format=json --with-license-file --no-license-path > InvenTree/licenses.txt
+        test -s InvenTree/licenses.txt
+        grep -q "INVENTREE_SW_VERSION = '${{package.version}}'" InvenTree/version.py )
+
+  - name: Install
+    runs: |
+      set -eu
+      D="${{targets.destdir}}"
+      install -d "$D/opt" "$D/usr/bin"
+      cp -a /opt/inventree "$D/opt/"
+      find "$D" -name __pycache__ -prune -exec rm -rf {} +
+      rm -f "$D/opt/inventree/venv/.lock"          # uv's, world-writable
+      install -Dm0644 LICENSE "$D/usr/share/licenses/inventree/LICENSE"
+      cat > "$D/usr/bin/inventree" <<'SH'
+      #!/bin/sh
+      # inventree update: what upstream's `invoke update` does in a container, without the backup.
+      # inventree <command>: manage.py.
+      set -eu
+      m() { python /opt/inventree/src/backend/InvenTree/manage.py "$@"; }
+      if [ "${1:-}" != update ]; then exec python /opt/inventree/src/backend/InvenTree/manage.py "$@"; fi
+      mkdir -p "$INVENTREE_STATIC_ROOT" "$INVENTREE_MEDIA_ROOT" "$INVENTREE_BACKUP_DIR" "$INVENTREE_PLUGIN_DIR"
+      m wait_for_db
+      m runmigrations
+      m migrate --run-syncdb
+      m collectstatic --no-input --verbosity 0 --clear
+      m collectplugins
+      m clean_settings
+      SH
+      chmod 0755 "$D/usr/bin/inventree"
+  # images#370: Pillow's wheel brings Brotli 1.2.0 (CVE-2026-111497, not visible to scanners). Its FreeType links to the
+  # system's instead. Drop this step when Pillow's own wheel has 1.2.1: the build stops here then.
+  - runs: |
+      set -eu
+      n=0
+      for lib in $(find "${{targets.destdir}}" -path '*/pillow.libs/libbrotli*-*.so.1.2.0'); do
+        b="${lib##*/}"; d="${lib%/*}"
+        case "$b" in libbrotlidec-*) l=libbrotlidec.so.1 ;; libbrotlicommon-*) l=libbrotlicommon.so.1 ;; *) echo "unknown $b"; exit 1 ;; esac
+        for e in $(find "$d" "$d/../PIL" -type f -name '*.so*'); do
+          case " $(patchelf --print-needed "$e" | tr '\n' ' ') " in *" $b "*) patchelf --replace-needed "$b" "$l" "$e" ;; esac
+        done
+        rm "$lib"; n=$((n+1))
+      done
+      [ "$n" -eq 2 ] || { echo "Pillow's Brotli files moved: $n found"; exit 1; }
+
+test:
+  pipeline:
+    - runs: |
+        /opt/inventree/venv/bin/python -I -c "import lxml.etree, xmlsec, psycopg_c, MySQLdb, ldap, weasyprint"

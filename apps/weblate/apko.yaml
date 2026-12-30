@@ -1,0 +1,74 @@
+# Assembles the Weblate image: the venv and static files under /opt/weblate on Wolfi's python-3.14, nonroot uid 1001,
+# read-only-rootfs friendly. Mount /app/data (repositories, media, keys, backups; shared by all roles), a writable
+# /app/cache and /tmp. Web on 8080 by default; other roles run the same image:
+#   weblate migrate | weblate createadmin
+#   celery --app=weblate.utils worker --queues=celery,notify,memory,translate,backup
+#   celery --app=weblate.utils beat --pidfile=
+# Configure with upstream's WEBLATE_*, POSTGRES_* and REDIS_* variables. WEBLATE_SECRET_KEY or /app/data/secret is required.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - libpq-18           # before the app: keeps the solver off the libpq-19 provider
+    - quench-weblate@local
+
+accounts:
+  groups:
+    - groupname: weblate
+      gid: 1001
+  users:
+    - username: weblate
+      uid: 1001
+      gid: 1001
+      homedir: /app/data/home
+  run-as: 1001
+
+paths:
+  - path: /app
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /app/data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+  - path: /app/cache
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o755
+
+# CMD only: `docker run <image> weblate <command>` runs the other roles
+cmd: granian --interface wsgi --host 0.0.0.0 --port 8080 --no-ws --respawn-failed-workers --workers-max-rss 450 --static-path-mount /opt/weblate/static weblate.wsgi:application
+
+environment:
+  PATH: /opt/weblate/venv/bin:/usr/bin:/bin
+  PYTHONPATH: /app/data/python
+  DJANGO_SETTINGS_MODULE: quench_settings
+  GRANIAN_WORKERS: "2"
+  GRANIAN_BLOCKING_THREADS: "4"
+  BORG_MSGPACK_VERSION_CHECK: "no"
+  HOME: /app/data/home
+  PYTHONDONTWRITEBYTECODE: "1"
+  PYTHONUNBUFFERED: "1"
+
+work-dir: /app/data
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-weblate"
+  org.opencontainers.image.licenses: "GPL-3.0-or-later"

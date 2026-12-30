@@ -101,15 +101,12 @@ pipeline:
       # SchemaURL/ServiceNameKey/ServiceVersionKey all exist in v1.43.0, so the
       # import path is the only thing that changes. The grep fails the build if a
       # future tag renames or moves the import instead of silently no-opping.
-      # 1.20.0 already imports v1.43.0 upstream (with otel 1.46), so the rewrite
-      # applies only where v1.41.0 is still imported; any other version fails.
+      # otel/sdk 1.48 detects at v1.45.0 (images#365), so every older import that was
+      # checked moves there; any other version fails.
       tr=internal/runtime/tracing/tracing.go
-      if grep -q 'semconv "go.opentelemetry.io/otel/semconv/v1.41.0"' "$tr"; then
-        sed -i 's|otel/semconv/v1\.41\.0|otel/semconv/v1.43.0|' "$tr"
-      else
-        grep -q 'semconv "go.opentelemetry.io/otel/semconv/v1.43.0"' "$tr" \
-          || { echo "tracing.go imports a semconv version this recipe has not checked:" >&2; grep semconv "$tr" >&2; exit 1; }
-      fi
+      sed -i -E 's#otel/semconv/v1\.(41|43|44)\.0"#otel/semconv/v1.45.0"#' "$tr"
+      grep -q 'semconv "go.opentelemetry.io/otel/semconv/v1.45.0"' "$tr" \
+        || { echo "tracing.go imports a semconv version this recipe has not checked:" >&2; grep semconv "$tr" >&2; exit 1; }
       cd collector
 
       # ---- 0-CVE module float (docs/go-module-float.md) ----------------------
@@ -125,7 +122,7 @@ pipeline:
       # require is reverted to the graph's MVS minimum by the next resolution.
       # A replace is not. GOFLAGS=-mod=mod lets `go build` write the go.sum
       # entries for whatever the replaces pull in, so no `go mod tidy` is needed.
-      FLOOR="golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.60.0 golang.org/x/text@v0.44.0 golang.org/x/sys@v0.50.0 golang.org/x/mod@v0.42.0 golang.org/x/oauth2@v0.36.0 google.golang.org/grpc@v1.83.2 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 github.com/apache/thrift@v0.24.0 github.com/cilium/ebpf@v0.22.0 github.com/go-git/go-git/v5@v5.19.2 go.opentelemetry.io/otel/log@v1.47.0 go.opentelemetry.io/otel/sdk/log@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.23.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.23.0 go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v0.23.0 go.opentelemetry.io/contrib/bridges/otelzap@v0.21.0 github.com/go-jose/go-jose/v4@v4.1.6"
+      FLOOR="golang.org/x/net@v0.64.0 golang.org/x/crypto@v0.60.0 golang.org/x/text@v0.44.0 golang.org/x/sys@v0.50.0 golang.org/x/mod@v0.42.0 golang.org/x/oauth2@v0.36.0 google.golang.org/grpc@v1.85.0 go.opentelemetry.io/otel@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/sdk@v1.48.0 go.opentelemetry.io/otel/trace@v1.48.0 go.opentelemetry.io/otel/metric@v1.48.0 github.com/apache/thrift@v0.24.0 github.com/cilium/ebpf@v0.22.0 github.com/go-git/go-git/v5@v5.19.2 go.opentelemetry.io/otel/log@v1.48.0 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v1.48.0 go.opentelemetry.io/contrib/bridges/otelzap@v0.21.1 github.com/go-jose/go-jose/v4@v4.1.6"
       MODS="$(echo "$FLOOR" | tr ' ' '\n' | cut -d@ -f1)"
       # prints "<mod>@<floor> (<tag> has <ver>)" for every module below its floor
       below_floor() {
@@ -150,6 +147,10 @@ pipeline:
       need="$(go list -m -e $MODS | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' \
         | below_floor go.mod | awk '{ print $1 }')"
       for f in $need; do go mod edit -replace "${f%%@*}=${f}"; done
+      # otel 1.48's exporters bring grpc-gateway 2.34, which asks yaml/v4 v4.0.0 for its code generator; libopenapi,
+      # which Alloy links, compiles only with the release candidate Alloy's own go.mod names. Keep that one.
+      y="$(sed -nE 's|^[[:space:]]*go.yaml.in/yaml/v4 (v[^ ]+).*|\1|p' go.mod)"
+      [ -z "$y" ] || go mod edit -replace "go.yaml.in/yaml/v4=go.yaml.in/yaml/v4@$y"
 
       # gosnowflake CVE-2026-86597 (driver logs tokens and keys) is fixed only in
       # gosnowflake/v2 >= 2.2.0; the v1 path has no fix. Its importers here moved to v2
