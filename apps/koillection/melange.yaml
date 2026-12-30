@@ -130,6 +130,11 @@ pipeline:
         if(isset($j["require"]["twig/twig"])) $j["require"]["twig/twig"]="^3.32.1";
         if(isset($j["require"]["chrome-php/chrome"])) $j["require"]["chrome-php/chrome"]="^1.17.1"; // CVE-2026-155156
         file_put_contents($f, json_encode($j, JSON_PRETTY_PRINT|JSON_UNESCAPED_SLASHES)."\n");'
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --classmap-authoritative --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # twig/twig 3.32.1 fixes CVE-2026-156285..156288; the root pins 3.31.1 exactly, raised to ^3.32.1 above
       composer update --no-dev --no-interaction --no-progress --no-scripts --with-dependencies --classmap-authoritative 'symfony/*' twig/twig chrome-php/chrome
       php -r '$min=["5.4"=>"5.4.59","6.4"=>"6.4.53","7.4"=>"7.4.27","8.1"=>"8.1.15","8.2"=>"8.2.2"]; $bad=0;
