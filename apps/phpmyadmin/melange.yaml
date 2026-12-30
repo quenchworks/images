@@ -138,6 +138,16 @@ pipeline:
         twig/twig symfony/cache symfony/process paragonie/sodium_compat \
         symfony/expression-language symfony/config symfony/filesystem
 
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit -d "$src" --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      # the exact requires restated above would hold them: open those of the affected packages up to their next major
+      for p in $raise; do
+        jq --arg p "$p" 'if .require[$p] then .require[$p] |= (if test("^v?[0-9]") then "^" + ltrimstr("v") else . end) else . end' "$src/composer.json" > /tmp/composer.json
+        mv /tmp/composer.json "$src/composer.json"
+      done
+      [ -z "$raise" ] || composer update -d "$src" --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --ignore-platform-req='ext-*' --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
       # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
       composer update -d "$src" --no-dev --no-interaction --no-progress --no-scripts --with-dependencies --no-audit --ignore-platform-reqs 'symfony/*'
