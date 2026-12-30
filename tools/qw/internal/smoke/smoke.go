@@ -455,6 +455,7 @@ func Run(args []string) int {
 			}
 		}()
 		f(t)
+		t.packagist()
 	}()
 	<-done
 	if t.failed {
