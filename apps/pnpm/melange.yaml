@@ -99,6 +99,7 @@ pipeline:
           echo "vendored $2 is $have (>= floor $3) -- nothing to patch"
           return
         fi
+        [ "${have%%.*}" = "${3%%.*}" ] || { echo "vendored $2 is $have, another major than $3" >&2; exit 1; }
         echo "vendored $2 is $have (< floor $3) -- replacing with $3"
         curl -fsSL -o pkg.tgz "$4"
         echo "$5  pkg.tgz" | sha256sum -c -
@@ -106,11 +107,11 @@ pipeline:
         rm -rf "$1/$2" && mkdir -p "$1/$2"
         cp -a npmpkg/package/. "$1/$2/"
       }
-      # 7.5.22 is the newest 7.5.x, so the weekly node-tar advisories have some headroom
-      # before the floor needs raising again (same rationale as apps/n8n's tar override).
-      TAR_FLOOR=7.5.22
-      TAR_URL=https://registry.npmjs.org/tar/-/tar-7.5.22.tgz
-      TAR_SHA=b792c2d1c7fc770910522ca1ffc29eee02ee38de4fa3a01e7832eb705879c6c6
+      # 11.29 vendors tar 8.0.2; 8.2.3 (2026-12-30) has the fixes of all 14 advisories against it (images#369). A copy
+      # on the 7.x API must not get tar 8: patch_pkg stops there, see patches/node-tar-7.patch.
+      TAR_FLOOR=8.2.3
+      TAR_URL=https://registry.npmjs.org/tar/-/tar-8.2.3.tgz
+      TAR_SHA=6daf1985a393659648aa9a3a7d845fb5157f88cb511437a943008ccecae65ea8
       # find output is captured BEFORE the loop, so patch_pkg replacing a dir mid-iteration
       # cannot perturb the list.
       found=0
