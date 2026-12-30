@@ -273,6 +273,7 @@ var table = map[string]check{
 	"helmfile":                          {src: ghRel("helmfile/helmfile"), n: 1},
 	"derper":                            {src: ghRel("tailscale/tailscale"), n: 1},
 	"yopass":                            {src: ghRel("jhaals/yopass")},
+	"espocrm":                           {src: ghRel("espocrm/espocrm"), n: 1},
 	"etcd":                              {src: ghRel("etcd-io/etcd")},
 	"etherpad":                          {src: ghRel("ether/etherpad"), n: 1},
 	"excalidraw":                        {src: ghRel("excalidraw/excalidraw")},

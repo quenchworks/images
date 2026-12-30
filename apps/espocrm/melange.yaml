@@ -1,0 +1,445 @@
+# EspoCRM from source (git tag) on Wolfi php-8.4-fpm + nginx (nginx comes from the sibling quench-nginx package, installed
+# by apko): composer for the PHP side, npm and grunt for the web client.
+package:
+  name: quench-espocrm
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened EspoCRM (customer relations, sales and e-mail) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - php-8.4
+      - php-8.4-config
+      - php-8.4-bcmath
+      - php-8.4-bcmath-config
+      - php-8.4-ctype
+      - php-8.4-ctype-config
+      - php-8.4-curl
+      - php-8.4-curl-config
+      - php-8.4-dom
+      - php-8.4-dom-config
+      - php-8.4-exif
+      - php-8.4-exif-config
+      - php-8.4-fileinfo
+      - php-8.4-fileinfo-config
+      - php-8.4-fpm
+      - php-8.4-fpm-config
+      - php-8.4-gd
+      - php-8.4-gd-config
+      - php-8.4-iconv
+      - php-8.4-iconv-config
+      - php-8.4-intl
+      - php-8.4-intl-config
+      - php-8.4-ldap
+      - php-8.4-ldap-config
+      - php-8.4-mbstring
+      - php-8.4-mbstring-config
+      - php-8.4-mysqlnd
+      - php-8.4-mysqlnd-config
+      - php-8.4-opcache
+      - php-8.4-opcache-config
+      - php-8.4-openssl
+      - php-8.4-openssl-config
+      - php-8.4-pcntl
+      - php-8.4-pcntl-config
+      - php-8.4-pdo
+      - php-8.4-pdo-config
+      - php-8.4-pdo_mysql
+      - php-8.4-pdo_mysql-config
+      - php-8.4-pdo_pgsql
+      - php-8.4-pdo_pgsql-config
+      - php-8.4-posix
+      - php-8.4-posix-config
+      - php-8.4-redis
+      - php-8.4-redis-config
+      - php-8.4-simplexml
+      - php-8.4-simplexml-config
+      - php-8.4-sockets
+      - php-8.4-sockets-config
+      - php-8.4-sodium
+      - php-8.4-sodium-config
+      - php-8.4-xml
+      - php-8.4-xml-config
+      - php-8.4-xmlreader
+      - php-8.4-xmlreader-config
+      - php-8.4-xmlwriter
+      - php-8.4-xmlwriter-config
+      - php-8.4-zip
+      - php-8.4-zip-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - git
+      - nodejs-26
+      - npm
+      - php-8.4
+      - php-8.4-config
+      - php-8.4-bcmath
+      - php-8.4-bcmath-config
+      - php-8.4-ctype
+      - php-8.4-ctype-config
+      - php-8.4-curl
+      - php-8.4-curl-config
+      - php-8.4-dom
+      - php-8.4-dom-config
+      - php-8.4-exif
+      - php-8.4-exif-config
+      - php-8.4-fileinfo
+      - php-8.4-fileinfo-config
+      - php-8.4-gd
+      - php-8.4-gd-config
+      - php-8.4-iconv
+      - php-8.4-iconv-config
+      - php-8.4-intl
+      - php-8.4-intl-config
+      - php-8.4-ldap
+      - php-8.4-ldap-config
+      - php-8.4-mbstring
+      - php-8.4-mbstring-config
+      - php-8.4-mysqlnd
+      - php-8.4-mysqlnd-config
+      - php-8.4-opcache
+      - php-8.4-opcache-config
+      - php-8.4-openssl
+      - php-8.4-openssl-config
+      - php-8.4-pcntl
+      - php-8.4-pcntl-config
+      - php-8.4-pdo
+      - php-8.4-pdo-config
+      - php-8.4-pdo_mysql
+      - php-8.4-pdo_mysql-config
+      - php-8.4-pdo_pgsql
+      - php-8.4-pdo_pgsql-config
+      - php-8.4-phar
+      - php-8.4-phar-config
+      - php-8.4-posix
+      - php-8.4-posix-config
+      - php-8.4-redis
+      - php-8.4-redis-config
+      - php-8.4-simplexml
+      - php-8.4-simplexml-config
+      - php-8.4-sockets
+      - php-8.4-sockets-config
+      - php-8.4-sodium
+      - php-8.4-sodium-config
+      - php-8.4-xml
+      - php-8.4-xml-config
+      - php-8.4-xmlreader
+      - php-8.4-xmlreader-config
+      - php-8.4-xmlwriter
+      - php-8.4-xmlwriter-config
+      - php-8.4-zip
+      - php-8.4-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/espocrm/espocrm/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: PHP dependencies
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_MEMORY_LIMIT=-1
+      composer config --global github-protocols https
+      # two libraries come from git repositories: clone them, GitHub's API allows 60 anonymous calls an hour
+      sed -i 's#"type": "vcs",#"type": "vcs", "no-api": true,#' composer.json
+      grep -c '"no-api": true' composer.json | grep -x 2
+      # ext-zmq is not in Wolfi; only websocket.php needs it, which this image does not run
+      composer config platform.ext-zmq 1.1.3
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-interaction --no-progress --no-scripts --no-install --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
+      composer install --no-interaction --no-progress --no-scripts --prefer-dist
+
+  - name: Upstream's unit tests, with the raised packages
+    runs: |
+      set -eu
+      cp -a . /tmp/unit; cd /tmp/unit
+      php -d memory_limit=2G vendor/bin/phpunit --no-progress ./tests/unit
+      cd /; rm -rf /tmp/unit
+
+  - name: Build the web client
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1
+      composer install --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader
+      php dev/vendor-cleanup.php
+      # EspoCRM's own forks of some libraries come from GitHub, each locked to a commit
+      export npm_config_allow_git=all
+      git config --global url."https://github.com/".insteadOf ssh://git@github.com/
+      # it cleans the HTML of mails: CVE-2026-140391, CVE-2026-144292
+      npm update --no-audit --no-fund --ignore-scripts dompurify
+      have="$(node -p 'require("./package-lock.json").packages["node_modules/dompurify"].version')"
+      [ "$(printf '3.5.0\n%s\n' "$have" | sort -V | head -n 1)" = 3.5.0 ] || { echo "dompurify is $have"; exit 1; }
+      # with scripts: npm builds those forks (bullbone and three more) while it fetches them
+      CHROMEDRIVER_SKIP_DOWNLOAD=true npm ci --no-audit --no-fund
+      test -s node_modules/bullbone/dist/bullbone.umd.js
+      npx --no-install grunt offline
+      grep -q "'version' => '${{package.version}}'" build/EspoCRM-${{package.version}}/application/Espo/Resources/defaults/config.php
+
+  - name: Lay out /var/www/espocrm and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/var/www/espocrm"; k="${{targets.destdir}}/usr/share/espocrm/skel"
+      install -d "$d" "$k" "${{targets.destdir}}/usr/libexec"
+      cp -a build/EspoCRM-${{package.version}}/. "$d/"
+      # the web installer would let the first visitor choose the database and the admin; espocrm-init does its work
+      rm -rf "$d/install" "$d/public/install"
+      find "$d" \( -name .htaccess -o -name web.config \) -delete
+      # what the app writes is on the volume
+      mv "$d/custom" "$k/custom"; mv "$d/client/custom" "$k/client-custom"; rm -rf "$d/data"; mkdir "$k/data"
+      ln -s /var/lib/espocrm/custom "$d/custom"
+      ln -s /var/lib/espocrm/client-custom "$d/client/custom"
+      ln -s /var/lib/espocrm/data "$d/data"
+      cat > "${{targets.destdir}}/usr/libexec/espocrm-init" <<'SH'
+      #!/bin/sh
+      # writes the database address and the settings from the environment, installs or migrates, then runs supervisord
+      # (php-fpm, nginx and the daemon for scheduled jobs)
+      set -eu
+      [ -n "${ESPOCRM_DATABASE_HOST:-}" ] || { echo "ESPOCRM_DATABASE_HOST is not set: EspoCRM needs PostgreSQL, MariaDB or MySQL (ESPOCRM_DATABASE_PLATFORM, _HOST, _PORT, _NAME, _USER, _PASSWORD)" >&2; exit 1; }
+      V=/var/lib/espocrm
+      for f in data custom client-custom; do
+        [ -d "$V/$f" ] || { rm -rf "$V/.$f.new"; cp -r "/usr/share/espocrm/skel/$f" "$V/.$f.new"; mv "$V/.$f.new" "$V/$f"; }
+      done
+      cd /var/www/espocrm
+      rm -rf data/cache
+      # EspoCRM writes why it failed to a file only
+      trap '[ $? = 0 ] || tail -qn 4 data/logs/*.log >&2 2>/dev/null' EXIT
+      php /usr/libexec/espocrm-setup.php config
+      i=0
+      until bin/command db:check >/dev/null 2>&1; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database (ESPOCRM_DATABASE_HOST) did not answer" >&2; exit 1; }
+        sleep 2
+      done
+      if [ "$(bin/command config:get isInstalled)" = true ]; then
+        bin/command migrate
+      else
+        php /usr/libexec/espocrm-setup.php check
+        bin/command rebuild
+        php /usr/libexec/espocrm-setup.php admin
+        bin/command populate-scheduled-jobs
+        bin/command config:set isInstalled true --type=bool
+      fi
+      bin/command app-check
+      # both are in the volume now
+      unset ESPOCRM_ADMIN_PASSWORD ESPOCRM_DATABASE_PASSWORD
+      exec /usr/bin/supervisord -c /etc/espocrm/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/espocrm-init"
+      cat > "${{targets.destdir}}/usr/libexec/espocrm-setup.php" <<'PHP'
+      <?php
+      chdir('/var/www/espocrm');
+      require 'bootstrap.php';
+
+      use Espo\Core\Application;
+      use Espo\Core\InjectableFactory;
+      use Espo\Core\ORM\EntityManager;
+      use Espo\Core\Utils\Config;
+      use Espo\Core\Utils\Config\ConfigWriter;
+      use Espo\Core\Utils\Config\Populator;
+      use Espo\Core\Utils\PasswordHash;
+      use Espo\Entities\User;
+
+      function stop(string $why): never { fwrite(STDERR, $why . "\n"); exit(1); }
+      function env(string $name, string $default = ''): string { $v = getenv("ESPOCRM_$name"); return $v === false || $v === '' ? $default : $v; }
+
+      $app = new Application();
+      if ($argv[1] === 'admin') {
+          $app->setupSystemUser();
+      }
+      $container = $app->getContainer();
+      $factory = $container->getByClass(InjectableFactory::class);
+      $config = $container->getByClass(Config::class);
+
+      if ($argv[1] === 'config') {
+          $platform = env('DATABASE_PLATFORM', 'Postgresql');
+          in_array($platform, ['Postgresql', 'Mysql'], true) || stop("ESPOCRM_DATABASE_PLATFORM is Postgresql or Mysql (MariaDB too), not $platform");
+          $factory->create(Populator::class)->populate();
+          $config->update();
+          $set = ['database' => array_merge((array) $config->get('database'), [
+              'platform' => $platform, 'host' => env('DATABASE_HOST'), 'port' => env('DATABASE_PORT'), 'dbname' => env('DATABASE_NAME', 'espocrm'),
+              'user' => env('DATABASE_USER', 'espocrm'), 'password' => env('DATABASE_PASSWORD')])];
+          if (env('SITE_URL') !== '') {
+              $set['siteUrl'] = rtrim(env('SITE_URL'), '/');
+          }
+          if (!$config->get('isInstalled')) {
+              // jobs in processes of their own, as upstream's image does; new versions come with a new image, not from the admin page
+              $set += ['jobRunInParallel' => true, 'adminNotificationsNewVersion' => false];
+          }
+          // ESPOCRM_CONFIG_TIME_ZONE is timeZone, ESPOCRM_CONFIG_LOGGER__LEVEL is level in logger: the names of upstream's image
+          foreach (getenv() as $name => $value) {
+              if (!str_starts_with($name, 'ESPOCRM_CONFIG_')) {
+                  continue;
+              }
+              $key = preg_replace_callback('/_([a-z])/', fn ($m) => strtoupper($m[1]), str_replace('__', '.', strtolower(substr($name, 15))));
+              $typed = json_decode($value);
+              $value = is_bool($typed) || is_int($typed) || is_float($typed) || strtolower($value) === 'null' ? $typed : $value;
+              [$key, $sub] = explode('.', $key, 2) + [1 => null];
+              if ($sub !== null) {
+                  $value = array_merge((array) ($set[$key] ?? $config->get($key)), [$sub => $value]);
+              }
+              $set[$key] = $value;
+          }
+          $writer = $factory->create(ConfigWriter::class);
+          $writer->setMultiple($set);
+          $writer->save();
+          exit(0);
+      }
+
+      $name = env('ADMIN_USERNAME', 'admin');
+      $password = env('ADMIN_PASSWORD');
+      $password !== '' || stop('not set up yet: set ESPOCRM_ADMIN_PASSWORD (and ESPOCRM_ADMIN_USERNAME)');
+      strlen($password) >= 8 || stop('ESPOCRM_ADMIN_PASSWORD needs at least 8 characters');
+      preg_match('/^[a-z0-9_@.\-]+$/', $name) || stop("ESPOCRM_ADMIN_USERNAME takes a-z, 0-9 and _ @ . -, not: $name");
+      if ($argv[1] === 'admin') {
+          $users = $container->getByClass(EntityManager::class)->getRDBRepositoryByClass(User::class);
+          if ($users->where(['userName' => $name])->findOne()) {
+              echo "the user $name is there already and keeps its password\n";
+              exit(0);
+          }
+          // in one save: an interrupted start leaves no admin without a password
+          $user = $users->getNew();
+          $user->set(['userName' => $name, 'type' => User::TYPE_ADMIN, 'lastName' => ucfirst($name),
+              'password' => $container->getByClass(InjectableFactory::class)->create(PasswordHash::class)->hash($password)]);
+          $users->save($user);
+          echo "EspoCRM is set up, first admin: $name\n";
+      }
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      printf '%s\n' 'listen 8080 default_server;' 'listen [::]:8080 default_server;' > "$d/etc/nginx/espocrm-listen.conf"
+      cat > "$d/etc/nginx/conf.d/espocrm.conf" <<'NGINX'
+      server {
+          # a file of its own, so that a chart can put TLS there
+          include /etc/nginx/espocrm-listen.conf;
+          server_name _;
+          root /var/www/espocrm/public;
+          index index.php;
+          charset utf-8;
+          client_max_body_size 50M;
+          access_log off;
+          absolute_redirect off;
+
+          location ~ /\.(?!well-known/) { return 403; }
+          # scripts, styles and extensions of the web client: files, never PHP
+          location ^~ /client/ { root /var/www/espocrm; expires 30d; try_files $uri =404; }
+          location / { try_files $uri $uri/ =404; }
+          location /api/v1/ { try_files /nothing /api/v1/index.php$is_args$args; }
+          location /api/v1/portal-access/ { try_files /nothing /api/v1/portal-access/index.php$is_args$args; }
+          location /portal/ { try_files /nothing /portal/index.php$is_args$args; }
+          location /oauth/ { try_files /nothing /oauth/index.php$is_args$args; }
+          location /.well-known/ { try_files /nothing /.well-known/index.php$is_args$args; }
+          location = /portal/oauth-callback.php { include /etc/nginx/fastcgi_params; fastcgi_param SCRIPT_FILENAME $document_root$fastcgi_script_name; fastcgi_pass 127.0.0.1:9000; }
+          location ~ ^/(index|oauth-callback|portal/index|oauth/index|api/v1/index|api/v1/portal-access/index|\.well-known/index)\.php$ {
+              try_files      $fastcgi_script_name =404;
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root$fastcgi_script_name;
+              fastcgi_pass   127.0.0.1:9000;
+              fastcgi_read_timeout 180s;
+          }
+          location ~ \.php$ { return 404; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-espocrm.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; TZ, proxies and the like come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-espocrm.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 50M
+      post_max_size = 50M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      ; the app writes PHP files to data/cache and custom/
+      opcache.revalidate_freq = 2
+      max_execution_time = 180
+      error_reporting = E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/espocrm" "$d/etc/supervisor.d"
+      cat > "$d/etc/espocrm/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+      # mail, reminders, imports and cleanup: starts cron.php every few seconds
+      printf '%s\n' '[program:daemon]' 'command=/usr/bin/php /var/www/espocrm/daemon.php' \
+        'autostart=true' 'autorestart=true' 'priority=30' 'stopwaitsecs=30' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/daemon.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/espocrm/public/index.php
+        test ! -e /var/www/espocrm/public/install
+        test ! -e /var/www/espocrm/install
+        for e in gd zip ldap exif pcntl pdo_pgsql pdo_mysql redis; do php -m | grep -ix "$e" >/dev/null; done
