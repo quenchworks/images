@@ -251,6 +251,11 @@ pipeline:
       # Regenerate an optimized classmap autoloader against the assembled tree (same as
       # upstream's `composer dump-autoload`). --no-scripts: scripts hit artisan/the DB.
       cd "$app"
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
       # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
       composer update --no-dev --no-interaction --no-progress --no-scripts --with-dependencies 'symfony/*'
