@@ -1,0 +1,49 @@
+diff --git a/internal/bootstrap/data/user.go b/internal/bootstrap/data/user.go
+index 44f2544..1f45028 100644
+--- a/internal/bootstrap/data/user.go
++++ b/internal/bootstrap/data/user.go
+@@ -23,17 +23,12 @@ func initAdmin() {
+ 	_, err := op.GetAdmin()
+ 	if err != nil {
+ 		if errors.Is(err, gorm.ErrRecordNotFound) {
+-			// 系统尚未初始化：仅在开发模式或显式配置 OPENLIST_ADMIN_PASSWORD 时
+-			// 自动创建管理员；否则交由 Web 安装向导（POST /api/public/init/setup）完成。
+-			adminPassword := "admin"
+-			envpass := os.Getenv("OPENLIST_ADMIN_PASSWORD")
++			// The web setup would make the first visitor the admin, so the password has to come from the environment.
++			adminPassword := os.Getenv("OPENLIST_ADMIN_PASSWORD")
+ 			if flags.Dev {
+ 				adminPassword = "admin"
+-			} else if len(envpass) > 0 {
+-				adminPassword = envpass
+-			} else {
+-				// 未初始化：不自动创建管理员，等待 Web 安装向导。
+-				return
++			} else if len(adminPassword) < 8 {
++				utils.Log.Fatalf("[init user] there is no admin yet: set OPENLIST_ADMIN_PASSWORD to 8 characters or more")
+ 			}
+ 			salt := random.String(16)
+ 			admin := &model.User{
+@@ -49,9 +44,7 @@ func initAdmin() {
+ 			if err := op.CreateUser(admin); err != nil {
+ 				panic(err)
+ 			} else {
+-				// DO NOT output the password to log file. Only output to console.
+-				// utils.Log.Infof("Successfully created the admin user and the initial password is: %s", adminPassword)
+-				fmt.Printf("Successfully created the admin user and the initial password is: %s\n", adminPassword)
++				fmt.Println("Successfully created the admin user with the password of OPENLIST_ADMIN_PASSWORD")
+ 			}
+ 		} else {
+ 			utils.Log.Fatalf("[init user] Failed to get admin user: %v", err)
+diff --git a/server/router.go b/server/router.go
+index 87ac64c..e83e969 100644
+--- a/server/router.go
++++ b/server/router.go
+@@ -116,7 +116,6 @@ func Init(e *gin.Engine) {
+ 	public.Any("/offline_download_tools", handles.OfflineDownloadTools)
+ 	public.Any("/archive_extensions", handles.ArchiveExtensions)
+ 	public.Any("/init_status", handles.InitStatus)
+-	public.POST("/init/setup", handles.InitSetup)
+ 
+ 	// 转码 Worker 协议端点（远程 Worker 节点对接，由共享密钥/token 鉴权，无需登录）
+ 	transcodeWorker := api.Group("/transcode/worker")

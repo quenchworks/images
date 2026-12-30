@@ -1,0 +1,119 @@
+# OpenList from the release tags the way upstream's build.sh does it: pnpm builds the web app, go embeds it (CGO off).
+package:
+  name: quench-openlist
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened OpenList file browser and WebDAV server, built from source on Wolfi"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - tzdata
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - bash
+      - git
+      - patch
+      - ca-certificates-bundle
+      - go-1.27
+      # build-only UI toolchain: pnpm (from npm, the version upstream names) + vite
+      - nodejs-26
+      - npm
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/OpenListTeam/OpenList/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      delete: true     # the next archive has the same file name
+  - runs: mkdir -p web/src/lang
+  - uses: fetch
+    with:
+      uri: https://github.com/OpenListTeam/OpenList-Frontend/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA_WEB__
+      directory: web
+  - uses: fetch
+    with:
+      uri: https://github.com/OpenListTeam/OpenList-Frontend/releases/download/v${{package.version}}/i18n.tar.gz
+      expected-sha256: __SHA_I18N__
+      strip-components: 0
+      directory: web/src/lang
+
+  # no-open-setup: the web setup makes the first visitor the admin, and a password from the environment lands in the log
+  # trusted-proxies: any client could name a new address in X-Forwarded-For and get five more password tries
+  - name: Close the web setup, count only real proxies
+    runs: |
+      for p in no-open-setup trusted-proxies; do patch -p1 --fuzz=0 -i "/home/build/$p.patch"; done
+
+  - name: Build the web app
+    runs: |
+      set -eu
+      cd web
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" CI=true HUSKY=0
+      npm install -g "$(node -p 'require("./package.json").packageManager')"
+      # what the browser gets, raised within upstream's own ranges; mermaid and monaco carry their own DOMPurify (3.4.17)
+      pnpm update --prod axios@^1.23.0 katex@^0.19.5 monaco-editor@0.58.0
+      pnpm update --dev mermaid@^12.4.1
+      printf '\noverrides:\n  "dompurify@3": ^3.5.2\n  "hast-util-raw@9": ^9.2.2\n  "follow-redirects@1": ^1.16.3\n' >> pnpm-workspace.yaml
+      pnpm install --no-frozen-lockfile
+      node -e '
+        const fs = require("fs");
+        const at = (v, min) => { const a = v.split(".").map(Number), b = min.split(".").map(Number); for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i]; return true; };
+        const min = { axios: "1.23.0", dompurify: "3.5.0", mermaid: "12.4.1", "monaco-editor": "0.58.0" };
+        const lock = fs.readFileSync("pnpm-lock.yaml", "utf8");
+        for (const k in min) {
+          const have = [...new Set([...lock.matchAll(new RegExp("^  " + k + "@([0-9]+[.][0-9]+[.][0-9]+)", "gm"))].map((m) => m[1]))];
+          if (!have.length || have.some((v) => !at(v, min[k]))) { console.error(k, have, "wanted", min[k]); process.exit(1); }
+          console.log(k, have);
+        }'
+      node scripts/i18n.mjs
+      pnpm test
+      NODE_OPTIONS=--max-old-space-size=3500 pnpm build
+      test -f dist/index.html && test -f dist/static/monaco-editor/vs/loader.js && test -f dist/static/mermaid/mermaid.min.js
+      printf 'v%s' "${{package.version}}" > dist/VERSION
+      rm -rf ../public/dist && mv dist ../public/dist
+      cd .. && rm -rf web
+
+  - name: Build the binary (static, CGO off)
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # floors, raised only when below (a bare go get downgrades once upstream passes it)
+      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/text@v0.44.0 golang.org/x/sys@v0.50.0 golang.org/x/image@v0.47.0 github.com/klauspost/compress@v1.20.2 github.com/go-chi/chi/v5@v5.4.0 filippo.io/edwards25519@v1.1.1"
+      need=""
+      for f in $FLOOR; do
+        have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${f%@*}")"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        [ "$(printf '%s\n%s\n' "$have" "${f#*@}" | sort -V | head -1)" = "${f#*@}" ] || need="$need $f"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      # CVE-2023-36308: imaging 1.6.2 (no fixed release, upstream inactive since 2020) indexes its
+      # palette table with raw pixel values. Before x/image v0.41.0, x/image/bmp (registered by
+      # imaging) returned Paletted images with indexes past the palette, and a crafted upload
+      # panicked a goroutine and killed the server. The x/image floor above rejects those at decode;
+      # this also sizes imaging's table for every uint8 index in case another decoder ever does.
+      go mod vendor
+      sc=vendor/github.com/disintegration/imaging/scanner.go
+      sed -i 's/s\.palette = make(\[\]color\.NRGBA, len(img\.Palette))/s.palette = make([]color.NRGBA, 256+len(img.Palette))/' "$sc"
+      grep -q '256+len(img.Palette)' "$sc"
+      go test -mod=vendor -tags jsoniter ./server/... ./internal/db/... ./internal/op/... ./internal/fs/... ./drivers/local/... ./pkg/utils/...
+      v="v${{package.version}}" c=github.com/OpenListTeam/OpenList/v4/internal/conf
+      go build -mod=vendor -trimpath -tags jsoniter \
+        -ldflags "-s -w -X $c.Version=$v -X $c.WebVersion=$v -X $c.GitCommit=$v -X $c.GitAuthor=QuenchWorks" -o openlist .
+      install -Dm755 openlist "${{targets.destdir}}/usr/bin/openlist"
+      "${{targets.destdir}}/usr/bin/openlist" version | grep -F "$v"
+
+test:
+  pipeline:
+    - runs: |
+        openlist version
