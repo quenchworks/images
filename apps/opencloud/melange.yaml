@@ -1,0 +1,127 @@
+# Builds OpenCloud FROM SOURCE onto Wolfi: the web UI from its own repository and the sign-in page of the
+# built-in identity provider with pnpm, both embedded by go:embed, then the opencloud binary with upstream's
+# version ldflags. It needs no external database or identity provider; config and secrets come from
+# `opencloud init`, which refuses to run twice, so the entrypoint runs it only when no config exists yet.
+package:
+  name: quench-opencloud
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened OpenCloud, built from source on Wolfi"
+  copyright:
+    - license: Apache-2.0
+  dependencies:
+    runtime:
+      - busybox                # the entrypoint (init once, then exec the server)
+      - ca-certificates-bundle
+      - mailcap                # /etc/mime.types for content types of served files
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - curl
+      - go-1.27
+      - nodejs-24
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/opencloud-eu/opencloud/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SRC_SHA__
+      strip-components: 1
+
+  - name: pnpm, as the web repository pins it
+    runs: |
+      set -eu
+      # checked against the npm registry's sha512 when pinned here
+      case "$(uname -m)" in
+        x86_64)  p=linux-x64;   sha=d87a4f26827e8fb8e7f3f32ce67817980b0881ae716ccc94820e65ed7c46669b ;;
+        aarch64) p=linux-arm64; sha=5af93b74d5cfbb4c8ce24de398f3bff6b24471322a547a9c2ad8380108c6e914 ;;
+      esac
+      curl -fsSL -o /tmp/pnpm.tgz "https://registry.npmjs.org/@pnpm/exe.${p}/-/exe.${p}-12.25.1.tgz"
+      echo "${sha}  /tmp/pnpm.tgz" | sha256sum -c -
+      mkdir -p /tmp/pnpm-bin && tar -xzf /tmp/pnpm.tgz -C /tmp/pnpm-bin --strip-components=1 package/pnpm
+
+  - name: Build the web UI (services/web/assets/core)
+    runs: |
+      set -eu
+      export HOME=/tmp/home CI=true PATH="/tmp/pnpm-bin:$PATH" pnpm_config_manage_package_manager_versions=false
+      grep -qx 'WEB_ASSETS_VERSION = v__WEB_VER__' services/web/Makefile \
+        || { echo "OpenCloud ${{package.version}} pairs another web tag:"; grep WEB_ASSETS_VERSION services/web/Makefile; exit 1; }
+      mkdir -p /tmp/web && curl -fsSL -o /tmp/web.tgz https://github.com/opencloud-eu/web/archive/refs/tags/v__WEB_VER__.tar.gz
+      echo "__WEB_SHA__  /tmp/web.tgz" | sha256sum -c -
+      tar -xzf /tmp/web.tgz -C /tmp/web --strip-components=1
+      cd /tmp/web
+      pnpm install --frozen-lockfile
+      pnpm build
+      cp config/config.json.dist dist/
+      cd - >/dev/null
+      mkdir -p services/web/assets/core
+      cp -r /tmp/web/dist/. services/web/assets/core/
+      test -f services/web/assets/core/index.html
+
+  - name: Build the sign-in page (services/idp/assets/identifier)
+    runs: |
+      set -eu
+      export HOME=/tmp/home CI=true PATH="/tmp/pnpm-bin:$PATH" pnpm_config_manage_package_manager_versions=false
+      cd services/idp
+      # bundled into the page, where scanners cannot read versions: axios CVE-2026-139876/-144616,
+      # follow-redirects CVE-2026-116689, decode-uri-component CVE-2026-118664
+      floors="axios:1.22.0 follow-redirects:1.16.2 decode-uri-component:0.5.1"
+      for f in $floors; do sed -i "/^overrides:/a\\  ${f%%:*}: ^${f#*:}" pnpm-workspace.yaml; done
+      pnpm install --no-frozen-lockfile
+      for f in $floors; do
+        n=${f%%:*}
+        vs=$(find node_modules/.pnpm -maxdepth 1 -name "${n}@*" | sed "s|.*/${n}@||; s|[_(].*||")
+        [ -n "$vs" ] || { echo "no $n installed"; exit 1; }
+        for v in $vs; do
+          [ "$(printf '%s\n%s\n' "${f#*:}" "$v" | sort -V | head -1)" = "${f#*:}" ] || { echo "$n $v is below ${f#*:}"; exit 1; }
+        done
+        echo "$n: $vs"
+      done
+      pnpm build
+      # the rest of upstream's `make assets`
+      cp src/images/favicon.svg src/images/icon-lilac.svg assets/identifier/static/
+      rm -f assets/identifier/static/favicon.ico
+      test -f assets/identifier/index.html
+
+  - name: Build opencloud
+    runs: |
+      set -eu
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # the tag vendors its modules; module mode (GOFLAGS) takes the raised ones without re-vendoring.
+      # x/net CVE-2026-97044/-97047, x/crypto GO-2026-5932, compress CVE-2026-116591, OpenTelemetry
+      # exporters CVE-2026-162186/-162188/-162195 (images#365)
+      for want in golang.org/x/net@v0.65.0 golang.org/x/crypto@v0.62.0 github.com/klauspost/compress@v1.20.2; do
+        have="$(go list -m -f '{{.Version}}' "${want%@*}")"
+        [ "$(printf '%s\n%s\n' "$have" "${want#*@}" | sort -V | head -1)" = "${want#*@}" ] || need="${need:-} $want"
+      done
+      otel=$(go list -m -e -f '{{.Path}} {{.Version}}' all | awk '$1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/exporters\/otlp\/otlplog\//) print $1"@v0.24.0"; else if ($1 ~ /\/exporters\/stdout\/stdoutlog$/) print $1"@v1.48.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.70.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.48.0" }')
+      go get ${need:-} $otel
+      M=github.com/opencloud-eu/opencloud/pkg/version
+      # disable_crypt as upstream (opencloud/Makefile TAGS): go-crypt needs cgo
+      go build -trimpath -tags "netgo disable_crypt" -o opencloud-bin \
+        -ldflags "-s -w -X google.golang.org/protobuf/reflect/protoregistry.conflictPolicy=warn -X $M.Edition=rolling -X $M.Tag=${{package.version}} -X $M.Date=$(date -u +%Y%m%d)" \
+        ./opencloud/cmd/opencloud
+      v=$(./opencloud-bin version --skip-services)
+      echo "$v" | grep -qx "Version: ${{package.version}}" || { echo "$v"; exit 1; }
+      bad="$(go version -m opencloud-bin | awk '$1 == "dep" && ($2 == "golang.org/x/net" && $3 < "v0.64.0" || $2 ~ /otel\/exporters\/otlp\/otlptrace/ && $3 < "v1.48.0") { print $2, $3 }')"
+      [ -z "$bad" ] || { echo "a raise did not reach the binary: $bad"; exit 1; }
+      install -Dm0755 opencloud-bin "${{targets.destdir}}/usr/bin/opencloud"
+      install -Dm0755 /dev/stdin "${{targets.destdir}}/usr/bin/opencloud-entrypoint.sh" <<'SH'
+      #!/bin/sh
+      # `opencloud init` writes opencloud.yaml with generated secrets and refuses to run again, so only the
+      # first start runs it. Without ADMIN_PASSWORD it prints a random one to the log.
+      # --insecure must have a value: its default, "ask", prompts.
+      set -e
+      if [ ! -f "${OC_CONFIG_DIR:?}/opencloud.yaml" ]; then
+        /usr/bin/opencloud init --insecure "${OC_INSECURE:-false}" ${ADMIN_PASSWORD:+--admin-password "$ADMIN_PASSWORD"}
+      fi
+      [ $# -gt 0 ] || set -- server
+      exec /usr/bin/opencloud "$@"
+      SH

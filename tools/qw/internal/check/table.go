@@ -245,6 +245,7 @@ var table = map[string]check{
 	"kutt":                              {src: ghRel("thedevs-network/kutt"), n: 1},
 	"kener":                             {src: ghRel("rajnandan1/kener"), n: 1},
 	"ocis":                              {src: ghRel("owncloud/ocis"), n: 1},
+	"opencloud":                         {src: ghRel("opencloud-eu/opencloud"), n: 1},
 	"karma":                             {src: ghRel("prymitive/karma"), n: 1},
 	"athens":                            {src: ghRel("gomods/athens"), n: 1},
 	"verdaccio":                         {src: npmPkg("verdaccio"), n: 1, f: filter{keep: noDash}},
