@@ -586,7 +586,7 @@ var table = map[string]check{
 	"smokescreen":                       {src: ghRel("stripe/smokescreen"), n: 1},
 	"sonar-scanner-cli":                 {src: wolfiPkg("sonar-scanner-cli")},
 	"sozu":                              {src: ghRel("sozu-proxy/sozu"), n: 1},
-	"spark":                             {wolfiPrefix: "spark-", lines: 2, lineOnly: false},
+	"spark":                             {src: ghTags("apache/spark"), f: filter{keep: full(`v?\d+\.\d+\.\d+`), clean: trim("v")}, lines: 2}, // from source: Wolfi packages an older line
 	"spicedb":                           {src: ghRel("authzed/spicedb"), n: 1},
 	"spire":                             {src: ghRel("spiffe/spire"), n: 1},
 	"squid":                             {src: wolfiPkg("squid"), lines: 1},
