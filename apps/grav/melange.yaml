@@ -110,6 +110,11 @@ pipeline:
         )
       done
       composer update --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies symfony/http-client symfony/yaml
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
       # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
       composer update --no-dev --no-interaction --no-progress --no-scripts --with-dependencies 'symfony/*'
@@ -119,8 +124,12 @@ pipeline:
           if(isset($min[$l]) && version_compare($v,$min[$l],"<")){ fwrite(STDERR,$p["name"]." ".$v." below ".$min[$l]."\n"); $bad=1; } }
         exit($bad);'
       composer dump-autoload --no-dev --optimize --no-scripts
-      (cd user/plugins/email && composer update --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies 'symfony/*' \
-        && composer dump-autoload --no-dev --optimize --no-scripts)
+      # the plugin resolves for PHP 7.3, which has no fixed email-validator; the image runs a newer PHP
+      (cd user/plugins/email && composer config --unset platform.php && composer update --no-dev --no-interaction --no-progress --no-scripts --with-all-dependencies 'symfony/*' \
+        && raise="$(open_advisories)" \
+        && { [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --with-dependencies $raise; } \
+        && composer dump-autoload --no-dev --optimize --no-scripts \
+        && left="$(open_advisories)" && echo "email plugin raised: ${raise:-none}; advisories left: ${left:-none}")
       for want in .:symfony/http-client=7.4.23 .:symfony/yaml=7.4.23 user/plugins/email:symfony/mime=5.4.59 user/plugins/email:symfony/mailer=5.4.59; do
         dir=${want%%:*} pm=${want#*:}; p=${pm%=*} min=${pm#*=}
         have=$(jq -r --arg p "$p" '.packages[] | select(.name == $p) | .version' "$dir/composer.lock" | sed 's/^v//')
