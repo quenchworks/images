@@ -1,0 +1,53 @@
+# go2rtc runtime with Wolfi's ffmpeg, without a shell. The web page and API on 1984, RTSP on 8554, WebRTC media on 8555
+# (TCP and UDP). GO2RTC_PASSWORD (user admin, or GO2RTC_USERNAME) protects the API and RTSP; it does not start without
+# one. Its config is /config/go2rtc.yaml, which the web page can change; a further `-config <file>` wins over it.
+# The `exec` and `echo` sources may start ffmpeg only, and a password is also needed from inside the container. Not
+# included: Python, ffplay, ALSA plugins and the drivers for hardware video. Nonroot 1001.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - ffmpeg
+    - quench-go2rtc@local
+
+accounts:
+  groups:
+    - groupname: go2rtc
+      gid: 1001
+  users:
+    - username: go2rtc
+      uid: 1001
+      gid: 1001
+      homedir: /config
+  run-as: 1001
+
+paths:
+  - path: /config
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+work-dir: /config
+
+entrypoint:
+  command: /usr/bin/go2rtc -config api.local_auth=true -config exec.allow_paths=[ffmpeg] -config echo.allow_paths=[ffmpeg] -config /config/go2rtc.yaml
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-go2rtc"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"

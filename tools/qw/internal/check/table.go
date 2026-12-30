@@ -336,6 +336,7 @@ var table = map[string]check{
 	"gitness":                           {src: ghRel("harness/gitness"), n: 1},
 	"glance":                            {src: ghRel("glanceapp/glance"), n: 1},
 	"gonic":                             {src: ghRel("sentriz/gonic"), n: 1},
+	"go2rtc":                            {src: ghRel("AlexxIT/go2rtc"), n: 1},
 	"goatcounter":                       {src: ghRel("arp242/goatcounter"), n: 1},
 	"hexstrike-ai":                      {src: ghCommitDate("0x4m4/hexstrike-ai", "master", "6.0."), n: 1},
 	"tracee":                            {src: ghRel("aquasecurity/tracee"), n: 1},

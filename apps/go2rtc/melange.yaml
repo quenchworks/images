@@ -1,0 +1,55 @@
+package:
+  name: quench-go2rtc
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened go2rtc camera streaming server, built from source on Wolfi"
+  copyright:
+    - license: MIT
+  dependencies:
+    runtime:
+      - ca-certificates-bundle
+      - ffmpeg
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - ffmpeg
+      - go-1.27
+      - patch
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/AlexxIT/go2rtc/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+
+  - name: Build and test the binary (static, CGO off)
+    runs: |
+      set -eu
+      patch -p1 --fuzz=0 -i /home/build/password.patch
+      export CGO_ENABLED=0 GOTOOLCHAIN=local GOFLAGS=-mod=mod
+      # floors, raised only when below (a bare go get downgrades once upstream passes it)
+      FLOOR="golang.org/x/crypto@v0.60.0 golang.org/x/net@v0.64.0 golang.org/x/sys@v0.50.0"
+      need=""
+      for f in $FLOOR; do
+        have="$(go list -m -e -f '{{.Version}}' "${f%@*}")"
+        case "$have" in v[0-9]*) ;; *) continue ;; esac
+        [ "$(printf '%s\n%s\n' "$have" "${f#*@}" | sort -V | head -1)" = "${f#*@}" ] || need="$need $f"
+      done
+      echo "raising:${need:- nothing}"
+      [ -z "$need" ] || go get $need
+      go mod tidy
+      go test ./...
+      go build -trimpath -ldflags "-s -w" -o go2rtc .
+      install -Dm755 go2rtc "${{targets.destdir}}/usr/bin/go2rtc"
+      "${{targets.destdir}}/usr/bin/go2rtc" -version 2>&1 | grep -F "${{package.version}}"
+
+test:
+  pipeline:
+    - runs: go2rtc -version
