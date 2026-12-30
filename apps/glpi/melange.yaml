@@ -1,0 +1,391 @@
+# GLPI from source (git tag) on Wolfi php-8.4-fpm + nginx (nginx comes from the sibling quench-nginx package, installed by
+# apko), built as upstream's tools/build_glpi.sh does: composer, npm and webpack, translations, minified scripts and styles.
+package:
+  name: quench-glpi
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened GLPI (IT asset management and help desk) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - php-8.4
+      - php-8.4-config
+      - php-8.4-bcmath
+      - php-8.4-bcmath-config
+      - php-8.4-bz2
+      - php-8.4-bz2-config
+      - php-8.4-ctype
+      - php-8.4-ctype-config
+      - php-8.4-curl
+      - php-8.4-curl-config
+      - php-8.4-dom
+      - php-8.4-dom-config
+      - php-8.4-exif
+      - php-8.4-exif-config
+      - php-8.4-fileinfo
+      - php-8.4-fileinfo-config
+      - php-8.4-fpm
+      - php-8.4-fpm-config
+      - php-8.4-gd
+      - php-8.4-gd-config
+      - php-8.4-iconv
+      - php-8.4-iconv-config
+      - php-8.4-intl
+      - php-8.4-intl-config
+      - php-8.4-ldap
+      - php-8.4-ldap-config
+      - php-8.4-mbstring
+      - php-8.4-mbstring-config
+      - php-8.4-mysqli
+      - php-8.4-mysqli-config
+      - php-8.4-mysqlnd
+      - php-8.4-mysqlnd-config
+      - php-8.4-opcache
+      - php-8.4-opcache-config
+      - php-8.4-openssl
+      - php-8.4-openssl-config
+      - php-8.4-posix
+      - php-8.4-posix-config
+      - php-8.4-redis
+      - php-8.4-redis-config
+      - php-8.4-simplexml
+      - php-8.4-simplexml-config
+      - php-8.4-soap
+      - php-8.4-soap-config
+      - php-8.4-sodium
+      - php-8.4-sodium-config
+      - php-8.4-xml
+      - php-8.4-xml-config
+      - php-8.4-xmlreader
+      - php-8.4-xmlreader-config
+      - php-8.4-xmlwriter
+      - php-8.4-xmlwriter-config
+      - php-8.4-zip
+      - php-8.4-zip-config
+      - php-8.4-apcu
+      - php-8.4-apcu-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - bash
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - coreutils
+      - findutils
+      - gettext
+      - git
+      - nodejs-26
+      - npm
+      - patch
+      - perl
+      - php-8.4
+      - php-8.4-config
+      - php-8.4-bcmath
+      - php-8.4-bcmath-config
+      - php-8.4-bz2
+      - php-8.4-bz2-config
+      - php-8.4-ctype
+      - php-8.4-ctype-config
+      - php-8.4-curl
+      - php-8.4-curl-config
+      - php-8.4-dom
+      - php-8.4-dom-config
+      - php-8.4-exif
+      - php-8.4-exif-config
+      - php-8.4-fileinfo
+      - php-8.4-fileinfo-config
+      - php-8.4-gd
+      - php-8.4-gd-config
+      - php-8.4-iconv
+      - php-8.4-iconv-config
+      - php-8.4-intl
+      - php-8.4-intl-config
+      - php-8.4-ldap
+      - php-8.4-ldap-config
+      - php-8.4-mbstring
+      - php-8.4-mbstring-config
+      - php-8.4-mysqli
+      - php-8.4-mysqli-config
+      - php-8.4-mysqlnd
+      - php-8.4-mysqlnd-config
+      - php-8.4-opcache
+      - php-8.4-opcache-config
+      - php-8.4-openssl
+      - php-8.4-openssl-config
+      - php-8.4-posix
+      - php-8.4-posix-config
+      - php-8.4-redis
+      - php-8.4-redis-config
+      - php-8.4-simplexml
+      - php-8.4-simplexml-config
+      - php-8.4-soap
+      - php-8.4-soap-config
+      - php-8.4-sodium
+      - php-8.4-sodium-config
+      - php-8.4-xml
+      - php-8.4-xml-config
+      - php-8.4-xmlreader
+      - php-8.4-xmlreader-config
+      - php-8.4-xmlwriter
+      - php-8.4-xmlwriter-config
+      - php-8.4-zip
+      - php-8.4-zip-config
+      - php-8.4-apcu
+      - php-8.4-apcu-config
+      - php-8.4-phar
+      - php-8.4-phar-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/glpi-project/glpi/archive/refs/tags/${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: PHP dependencies
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_MEMORY_LIMIT=-1
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-interaction --no-progress --no-scripts --no-install --with-all-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
+      # GLPI patches Symfony's guard against requests into private networks; its patch is for 7.4.25, and 7.4.27 changed two
+      # lines around it
+      p=tools/patches/symfony-http-client-no-private-network-allow-list.patch
+      grep -cF '$maxRedirects, &$redirectHeaders' "$p" | grep -x 2
+      sed -i 's/\$maxRedirects, &\$redirectHeaders/$maxRedirects, \&$defaultMaxRedirects, \&$redirectHeaders/' "$p"
+      n="$(grep -nF ' $host = parse_url($url, \PHP_URL_HOST);' "$p" | cut -d: -f1)"
+      sed -i "$((n - 1))s/.*/             \$url = strtr(\$url, ['{' => '%7B', '}' => '%7D']);/" "$p"
+
+  - name: No accounts with a public password, no web installer
+    runs: |
+      set -eu
+      # GLPI makes four accounts with known passwords (glpi/glpi, tech/tech, normal/normal, post-only/postonly). The first
+      # takes its password from the environment; the others get one that nobody knows and are switched off.
+      f=install/empty_data.php
+      for u in glpi postonly tech normal; do grep -c "'password' => Auth::getPasswordHash('$u')," "$f" | grep -x 1; done
+      sed -i "s/'password' => Auth::getPasswordHash('glpi'),/'password' => Auth::getPasswordHash(getenv('GLPI_ADMIN_PASSWORD') ?: bin2hex(random_bytes(32))), 'is_active' => 1,/" "$f"
+      # the rows go in with one statement: each has the same columns
+      sed -i "/'name' => 'glpi-system',/,/'password' => '',/s/'password' => '',/'password' => '', 'is_active' => 1,/" "$f"
+      for u in postonly tech normal; do sed -i "s/'password' => Auth::getPasswordHash('$u'),/'password' => Auth::getPasswordHash(bin2hex(random_bytes(32))), 'is_active' => 0,/" "$f"; done
+      grep -cE "'password' => .*'is_active' => [01]," "$f" | grep -x 5
+      php -l "$f"
+      # glpi-init installs and migrates; the web pages for it would serve a stranger
+      grep -c '^    "tsconfig.json"$' tools/build_glpi.sh | grep -x 1
+      sed -i 's|^    "tsconfig.json"$|&\n    "install/install.php"\n    "install/update.php"|' tools/build_glpi.sh
+
+  - name: Build as upstream does
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)" COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_MEMORY_LIMIT=-1
+      # it cleans the HTML of tickets: CVE-2026-140391, CVE-2026-144292
+      npm update --no-audit --no-fund --ignore-scripts --package-lock-only dompurify
+      have="$(node -p 'require("./package-lock.json").packages["node_modules/dompurify"].version')"
+      [ "$(printf '3.5.0\n%s\n' "$have" | sort -V | head -n 1)" = 3.5.0 ] || { echo "dompurify is $have"; exit 1; }
+      # the script deletes hidden files everywhere below it: give it a copy
+      mkdir /tmp/glpi; tar -c --exclude ./melange-out --exclude ./.melange . | tar -x -C /tmp/glpi
+      cd /tmp/glpi; bash tools/build_glpi.sh
+      # upstream's security patches of its libraries went in (composer applies them, and fails without)
+      patch --dry-run -R --fuzz=0 -f -p1 -d vendor/guzzlehttp/guzzle < /home/build/tools/patches/guzzlehttp-guzzle-restrict-http-methods.patch
+      patch --dry-run -R --fuzz=0 -f -p1 -d vendor/symfony/http-client < /home/build/tools/patches/symfony-http-client-no-private-network-allow-list.patch
+      test ! -e install/install.php; test ! -e install/update.php; test ! -e node_modules
+      grep -q "'${{package.version}}'" src/autoload/constants.php
+
+  - name: Lay out /var/www/glpi and the init script
+    runs: |
+      set -eu
+      d="${{targets.destdir}}/var/www/glpi"
+      install -d "$d" "${{targets.destdir}}/usr/libexec"
+      cp -a /tmp/glpi/. "$d/"
+      # what the app writes is on the volume (GLPI_CONFIG_DIR, GLPI_VAR_DIR, GLPI_MARKETPLACE_DIR)
+      cat > "${{targets.destdir}}/usr/libexec/glpi-init" <<'SH'
+      #!/bin/sh
+      # writes the database address from the environment, installs or migrates, then runs supervisord (php-fpm, nginx and
+      # the scheduled jobs)
+      set -eu
+      [ -n "${GLPI_DB_HOST:-}" ] || { echo "GLPI_DB_HOST is not set: GLPI needs MariaDB or MySQL (GLPI_DB_HOST, _PORT, _NAME, _USER, _PASSWORD)" >&2; exit 1; }
+      export GLPI_DB_PORT="${GLPI_DB_PORT:-3306}" GLPI_DB_NAME="${GLPI_DB_NAME:-glpi}" GLPI_DB_USER="${GLPI_DB_USER:-glpi}" GLPI_DB_PASSWORD="${GLPI_DB_PASSWORD:-}"
+      mkdir -p "$GLPI_CONFIG_DIR" "$GLPI_MARKETPLACE_DIR" "$GLPI_CACHE_DIR"
+      for f in cron dumps graphs locales lock log pictures plugins rss sessions themes tmp uploads inventories; do mkdir -p "$GLPI_VAR_DIR/_$f"; done
+      cd /var/www/glpi
+      set -- --db-host="$GLPI_DB_HOST" --db-port="$GLPI_DB_PORT" --db-name="$GLPI_DB_NAME" --db-user="$GLPI_DB_USER" --db-password="$GLPI_DB_PASSWORD" --reconfigure --no-interaction
+      if [ "${GLPI_DB_SSL:-false}" = true ]; then
+        set -- "$@" --db-ssl
+        [ -z "${GLPI_DB_SSL_CA:-}" ] || set -- "$@" --db-ssl-ca="$GLPI_DB_SSL_CA"
+      fi
+      mark="$GLPI_CONFIG_DIR/.installing"
+      state="$(php /usr/libexec/glpi-db-state.php)"
+      # an install that was cut off leaves its mark: start it again
+      if [ -e "$mark" ]; then state=empty; set -- "$@" --force; fi
+      case "$state" in
+      empty)
+        [ "$(printf %s "${GLPI_ADMIN_PASSWORD:-}" | wc -c)" -ge 8 ] || { echo "not set up yet: set GLPI_ADMIN_PASSWORD, at least 8 characters, for the first admin (glpi)" >&2; exit 1; }
+        touch "$mark"
+        bin/console database:install "$@" --default-language="${GLPI_LANGUAGE:-en_GB}"
+        rm "$mark"
+        echo "GLPI is set up, first admin: glpi" ;;
+      installed)
+        bin/console database:configure "$@"
+        bin/console database:update --no-interaction ;;
+      *) echo "the database has tables, but none of GLPI: $state" >&2; exit 1 ;;
+      esac
+      # both are on the volume now
+      unset GLPI_ADMIN_PASSWORD GLPI_DB_PASSWORD
+      exec /usr/bin/supervisord -c /etc/glpi/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/glpi-init"
+      cat > "${{targets.destdir}}/usr/libexec/glpi-db-state.php" <<'PHP'
+      <?php
+      // waits for the database, then prints: empty, installed or other
+      mysqli_report(MYSQLI_REPORT_OFF);
+      $flags = 0;
+      for ($i = 0; ; $i++) {
+          $db = mysqli_init();
+          if (getenv('GLPI_DB_SSL') === 'true') {
+              $db->ssl_set(null, null, getenv('GLPI_DB_SSL_CA') ?: null, null, null);
+              $flags = MYSQLI_CLIENT_SSL;
+          }
+          if (@$db->real_connect(getenv('GLPI_DB_HOST'), getenv('GLPI_DB_USER'), getenv('GLPI_DB_PASSWORD'), getenv('GLPI_DB_NAME'), (int) getenv('GLPI_DB_PORT'), null, $flags)) {
+              break;
+          }
+          if ($i === 60) {
+              fwrite(STDERR, 'the database (GLPI_DB_HOST) did not answer: ' . $db->connect_error . "\n");
+              exit(1);
+          }
+          sleep(2);
+      }
+      $version = $db->query("SELECT value FROM glpi_configs WHERE context = 'core' AND name = 'dbversion'");
+      if ($version && $version->num_rows) {
+          echo 'installed';
+      } else {
+          echo $db->query('SHOW TABLES')->num_rows ? 'other' : 'empty';
+      }
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      printf '%s\n' 'listen 8080 default_server;' 'listen [::]:8080 default_server;' > "$d/etc/nginx/glpi-listen.conf"
+      cat > "$d/etc/nginx/conf.d/glpi.conf" <<'NGINX'
+      server {
+          # a file of its own, so that a chart can put TLS there
+          include /etc/nginx/glpi-listen.conf;
+          server_name _;
+          root /var/www/glpi/public;
+          charset utf-8;
+          client_max_body_size 50M;
+          access_log off;
+          absolute_redirect off;
+
+          location ~ /\.(?!well-known/) { return 403; }
+          location / { try_files $uri /index.php$is_args$args; }
+          # the only script that runs
+          location = /index.php {
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root/index.php;
+              fastcgi_pass   127.0.0.1:9000;
+              fastcgi_read_timeout 180s;
+          }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-glpi.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; TZ, proxies and the like come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-glpi.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 256M
+      upload_max_filesize = 50M
+      post_max_size = 50M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.cookie_httponly = On
+      session.cookie_samesite = Strict
+      ; the time that GLPI's own cleanup of sessions uses
+      session.gc_maxlifetime = 60480
+      max_input_vars = 5000
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      ; plugins from the marketplace and the cache are PHP files on the volume
+      opcache.revalidate_freq = 2
+      max_execution_time = 180
+      error_reporting = E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/glpi" "$d/etc/supervisor.d"
+      cat > "$d/etc/glpi/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+      # mail, notifications, imports and cleanup
+      printf '%s\n' '[program:cron]' "command=/bin/sh -c 'while :; do /usr/bin/php /var/www/glpi/front/cron.php; sleep 60; done'" \
+        'autostart=true' 'autorestart=true' 'priority=30' 'stopasgroup=true' 'killasgroup=true' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/cron.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/glpi/public/index.php
+        test ! -e /var/www/glpi/install/install.php
+        test ! -e /var/www/glpi/install/update.php
+        for e in bz2 exif gd intl ldap mysqli redis soap zip apcu; do php -m | grep -ix "$e" >/dev/null; done

@@ -1,0 +1,75 @@
+# GLPI runtime: supervisord runs php-fpm (127.0.0.1:9000), QuenchWorks' nginx (:8080) and the scheduled jobs after
+# /usr/libexec/glpi-init installs or migrates the database, with the first admin (glpi) from GLPI_ADMIN_PASSWORD.
+# GLPI_DB_* are required. The volume is /var/lib/glpi: configuration and its key, documents, plugins.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - supervisor
+    # supervisor needs a supervisor-config provider; docker-selenium-supervisor-config (4.44) also provides it and
+    # wins on version, so pin the real 4.3 line
+    - supervisor-config~4.3
+    - quench-nginx@local          # QuenchWorks' hardened nginx (from source), 8080/nonroot
+    - quench-glpi@local
+
+accounts:
+  groups:
+    - groupname: glpi
+      gid: 1001
+  users:
+    - username: glpi
+      uid: 1001
+      gid: 1001
+  run-as: 1001
+
+environment:
+  HOME: /tmp
+  # the names of upstream's image; more of them are in GLPI's SystemConfigurator
+  GLPI_INSTALL_MODE: DOCKER
+  GLPI_CONFIG_DIR: /var/lib/glpi/config
+  GLPI_VAR_DIR: /var/lib/glpi/files
+  GLPI_MARKETPLACE_DIR: /var/lib/glpi/marketplace
+  GLPI_CACHE_DIR: /tmp/glpi-cache
+  # the image runs the jobs itself, not the browsers of visitors
+  GLPI_SYSTEM_CRON: "1"
+
+entrypoint:
+  command: /usr/libexec/glpi-init
+
+work-dir: /var/www/glpi
+
+paths:
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+  - path: /var/lib
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /var/lib/glpi
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-glpi"
+  org.opencontainers.image.licenses: "GPL-3.0-or-later"
+  org.opencontainers.image.version: "__VER__"
