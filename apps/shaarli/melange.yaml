@@ -47,6 +47,7 @@ environment:
     packages:
       - busybox
       - ca-certificates-bundle
+      - composer
       - php-8.5
       - php-8.5-config
       - php-8.5-ctype
@@ -66,6 +67,12 @@ environment:
       - php-8.5-mbstring
       - php-8.5-mbstring-config
       - php-8.5-openssl
+      - php-8.5-phar
+      - php-8.5-phar-config
+      - php-8.5-zip
+      - php-8.5-xmlwriter
+      - php-8.5-xmlwriter-config
+      - php-8.5-zip-config
       - php-8.5-openssl-config
       - php-8.5-simplexml
       - php-8.5-simplexml-config
@@ -85,6 +92,12 @@ pipeline:
       unzip -q shaarli-v${{package.version}}-full.zip && rm shaarli-v${{package.version}}-full.zip
       cd Shaarli
       grep -qF '/* ${{package.version}} */' shaarli_version.php
+      export COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       d="${{targets.destdir}}/var/www/shaarli"
       install -d "$d"
       cp -a application assets inc index.php init.php plugins shaarli_version.php tpl vendor composer.json composer.lock "$d/"
