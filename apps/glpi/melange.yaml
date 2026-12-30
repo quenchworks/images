@@ -157,8 +157,12 @@ pipeline:
       export HOME="$(mktemp -d)" COMPOSER_HOME=/tmp/composer COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_MEMORY_LIMIT=-1
       # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
       open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      # the fixed tc-lib-pdf needs the next major of its font library; GLPI uses only its paths, which are the same there
+      grep -c '"tecnickcom/tc-lib-pdf-font": "^3.12"' composer.json | grep -x 1
+      sed -i 's|"tecnickcom/tc-lib-pdf-font": "^3.12"|"tecnickcom/tc-lib-pdf-font": "^4.9"|' composer.json
       raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
-      [ -z "$raise" ] || composer update --no-security-blocking --no-interaction --no-progress --no-scripts --no-install --with-all-dependencies $raise
+      # http-client 7.4.27 has every fix so far; 7.4.28 moved the lines that GLPI's own patch (below) changes
+      [ -z "$raise" ] || composer update --no-security-blocking --no-interaction --no-progress --no-scripts --no-install --with-all-dependencies --with symfony/http-client:7.4.27 tecnickcom/tc-lib-pdf-font $raise
       left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # GLPI patches Symfony's guard against requests into private networks; its patch is for 7.4.25, and 7.4.27 changed two
       # lines around it

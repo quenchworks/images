@@ -98,6 +98,7 @@ func init() {
 			must(name, "GET", "/ajax/common.tabs.php?_target=/front/computer.form.php&_itemtype=Computer&_glpi_tab=Computer%24main&id=1", nil, 200, `value="SN-4711"`)
 			must(name, "GET", "/front/ticket.form.php?id=1", nil, 200, "Printer down")
 			must(name, "GET", "/front/document.send.php?docid=1", nil, 200, "smoke document")
+			must(name, "GET", "/front/report.dynamic.php?item_type=Computer&display_type=2", nil, 200, "%PDF-")
 			t.waitFor(90, 3*time.Second, name, "no scheduled job has run", func() bool {
 				return strings.Contains(t.Docker("exec", name, "sh", "-c", "cat /var/lib/glpi/files/_log/cron.log 2>/dev/null || true"), "External #1: Launch")
 			})
@@ -144,6 +145,6 @@ func init() {
 			t.Fatalf("GLPI_URL_BASE is not the address: %q", v)
 		}
 		docker("rm", "-f", again)
-		t.Logf("smoke test passed (glpi %s: read-only boot on MariaDB, a cut-off install, none of the public passwords, no web installer, computer, ticket and document, scheduled jobs, restart; user %s)", t.Want, u)
+		t.Logf("smoke test passed (glpi %s: read-only boot on MariaDB, a cut-off install, none of the public passwords, no web installer, computer, ticket and document, a PDF list, scheduled jobs, restart; user %s)", t.Want, u)
 	})
 }
