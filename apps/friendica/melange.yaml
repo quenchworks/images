@@ -165,6 +165,11 @@ pipeline:
         composer require --no-update --no-scripts $ign $specs
         composer update --no-scripts --no-dev --optimize-autoloader $ign $names
       fi
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-progress --no-scripts --optimize-autoloader $ign --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # Assert what the scanner reads: every package at or above its floor in installed.json.
       for spec in $want; do
         n="${spec%%:*}"; v="${spec#*:}"
