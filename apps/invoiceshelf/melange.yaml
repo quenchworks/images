@@ -158,6 +158,11 @@ pipeline:
       ( cd "$t/app"; cp .env.testing .env; mkdir -p storage/framework/views storage/framework/sessions storage/framework/cache/data
         php -d memory_limit=1G vendor/bin/pest --colors=never )
       rm -rf "$t"
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-install --no-interaction --no-progress --no-scripts --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       composer install --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader
 
   # Upstream's setup pages open for everybody while the database does not answer, and take new database settings there. The
