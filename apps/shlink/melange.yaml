@@ -169,6 +169,11 @@ pipeline:
         echo "$p $v"
         [ "$(printf '%s\n%s\n' 8.1.11 "$v" | sort -V | head -1)" = 8.1.11 ] || { echo "$p $v is below 8.1.11"; exit 1; }
       done
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --optimize-autoloader --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       # Symfony security release 2026-12-16 (CVE-2026-149601..151726, images#321): every installed symfony/* package to
       # the newest patch on its own line, then fail the build if a component the advisories name sits below its line's fix.
       # No --with-dependencies: it moves roadrunner off the binary build.conf pairs.
@@ -207,12 +212,14 @@ pipeline:
       # amqp091-go 1.12.0 (11 CVEs incl. CRITICAL CVE-2026-77405), grpc 1.81.1 (CVE-2026-84304,
       # -84445, -84303, GHSA-hrxh-6v49-42gf), klauspost/compress CVE-2026-63209, fiber
       # CVE-2026-45045, otel exporters CVE-2026-81870
-      FLOOR="$FLOOR github.com/rabbitmq/amqp091-go@v1.14.0 google.golang.org/grpc@v1.83.2"
+      FLOOR="$FLOOR github.com/rabbitmq/amqp091-go@v1.14.0 google.golang.org/grpc@v1.85.0"
       FLOOR="$FLOOR github.com/klauspost/compress@v1.20.2 github.com/gofiber/fiber/v2@v2.52.14"
       # the otel modules move as one family: a partial bump breaks the build (otel-is-many-modules)
-      for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.0"; else if ($1 ~ /\/exporters\/(otlp\/otlplog\/|stdout\/stdoutlog$)/) print $1"@v0.23.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.69.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.47.0" }'); do
+      for m in $(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.1"; else if ($1 ~ /\/exporters\/otlp\/otlplog\//) print $1"@v0.24.0"; else if ($1 ~ /\/exporters\/stdout\/stdoutlog$/) print $1"@v1.48.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.70.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.48.0" }'); do
         FLOOR="$FLOOR $m"
       done
+      # GHSA-c9gr-gmg4-2vqv: malformed brotli data crashes the reader
+      FLOOR="$FLOOR github.com/andybalholm/brotli@v1.2.7"
       need=""
       for f in $FLOOR; do
         have="$(go list -m -e -f '{{if .Replace}}{{.Replace.Version}}{{else}}{{.Version}}{{end}}' "${f%@*}")"
