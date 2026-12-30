@@ -1,0 +1,178 @@
+# Weblate from the tag archive: a Python 3.14 venv from upstream's uv.lock, static files collected.
+package:
+  name: quench-weblate
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Weblate, built from source on Wolfi"
+  copyright:
+    - license: GPL-3.0-or-later
+  dependencies:
+    runtime:
+      - busybox
+      - ca-certificates-bundle
+      - fontconfig
+      - gettext              # msgmerge and xgettext add-ons
+      - git
+      - git-daemon           # git-http-backend, for the Git exporter
+      - git-svn
+      - gnupg                # signed commits
+      - libbrotlidec1        # Pillow, see the last step
+      - libgcc
+      - libpq-18             # psycopg-c
+      - libstdc++
+      - openssh-client
+      - python-3.14          # the venv references the system interpreter
+      - tesseract            # screenshots: text recognition
+      - tesseract-eng
+      - tzdata
+      - xmlsec-openssl       # loaded at run time by xmlsec
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - patchelf
+      - acl-dev
+      - build-base
+      - busybox
+      - ca-certificates-bundle
+      - cargo-auditable
+      - curl
+      - cyrus-sasl-mit-dev
+      - gettext
+      - git
+      - leptonica-dev
+      - libffi-dev
+      - libxml2-dev
+      - libxslt-dev
+      - lz4-dev
+      - openldap-2.7-dev
+      - openssl-4.0-dev
+      - pkgconf
+      - postgresql-18-dev
+      - python-3.14
+      - python-3.14-dev
+      - rust
+      - tesseract-dev
+      - uv
+      - xmlsec-dev
+      - xmlsec-openssl       # its .so; without it the linker takes the non-PIC .a
+      - xxhash-dev
+      - zstd-dev
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/WeblateOrg/weblate/archive/refs/tags/weblate-${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 0
+
+  - name: Python app
+    runs: |
+      set -eu
+      cd weblate-weblate-${{package.version}}
+      export UV_PYTHON=/usr/bin/python3.14 UV_PYTHON_DOWNLOADS=never UV_CACHE_DIR="$(mktemp -d)" UV_LINK_MODE=copy
+      export HOME="$(mktemp -d)" CARGO_HOME="$(mktemp -d)" UV_PROJECT_ENVIRONMENT=/opt/weblate/venv
+      PY=/opt/weblate/venv/bin/python
+      # lxml and xmlsec must share one libxml2; tesserocr's wheel bundles libpng 1.6.34 and libtiff 5.3.0
+      export UV_NO_BINARY_PACKAGE="lxml xmlsec tesserocr"
+      # wllegal (the hosted service's legal pages) is left out; psycopg's binary wheel brings its own libpq and OpenSSL
+      uv sync --frozen --no-dev --no-editable --extra all --extra saml --extra wsgi --extra oidc \
+        --no-install-package psycopg-binary
+      uv pip install --python $PY "psycopg-c==$($PY -c 'import importlib.metadata as m; print(m.version("psycopg"))')"
+      # floors over upstream's exact pins: msgpack 1.2.3 and docutils 0.23.1 fix published findings, and Sphinx 9.2 is
+      # the first that takes docutils 0.23. Borg 1.4.5 refuses msgpack above 1.2.1 by version number only: the image
+      # sets its documented switch, and the boot test makes and lists a Borg backup.
+      uv pip install --python $PY 'msgpack>=1.2.4' 'docutils>=0.23.2,<0.24' 'sphinx>=9.2.0'
+      # hg lives in the venv: Wolfi's package brings a second Python (3.13), whose files clash with 3.14's
+      uv pip install --python $PY mercurial
+
+      # Rust extensions rebuilt with cargo auditable (a PyPI Rust wheel embeds no crate list, so the scan
+      # would see none of its crates). The wrapper reroutes only build and rustc.
+      CW=$(mktemp -d)
+      printf '#!/bin/sh\ncase "$1" in build|rustc) exec /usr/bin/cargo auditable "$@";; esac\nexec /usr/bin/cargo "$@"\n' > "$CW/cargo"
+      chmod +x "$CW/cargo"
+      export PATH="$CW:$PATH"
+      BLINDPY='
+      import importlib.metadata as m, os
+      for d in m.distributions():
+          for f in d.files or ():
+              p = str(f.locate())
+              if ".so" not in f.name or os.path.islink(p):
+                  continue
+              b = open(p, "rb").read()
+              if (b"rustc version" in b or b"/cargo/registry/src/" in b) and b".dep-v0" not in b:
+                  print(d.metadata["Name"] + "==" + d.version)
+                  break
+      '
+      for spec in $($PY -c "$BLINDPY"); do
+        echo "rebuilding $spec"
+        if [ "$spec" = pyaskalono==0.2.0 ]; then
+          # its newest release locks crossbeam, regex and PyO3 versions with open CVEs
+          A=$(mktemp -d)
+          curl -fsSL -o "$A/s.tgz" https://files.pythonhosted.org/packages/e3/f5/7f9b6cc9944a91ef293e3e741c4452f0e79066924c30ff4bea39a206bc69/pyaskalono-0.2.0.tar.gz
+          echo "00563a0ea333c4124226418b26e46bd3e929cde2ce9f60dea2916f738fc7a190  $A/s.tgz" | sha256sum -c -
+          tar -xzf "$A/s.tgz" -C "$A" --strip-components=1
+          sed -i 's/^pyo3 = { version = "0.27.1"/pyo3 = { version = "0.29.3"/' "$A/Cargo.toml"
+          grep -q '"0.29.3"' "$A/Cargo.toml"
+          (cd "$A" && cargo update)
+          spec=$A
+        fi
+        uv pip install --python $PY --no-deps --reinstall --no-binary "$(basename "${spec%%==*}")" "$spec"
+      done
+      BLIND=$($PY -c "$BLINDPY")
+      test -z "$BLIND" || { echo "Rust extensions without .dep-v0: $BLIND"; exit 1; }
+
+      # test helpers of python-ldap; upstream removes them too
+      rm -rf /opt/weblate/venv/lib/python3.14/site-packages/slapdtest
+      # phply writes its parser tables next to itself on first use: the root is read-only later
+      $PY -c 'from phply.phpparse import make_parser; make_parser()'
+      # upstream's settings import a site package named customize; /app/data/python comes first when it has one
+      SP=/opt/weblate/venv/lib/python3.14/site-packages
+      install -d "$SP/customize"
+      : > "$SP/customize/__init__.py"
+      : > "$SP/customize/models.py"
+      test "$($PY -c 'import importlib.metadata as m; print(m.version("weblate"))')" = "${{package.version}}"
+      test -n "$(find "$SP/weblate/locale/ar" -name django.mo)"
+
+  - name: Static files
+    runs: |
+      set -eu
+      install -m 0644 quench_settings.py /opt/weblate/venv/lib/python3.14/site-packages/quench_settings.py
+      T=$(mktemp -d)
+      DJANGO_SETTINGS_MODULE=quench_settings WEBLATE_SITE_DOMAIN=build WEBLATE_SECRET_KEY=build \
+        WEBLATE_DATA_DIR="$T/data" WEBLATE_CACHE_DIR="$T/cache" WEBLATE_DATABASES=0 \
+        /opt/weblate/venv/bin/weblate collectstatic --noinput --verbosity 0
+      test -f /opt/weblate/static/staticfiles.json
+
+  - name: Install
+    runs: |
+      set -eu
+      D="${{targets.destdir}}/opt/weblate"
+      install -d "$D"
+      cp -a /opt/weblate/venv /opt/weblate/static "$D/"
+      find "$D" -name __pycache__ -prune -exec rm -rf {} +
+      rm -f "$D/venv/.lock"          # uv's, world-writable
+      case "$(head -1 "$D/venv/bin/weblate")" in '#!/opt/weblate/venv/bin/python'*) ;; *) echo "weblate's shebang is not the venv" >&2; exit 1 ;; esac
+  # images#370: Pillow's wheel brings Brotli 1.2.0 (CVE-2026-111497, not visible to scanners). Its FreeType links to the
+  # system's instead. Drop this step when Pillow's own wheel has 1.2.1: the build stops here then.
+  - runs: |
+      set -eu
+      n=0
+      for lib in $(find "${{targets.destdir}}" -path '*/pillow.libs/libbrotli*-*.so.1.2.0'); do
+        b="${lib##*/}"; d="${lib%/*}"
+        case "$b" in libbrotlidec-*) l=libbrotlidec.so.1 ;; libbrotlicommon-*) l=libbrotlicommon.so.1 ;; *) echo "unknown $b"; exit 1 ;; esac
+        for e in $(find "$d" "$d/../PIL" -type f -name '*.so*'); do
+          case " $(patchelf --print-needed "$e" | tr '\n' ' ') " in *" $b "*) patchelf --replace-needed "$b" "$l" "$e" ;; esac
+        done
+        rm "$lib"; n=$((n+1))
+      done
+      [ "$n" -eq 2 ] || { echo "Pillow's Brotli files moved: $n found"; exit 1; }
+
+test:
+  pipeline:
+    - runs: |
+        /opt/weblate/venv/bin/python -I -c "import lxml.etree, xmlsec, psycopg_c, tesserocr, granian"

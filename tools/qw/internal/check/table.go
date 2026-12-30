@@ -106,6 +106,7 @@ var table = map[string]check{
 	"commafeed":                         {src: ghRel("Athou/commafeed"), n: 1},
 	"netbox":                            {src: ghRel("netbox-community/netbox"), n: 1},
 	"nautobot":                          {src: pypiPkg("nautobot"), n: 1, f: filter{keep: numDots}},
+	"weblate":                           {src: ghRel("WeblateOrg/weblate"), n: 1, f: group(`weblate-(\d+\.\d+(?:\.\d+)?)`)},
 	"ejbca":                             {src: ghRel("Keyfactor/ejbca-ce"), n: 1, f: filter{keep: prefix("r"), clean: trim("r")}},
 	"bloodhound":                        {src: ghRel("SpecterOps/BloodHound"), n: 1},
 	"nuclei":                            {src: ghRel("projectdiscovery/nuclei"), n: 1},
