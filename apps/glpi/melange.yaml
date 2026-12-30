@@ -209,6 +209,16 @@ pipeline:
       install -d "$d" "${{targets.destdir}}/usr/libexec"
       cp -a /tmp/glpi/. "$d/"
       # what the app writes is on the volume (GLPI_CONFIG_DIR, GLPI_VAR_DIR, GLPI_MARKETPLACE_DIR)
+      # GLPI reads its constants from the environment as text, and dies where it wants a list: this is its file for packagers
+      test ! -e "$d/inc/downstream.php"
+      cat > "$d/inc/downstream.php" <<'PHP'
+      <?php
+      // GLPI_TRUSTED_PROXIES: addresses or networks, with commas; only these may say who the visitor is
+      if (!defined('GLPI_TRUSTED_REVERSE_PROXIES') && getenv('GLPI_TRUSTED_PROXIES')) {
+          define('GLPI_TRUSTED_REVERSE_PROXIES', array_map(trim(...), explode(',', getenv('GLPI_TRUSTED_PROXIES'))));
+          define('GLPI_REVERSE_PROXY_HEADERS', ['X-Forwarded-For', 'X-Forwarded-Proto']);
+      }
+      PHP
       cat > "${{targets.destdir}}/usr/libexec/glpi-init" <<'SH'
       #!/bin/sh
       # writes the database address from the environment, installs or migrates, then runs supervisord (php-fpm, nginx and
@@ -240,6 +250,8 @@ pipeline:
         bin/console database:update --no-interaction ;;
       *) echo "the database has tables, but none of GLPI: $state" >&2; exit 1 ;;
       esac
+      # the address in links of mails
+      [ -z "${GLPI_URL_BASE:-}" ] || bin/console config:set --no-interaction url_base "$GLPI_URL_BASE"
       # both are on the volume now
       unset GLPI_ADMIN_PASSWORD GLPI_DB_PASSWORD
       exec /usr/bin/supervisord -c /etc/glpi/supervisord.conf

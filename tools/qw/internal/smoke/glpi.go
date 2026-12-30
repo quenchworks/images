@@ -53,6 +53,7 @@ func init() {
 				rd = strings.NewReader(form.Encode())
 			}
 			req, _ := http.NewRequest(method, base+path, rd)
+			req.Header.Set("X-Forwarded-For", "203.0.113.7")
 			if form != nil {
 				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 			}
@@ -105,6 +106,11 @@ func init() {
 			}
 		}
 
+		// the header above counts only from a trusted proxy
+		fooled := func(name string) bool {
+			return strings.Contains(t.Docker("exec", name, "cat", "/var/lib/glpi/files/_log/event.log"), "Failed login for tech from IP 203.0.113.7")
+		}
+
 		cut := t.Name("cut")
 		t.Start(cut, flags(with(pw)...))
 		t.waitFor(120, time.Second, cut, "the install did not start", func() bool {
@@ -116,6 +122,9 @@ func init() {
 		t.Start(name, flags(with(pw)...))
 		t.WaitHTTP(base+"/", 300, name)
 		check(name)
+		if fooled(name) {
+			t.Fatalf("a visitor chose the own address in the log")
+		}
 		must(name, "POST", "/front/computer.form.php", url.Values{"add": {"1"}, "name": {"Smoke-PC"}, "serial": {"SN-4711"}, "entities_id": {"0"}}, 302, "computer.form.php?id=1")
 		must(name, "POST", "/front/ticket.form.php", url.Values{"add": {"1"}, "name": {"Printer down"}, "content": {"no paper"}, "type": {"1"}, "entities_id": {"0"}}, 302, "ticket.form.php?id=1")
 		t.Docker("exec", name, "sh", "-c", "echo smoke document > /var/lib/glpi/files/_tmp/smoke.txt")
@@ -124,10 +133,16 @@ func init() {
 		docker("rm", "-f", name)
 
 		again := t.Name("again")
-		t.Start(again, flags(with("Another-password-2026")...))
+		t.Start(again, flags(append(with("Another-password-2026"), "GLPI_URL_BASE=https://help.example.com", "GLPI_TRUSTED_PROXIES=10.9.8.7, 0.0.0.0/0")...))
 		t.WaitHTTP(base+"/", 300, again)
 		check(again)
 		read(again)
+		if !fooled(again) {
+			t.Fatalf("the address from a trusted proxy is not in the log")
+		}
+		if v := t.Docker("exec", db, "mariadb", "-uassets", "-p"+pw, "-N", "-e", "SELECT value FROM glpi_configs WHERE name='url_base'", "glpi"); strings.TrimSpace(v) != "https://help.example.com" {
+			t.Fatalf("GLPI_URL_BASE is not the address: %q", v)
+		}
 		docker("rm", "-f", again)
 		t.Logf("smoke test passed (glpi %s: read-only boot on MariaDB, a cut-off install, none of the public passwords, no web installer, computer, ticket and document, scheduled jobs, restart; user %s)", t.Want, u)
 	})
