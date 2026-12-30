@@ -14,12 +14,13 @@
 # d6f25352 and 5b87de1d.) glob RETIRED 2026-12-03: npm-12 12.2.3-r1 bundles glob 14.0.6 with path-scurry 3.0.0.
 # minimatch RETIRED 2026-12-07: npm-12 12.2.3-r5 bundles minimatch 11.0.10 (with its nested
 # @isaacs/nonrecursive-glob-match). postcss-selector-parser RETIRED 2026-12-27: npm-12 12.2.3-r6 bundles 7.1.8
-# (CVE-2026-144684). What is left is tar 7, with fixes that upstream released only in tar 8.
+# (CVE-2026-144684). minimatch BACK 2026-12-30: r6 still bundles 11.0.10 and CVE-2026-162207 is fixed in 11.0.25.
+# What is left besides that is tar 7, with fixes that upstream released only in tar 8.
 package:
   name: quench-node-npm-fix
   version: __VER__
   epoch: 0
-  description: "a patched tar 7 over the copy bundled in Wolfi npm-12"
+  description: "a patched tar 7 and a newer minimatch over the copies bundled in Wolfi npm-12"
   copyright:
     - license: MIT AND ISC AND BlueOak-1.0.0
   dependencies:
@@ -57,6 +58,10 @@ pipeline:
       echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
       rm -rf /tmp/tar-src /tmp/tar-pack && mkdir -p /tmp/tar-src /tmp/tar-pack
       tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      # 11 more advisories (CVE-2026-161970 to 162102) are fixed only in tar 8: patches/node-tar-7.patch ports them (images#369)
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-7.patch",Buffer.from(b)))' "https://raw.githubusercontent.com/quenchworks/images/e1b51298b27c2bd10e8816623ba7c07d6b8d80ac/patches/node-tar-7.patch"
+      echo "4fe6dc75710eb296b5ae401f2f0c0dfd250fece48c456931d8a04c9ec58063ba  /tmp/tar-7.patch" | sha256sum -c -
+      patch -p1 -d /tmp/tar-src -i /tmp/tar-7.patch
       # CVE-2026-140231 (GHSA-9hmx-4f52-v64x): tar 7 unpacked a whole compressed chunk into memory although nobody
       # read it, and queued empty entries without limit. Upstream fixed it only in the tar 8 rewrite and will not fix
       # 7 (isaacs/node-tar#489), so this patch is ours: it inflates 4 KB of input at a time (512 bytes for zstd) and
@@ -234,6 +239,7 @@ pipeline:
       chmod -R a+rX,go-w "$NM/tar"
       grep -q 'linkpath excessively deep' "$NM/tar/dist/commonjs/index.min.js"
       grep -q "contains '..' after a path portion" "$NM/tar/dist/commonjs/index.min.js"
+      grep -q 'size or path in a global PAX header' "$NM/tar/dist/commonjs/index.min.js"
       test -d /usr/lib/node_modules/npm/node_modules/tar || { echo "npm no longer bundles tar; retire this package"; exit 1; }
       cat > /tmp/bomb.js <<'QWCHECK'
       // unread: stops early and asks to wait. Read: the ratio limit still aborts, and a normal archive arrives whole.
@@ -259,14 +265,35 @@ pipeline:
         chmod 755 "$D/usr/lib/node_modules/$f"
         head -1 "$D/usr/lib/node_modules/$f" | grep -qx '#!/usr/bin/node'
       done
-      # Trivy reads /var/lib/db/sbom. Both SPDX files already say tar 7.5.24, the backport's own label, so they
-      # need no rewrite; if Wolfi moves either tar, the record no longer matches these files: stop.
+      # Trivy reads /var/lib/db/sbom too. npm's SPDX already says tar 7.5.24, the backport's own label; if Wolfi
+      # moves that tar, the record no longer matches these files: stop. What is replaced by another version gets
+      # its record corrected, or the finding stays after the files are fixed.
+      sbom_set() { # <spdx in> <name> <new version>
+        install -d "$D/var/lib/db/sbom"
+        [ -f "$D$1" ] || cp "$1" "$D$1"
+        node -e 'const fs=require("fs"),[f,n,v]=process.argv.slice(1),d=JSON.parse(fs.readFileSync(f,"utf8"));let c=0;for(const p of d.packages)if(p.name===n){const o=p.versionInfo;p.versionInfo=v;for(const r of p.externalRefs||[])r.referenceLocator=r.referenceLocator.replace("@"+o,"@"+v);if(typeof p.downloadLocation==="string")p.downloadLocation=p.downloadLocation.replaceAll(o,v);delete p.checksums;c++}if(!c){console.error(f+" lists no "+n);process.exit(1)}fs.writeFileSync(f,JSON.stringify(d,null,2)+"\n")' "$D$1" "$2" "$3"
+      }
       sbom_tar() { node -e 'const d=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));const v=d.packages.filter(p=>p.name==="tar").map(p=>p.versionInfo);if(!v.length||v.some(x=>x!=="7.5.24")){console.error(process.argv[1]+" lists tar "+v);process.exit(1)}' "$1"; }
       src="$(ls /var/lib/db/sbom/npm-12-*.spdx.json)"
       test "$(echo "$src" | wc -l)" = 1
       sbom_tar "$src"
+      # minimatch, with its two helpers nested under it: 60,000 random patterns gave the same answers as 11.0.10
+      mv="$(node -p "require('/usr/lib/node_modules/npm/node_modules/minimatch/package.json').version")"
+      if [ "$(printf '11.0.25\n%s\n' "$mv" | sort -V | head -n 1)" = 11.0.25 ]; then
+        echo "npm bundles minimatch $mv: retire this step"; exit 1
+      fi
+      rm -rf /tmp/mm "$NM/minimatch" && mkdir -p /tmp/mm "$NM/minimatch"
+      ( cd /tmp/mm && echo '{}' > package.json && npm install --no-audit --no-fund --silent minimatch@11.0.26 )
+      cp -a /tmp/mm/node_modules/minimatch/. "$NM/minimatch/"
+      mkdir -p "$NM/minimatch/node_modules/@isaacs"
+      for m in @isaacs/nonrecursive-glob-match brace-expansion balanced-match; do
+        rm -rf "$NM/minimatch/node_modules/$m"; cp -a "/tmp/mm/node_modules/$m" "$NM/minimatch/node_modules/$m"
+      done
+      chmod -R a+rX,go-w "$NM/minimatch"
+      sbom_set "$src" minimatch 11.0.26
       # node-gyp: npm-12 12.2.3-r1 depends on Wolfi's node-gyp package, which bundles its own tar 7 (7.5.23)
-      # node-gyp 13.2.0 moved to tar ^8.0.2, which carries the fix: keep it, swap only a bundled tar 7.
+      # node-gyp 13.2.0 moved to tar 8: 13.2.0-r1 bundles 8.1.5, and 8.2.3 (2026-12-30) has the fixes of the 14
+      # advisories against it (images#369)
       G=usr/lib/node_modules/node-gyp/node_modules/tar
       test -f "/$G/package.json"
       gv="$(node -p "require('/$G/package.json').version")"
@@ -276,7 +303,20 @@ pipeline:
           gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
           test "$(echo "$gsrc" | wc -l)" = 1
           sbom_tar "$gsrc" ;;
-        *) echo "node-gyp bundles tar $gv: kept" ;;
+        8.*)
+          if [ "$(printf '8.2.3\n%s\n' "$gv" | sort -V | head -n 1)" = 8.2.3 ]; then
+            echo "node-gyp bundles tar $gv: kept"
+          else
+            node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar8.tgz",Buffer.from(b)))' https://registry.npmjs.org/tar/-/tar-8.2.3.tgz
+            echo "6daf1985a393659648aa9a3a7d845fb5157f88cb511437a943008ccecae65ea8  /tmp/tar8.tgz" | sha256sum -c -
+            rm -rf /tmp/tar8 "$D/$G" && mkdir -p /tmp/tar8 "$D/$G" && tar -xzf /tmp/tar8.tgz -C /tmp/tar8
+            cp -a /tmp/tar8/package/. "$D/$G/" && chmod -R a+rX,go-w "$D/$G"
+            gsrc="$(ls /var/lib/db/sbom/node-gyp-*.spdx.json)"
+            test "$(echo "$gsrc" | wc -l)" = 1
+            sbom_set "$gsrc" tar 8.2.3
+            echo "node-gyp bundles tar $gv: raised to 8.2.3"
+          fi ;;
+        *) echo "node-gyp bundles tar $gv: look at it"; exit 1 ;;
       esac
 
 test:
@@ -289,5 +329,6 @@ test:
         (cd p && npm pack --silent) && mkdir i && cd i && npm install --offline --no-audit --no-fund ../p/p-1.0.0.tgz
         test -f node_modules/p/package.json
         grep -q '"version": "7.1.8"' /usr/lib/node_modules/npm/node_modules/postcss-selector-parser/package.json
+        grep -q '"version": "11.0.26"' /usr/lib/node_modules/npm/node_modules/minimatch/package.json
         npm query ':root > *' | grep -q '"name": "p"'
         npm --version

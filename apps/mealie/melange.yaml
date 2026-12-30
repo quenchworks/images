@@ -10,6 +10,7 @@ package:
     - license: AGPL-3.0-only
   dependencies:
     runtime:
+      - libbrotlidec1           # Pillow, see the last step
       - ca-certificates-bundle
       - ffmpeg
       - libheif
@@ -26,6 +27,7 @@ environment:
     repositories:
       - https://packages.wolfi.dev/os
     packages:
+      - patchelf
       - build-base
       - busybox
       - ca-certificates-bundle
@@ -104,6 +106,20 @@ pipeline:
       find "$d/opt/mealie" -name __pycache__ -prune -exec rm -rf {} +
       rm -f "$d/opt/mealie/.lock"   # uv's environment lock, mode 666
       "$d/opt/mealie/bin/python" -c 'import importlib.metadata as m; print("mealie", m.version("mealie"))' | grep -F "${{package.version}}"
+  # images#370: Pillow's wheel brings Brotli 1.2.0 (CVE-2026-111497, not visible to scanners). Its FreeType links to the
+  # system's instead. Drop this step when Pillow's own wheel has 1.2.1: the build stops here then.
+  - runs: |
+      set -eu
+      n=0
+      for lib in $(find "${{targets.destdir}}" -path '*/pillow.libs/libbrotli*-*.so.1.2.0'); do
+        b="${lib##*/}"; d="${lib%/*}"
+        case "$b" in libbrotlidec-*) l=libbrotlidec.so.1 ;; libbrotlicommon-*) l=libbrotlicommon.so.1 ;; *) echo "unknown $b"; exit 1 ;; esac
+        for e in $(find "$d" "$d/../PIL" -type f -name '*.so*'); do
+          case " $(patchelf --print-needed "$e" | tr '\n' ' ') " in *" $b "*) patchelf --replace-needed "$b" "$l" "$e" ;; esac
+        done
+        rm "$lib"; n=$((n+1))
+      done
+      [ "$n" -eq 2 ] || { echo "Pillow's Brotli files moved: $n found"; exit 1; }
 
 test:
   pipeline:

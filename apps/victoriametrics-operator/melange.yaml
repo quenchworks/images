@@ -42,6 +42,9 @@ pipeline:
       done
       echo "raising:${need:- nothing}"
       [ -z "$need" ] || go get $need
+      # CVE-2026-162186/-162188/-162195 (otel 1.48.0): every otel v1 module the build uses moves as one family
+      otel=$(go list -mod=mod -m -e -f '{{.Path}} {{.Version}}' all | awk '($1 ~ /^go\.opentelemetry\.io\/otel(\/|$)/ || $1 ~ /^go\.opentelemetry\.io\/contrib\/bridges\/otel(zap|logrus|slog)$/) && $1 !~ /\/exporters\/jaeger$/ { if ($1 ~ /\/contrib\/bridges\//) print $1"@v0.21.1"; else if ($1 ~ /\/exporters\/otlp\/otlplog\//) print $1"@v0.24.0"; else if ($1 ~ /\/exporters\/stdout\/stdoutlog$/) print $1"@v1.48.0"; else if ($1 ~ /\/exporters\/prometheus$/) print $1"@v0.70.0"; else if ($2 ~ /^v1\./ || $1 ~ /\/(sdk\/)?log$/) print $1"@v1.48.0" }')
+      [ -z "$otel" ] || go get $otel
       go mod tidy
       go build -trimpath -ldflags "-s -w -X 'github.com/VictoriaMetrics/VictoriaMetrics/lib/buildinfo.Version=v${{package.version}}'" \
         -o "${{targets.destdir}}/usr/bin/vm-operator" ./cmd
