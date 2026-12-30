@@ -806,6 +806,7 @@ var table = map[string]check{
 	"sealed-secrets":        {src: ghRel("bitnami-labs/sealed-secrets"), lines: 2, f: filter{keep: notPrefix("helm-")}},
 	"selenium-node-firefox": {src: ghRel("SeleniumHQ/selenium"), n: 2, f: group(`selenium-(\d+\.\d+\.\d+)`)},
 	"selenium-server":       {src: ghRel("SeleniumHQ/selenium"), n: 2, f: group(`selenium-(\d+\.\d+\.\d+)`)},
+	"solidtime":             {src: ghRel("solidtime-io/solidtime"), n: 1},
 	"solr":                  {src: ghTags("apache/solr"), f: filter{keep: prefix("releases/solr/"), clean: trim("releases/solr/")}},
 	"support-bundle-kit":    {src: ghRel("rancher/support-bundle-kit"), n: 1, f: filter{keep: notPrefix("0.0.")}},
 	"tailscale": {src: ghRel("tailscale/tailscale"), lines: 2, f: filter{keep: func(t string) bool {

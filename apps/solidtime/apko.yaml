@@ -1,0 +1,132 @@
+# Solidtime runtime: supervisord runs php-fpm (127.0.0.1:9000), QuenchWorks' nginx (:8080), the queue worker and the scheduler
+# after /usr/libexec/solidtime-init seeds /var/lib/solidtime (the volume), migrates PostgreSQL, and makes the first admin from
+# ADMIN_*. APP_KEY and DB_* are required.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - busybox
+    - supervisor
+    # supervisor needs a supervisor-config provider; docker-selenium-supervisor-config (4.44) also provides it and
+    # wins on version, so pin the real 4.3 line
+    - supervisor-config~4.3
+    - quench-nginx@local          # QuenchWorks' hardened nginx (from source), 8080/nonroot
+    - quench-solidtime@local
+    - php-8.3
+    - php-8.3-config
+    - php-8.3-fpm
+    - php-8.3-fpm-config
+    - php-8.3-bcmath
+    - php-8.3-bcmath-config
+    - php-8.3-ctype
+    - php-8.3-ctype-config
+    - php-8.3-curl
+    - php-8.3-curl-config
+    - php-8.3-dom
+    - php-8.3-dom-config
+    - php-8.3-exif
+    - php-8.3-exif-config
+    - php-8.3-fileinfo
+    - php-8.3-fileinfo-config
+    - php-8.3-gd
+    - php-8.3-gd-config
+    - php-8.3-iconv
+    - php-8.3-iconv-config
+    - php-8.3-intl
+    - php-8.3-intl-config
+    - php-8.3-mbstring
+    - php-8.3-mbstring-config
+    - php-8.3-openssl
+    - php-8.3-openssl-config
+    - php-8.3-pcntl
+    - php-8.3-pcntl-config
+    - php-8.3-pdo
+    - php-8.3-pdo-config
+    - php-8.3-pdo_pgsql
+    - php-8.3-pdo_pgsql-config
+    - php-8.3-posix
+    - php-8.3-posix-config
+    - php-8.3-redis
+    - php-8.3-redis-config
+    - php-8.3-simplexml
+    - php-8.3-simplexml-config
+    - php-8.3-sodium
+    - php-8.3-sodium-config
+    - php-8.3-xml
+    - php-8.3-xml-config
+    - php-8.3-xmlreader
+    - php-8.3-xmlreader-config
+    - php-8.3-xmlwriter
+    - php-8.3-xmlwriter-config
+    - php-8.3-zip
+    - php-8.3-zip-config
+
+accounts:
+  groups:
+    - groupname: solidtime
+      gid: 1001
+  users:
+    - username: solidtime
+      uid: 1001
+      gid: 1001
+  run-as: 1001
+
+environment:
+  APP_NAME: solidtime
+  APP_ENV: production
+  APP_DEBUG: "false"
+  APP_VERSION: "__VER__"
+  APP_ENABLE_REGISTRATION: "false"
+  LOG_CHANNEL: stderr
+  LOG_LEVEL: warning
+  # Laravel writes its list of classes here; the root filesystem is read-only
+  APP_SERVICES_CACHE: /tmp/services.php
+  DB_CONNECTION: pgsql
+  QUEUE_CONNECTION: database
+  # longer than the worker's timeout, else a long import would start twice
+  DB_QUEUE_RETRY_AFTER: "660"
+  SESSION_DRIVER: database
+  CACHE_DRIVER: file
+  # upstream sends the URL of the server and counts of its users, projects and time entries to app.solidtime.io twice a day
+  SCHEDULING_TASK_SELF_HOSTING_TELEMETRY: "false"
+  SCHEDULING_TASK_SELF_HOSTING_CHECK_FOR_UPDATE: "false"
+
+entrypoint:
+  command: /usr/libexec/solidtime-init
+
+work-dir: /var/www/solidtime
+
+paths:
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+  - path: /var/lib
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /var/lib/solidtime
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-solidtime"
+  org.opencontainers.image.licenses: "AGPL-3.0-only"
+  org.opencontainers.image.version: "__VER__"

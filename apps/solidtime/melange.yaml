@@ -1,0 +1,381 @@
+# Solidtime from source (git tag) on Wolfi php-8.3-fpm + nginx (nginx comes from the sibling quench-nginx package,
+# installed by apko): composer for the PHP side, npm and vite for the web app. Upstream wants PHP 8.3.
+package:
+  name: quench-solidtime
+  version: __VER__
+  epoch: 0
+  description: "Quenchworks hardened Solidtime (time tracking for freelancers and teams) on Wolfi php-fpm + nginx"
+  copyright:
+    - license: AGPL-3.0-only
+  dependencies:
+    runtime:
+      - php-8.3
+      - php-8.3-config
+      - php-8.3-fpm
+      - php-8.3-fpm-config
+      - php-8.3-bcmath
+      - php-8.3-bcmath-config
+      - php-8.3-ctype
+      - php-8.3-ctype-config
+      - php-8.3-curl
+      - php-8.3-curl-config
+      - php-8.3-dom
+      - php-8.3-dom-config
+      - php-8.3-exif
+      - php-8.3-exif-config
+      - php-8.3-fileinfo
+      - php-8.3-fileinfo-config
+      - php-8.3-gd
+      - php-8.3-gd-config
+      - php-8.3-iconv
+      - php-8.3-iconv-config
+      - php-8.3-intl
+      - php-8.3-intl-config
+      - php-8.3-mbstring
+      - php-8.3-mbstring-config
+      - php-8.3-openssl
+      - php-8.3-openssl-config
+      - php-8.3-pcntl
+      - php-8.3-pcntl-config
+      - php-8.3-pdo
+      - php-8.3-pdo-config
+      - php-8.3-pdo_pgsql
+      - php-8.3-pdo_pgsql-config
+      - php-8.3-posix
+      - php-8.3-posix-config
+      - php-8.3-redis
+      - php-8.3-redis-config
+      - php-8.3-simplexml
+      - php-8.3-simplexml-config
+      - php-8.3-sodium
+      - php-8.3-sodium-config
+      - php-8.3-xml
+      - php-8.3-xml-config
+      - php-8.3-xmlreader
+      - php-8.3-xmlreader-config
+      - php-8.3-xmlwriter
+      - php-8.3-xmlwriter-config
+      - php-8.3-zip
+      - php-8.3-zip-config
+      - supervisor
+      - busybox
+
+environment:
+  contents:
+    keyring:
+      - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    repositories:
+      - https://packages.wolfi.dev/os
+    packages:
+      - busybox
+      - ca-certificates-bundle
+      - composer
+      - git
+      - nodejs-26
+      - npm
+      - postgresql-18
+      - postgresql-18-client
+      - php-8.3
+      - php-8.3-config
+      - php-8.3-bcmath
+      - php-8.3-bcmath-config
+      - php-8.3-ctype
+      - php-8.3-ctype-config
+      - php-8.3-curl
+      - php-8.3-curl-config
+      - php-8.3-dom
+      - php-8.3-dom-config
+      - php-8.3-exif
+      - php-8.3-exif-config
+      - php-8.3-fileinfo
+      - php-8.3-fileinfo-config
+      - php-8.3-gd
+      - php-8.3-gd-config
+      - php-8.3-iconv
+      - php-8.3-iconv-config
+      - php-8.3-intl
+      - php-8.3-intl-config
+      - php-8.3-mbstring
+      - php-8.3-mbstring-config
+      - php-8.3-openssl
+      - php-8.3-openssl-config
+      - php-8.3-pcntl
+      - php-8.3-pcntl-config
+      - php-8.3-pdo
+      - php-8.3-pdo-config
+      - php-8.3-pdo_pgsql
+      - php-8.3-pdo_pgsql-config
+      - php-8.3-posix
+      - php-8.3-posix-config
+      - php-8.3-redis
+      - php-8.3-redis-config
+      - php-8.3-simplexml
+      - php-8.3-simplexml-config
+      - php-8.3-sodium
+      - php-8.3-sodium-config
+      - php-8.3-xml
+      - php-8.3-xml-config
+      - php-8.3-xmlreader
+      - php-8.3-xmlreader-config
+      - php-8.3-xmlwriter
+      - php-8.3-xmlwriter-config
+      - php-8.3-zip
+      - php-8.3-zip-config
+
+pipeline:
+  - uses: fetch
+    with:
+      uri: https://github.com/solidtime-io/solidtime/archive/refs/tags/v${{package.version}}.tar.gz
+      expected-sha256: __SHA256__
+      strip-components: 1
+
+  - name: PHP dependencies
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)" COMPOSER_MEMORY_LIMIT=-1
+      composer config --global github-protocols https
+      # the lock of 0.25.0 has open advisories in all of these (2026-12-30); their ranges take the fixes
+      composer update --no-interaction --no-progress --no-scripts --prefer-dist --with-all-dependencies \
+        livewire/livewire phpseclib/phpseclib egulias/email-validator masterminds/html5 openspout/openspout \
+        kirschbaum-development/eloquent-power-joins laravel/fortify league/commonmark mtdowling/jmespath.php \
+        nesbot/carbon nette/php-generator nette/utils spomky-labs/pki-framework
+      # Packagist also knows advisories that GitHub's reviewed list, and so Trivy, does not have
+      composer audit --locked
+
+  - name: Build the web app
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" npm_config_cache="$(mktemp -d)"
+      # libraries that end up in the browser's scripts, where scanners cannot read versions, and the build tool
+      sed -i -E 's/"axios": "[^"]+"/"axios": "^1.23.0"/; s/"vite": "[^"]+"/"vite": "^7.3.8"/; s/"vue": "[^"]+"/"vue": "^3.5.48"/' package.json
+      npm update --no-audit --no-fund --ignore-scripts axios vite vue @vue/server-renderer follow-redirects ws \
+        brace-expansion cross-spawn postcss-selector-parser semver source-map-js
+      for want in axios:1.22.0 vite:7.3.8 vue:3.5.42 @vue/server-renderer:3.5.42; do
+        have="$(node -p 'require("./package-lock.json").packages["node_modules/'"${want%:*}"'"].version')"
+        [ "$(printf '%s\n' "${want##*:}" "$have" | sort -V | head -n 1)" = "${want##*:}" ] || { echo "$want, but $have"; exit 1; }
+      done
+      npm ci --no-audit --no-fund --ignore-scripts
+      npm run build
+      test -s public/build/manifest.json
+      rm -rf node_modules
+
+  # On a real PostgreSQL, as upstream's CI does. The eight tests left out make a PDF with a running Gotenberg.
+  - name: Upstream's tests
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)"
+      t="$(mktemp -d)"; cp -a . "$t/app"; cd "$t/app"
+      mkdir "$t/run"; initdb -D "$t/pg" -U root --auth=trust --locale=C --encoding=UTF8 >/dev/null
+      pg_ctl -D "$t/pg" -w -l "$t/run/log" -o "-c listen_addresses=127.0.0.1 -c fsync=off -k $t/run" start >/dev/null
+      createdb -h 127.0.0.1 -U root laravel
+      cp .env.ci .env; php artisan key:generate -q; php artisan passport:keys -q
+      php -d memory_limit=2G vendor/bin/phpunit --no-progress --exclude-filter 'format_pdf|create_a_pdf_report'
+      pg_ctl -D "$t/pg" -m immediate stop >/dev/null
+      cd /; rm -rf "$t"
+
+  - name: Lay out /var/www/solidtime and the init script
+    runs: |
+      set -eu
+      export HOME="$(mktemp -d)" COMPOSER_HOME="$(mktemp -d)" COMPOSER_MEMORY_LIMIT=-1
+      composer install --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader
+      rm -rf bootstrap/cache/*.php
+      export APP_KEY=base64:$(head -c 32 /dev/urandom | base64)
+      php artisan package:discover --ansi
+      # the scripts and styles of the admin panel, into public/
+      php artisan filament:assets
+      test -s bootstrap/cache/packages.php
+      rm -f bootstrap/cache/services.php
+      d="${{targets.destdir}}/var/www/solidtime"
+      install -d "$d" "${{targets.destdir}}/usr/share/solidtime" "${{targets.destdir}}/usr/libexec"
+      [ -z "$(find storage -type f ! -name '.git*')" ] || { find storage -type f; exit 1; }
+      cp -a app artisan bootstrap composer.json composer.lock config database extensions lang LICENSE.md public resources routes vendor "$d/"
+      cp -a storage "${{targets.destdir}}/usr/share/solidtime/storage-skel"
+      ln -s /var/lib/solidtime/storage "$d/storage"
+      rm -rf "$d/public/storage"; ln -s /var/lib/solidtime/storage/app/public "$d/public/storage"
+      cat > "${{targets.destdir}}/usr/libexec/solidtime-init" <<'SH'
+      #!/bin/sh
+      # seeds storage/ on the volume, migrates, makes the first admin from the environment (once), then runs supervisord
+      # (php-fpm, nginx, the queue worker and the scheduler)
+      set -eu
+      [ -n "${APP_KEY:-}" ] || { echo "APP_KEY is not set: base64:<32 random bytes>, e.g. from openssl rand -base64 32" >&2; exit 1; }
+      [ -n "${DB_HOST:-}" ] || { echo "DB_HOST is not set: Solidtime needs PostgreSQL (DB_HOST, DB_DATABASE, DB_USERNAME, DB_PASSWORD)" >&2; exit 1; }
+      S=/var/lib/solidtime/storage
+      mkdir -p "$S"
+      [ -n "$(ls -A "$S")" ] || cp -r /usr/share/solidtime/storage-skel/. "$S/"
+      mkdir -p "$S/framework/views" "$S/framework/cache/data" "$S/framework/sessions" "$S/logs" "$S/app/public"
+      i=0
+      until php -r 'new PDO(sprintf("pgsql:host=%s;port=%s;dbname=%s;sslmode=%s", getenv("DB_HOST"), getenv("DB_PORT") ?: "5432", getenv("DB_DATABASE"), getenv("DB_SSL_MODE") ?: "prefer"), getenv("DB_USERNAME"), getenv("DB_PASSWORD"));' 2>/dev/null; do
+        i=$((i + 1)); [ "$i" -lt 60 ] || { echo "the database (DB_HOST) did not answer" >&2; exit 1; }
+        sleep 2
+      done
+      cd /var/www/solidtime
+      # the keys that sign API tokens: from the environment, else made once on the volume
+      [ -n "${PASSPORT_PRIVATE_KEY:-}" ] || [ -s "$S/oauth-private.key" ] || (umask 077; php artisan passport:keys -q)
+      php artisan migrate --force
+      php /usr/libexec/solidtime-setup.php
+      php artisan view:clear >/dev/null
+      # the first admin may open the admin panel (/admin), unless SUPER_ADMINS says who else
+      [ -n "${SUPER_ADMINS+set}" ] || export SUPER_ADMINS="${ADMIN_EMAIL:-}"
+      unset ADMIN_PASSWORD
+      # without a mail server every mail would fail three times; not to the log, because mails hold password links
+      if [ -z "${MAIL_MAILER:-}${MAIL_HOST:-}${MAIL_URL:-}" ]; then
+        echo "MAIL_HOST is not set: Solidtime sends no mails"; export MAIL_MAILER=array
+      fi
+      exec /usr/bin/supervisord -c /etc/solidtime/supervisord.conf
+      SH
+      chmod 0755 "${{targets.destdir}}/usr/libexec/solidtime-init"
+      # upstream has a command for this, which prints a random password to the log
+      cat > "${{targets.destdir}}/usr/libexec/solidtime-setup.php" <<'PHP'
+      <?php
+      require '/var/www/solidtime/vendor/autoload.php';
+      $app = require '/var/www/solidtime/bootstrap/app.php';
+      $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+
+      use App\Enums\Weekday;
+      use App\Models\Passport\Client;
+      use App\Models\User;
+      use App\Service\UserService;
+
+      function stop(string $why): never { fwrite(STDERR, $why . "\n"); exit(1); }
+
+      // without this client nobody can make an API token
+      if (!Client::query()->whereJsonContains('grant_types', 'personal_access')->exists()) {
+          app(Laravel\Passport\ClientRepository::class)->createPersonalAccessGrantClient('API');
+      }
+      if (User::query()->where('is_placeholder', false)->exists()) {
+          exit(0);
+      }
+      $email = (string) getenv('ADMIN_EMAIL');
+      $password = (string) getenv('ADMIN_PASSWORD');
+      if ($email === '' || $password === '') {
+          stop('not set up yet: set ADMIN_EMAIL and ADMIN_PASSWORD (and ADMIN_NAME, ADMIN_TIMEZONE, ADMIN_CURRENCY)');
+      }
+      filter_var($email, FILTER_VALIDATE_EMAIL) || stop("ADMIN_EMAIL is not an e-mail address: $email");
+      strlen($password) >= 8 || stop('ADMIN_PASSWORD needs at least 8 characters');
+      $zone = getenv('ADMIN_TIMEZONE') ?: 'UTC';
+      in_array($zone, timezone_identifiers_list(), true) || stop("ADMIN_TIMEZONE is not a time zone: $zone");
+      $currency = strtoupper(getenv('ADMIN_CURRENCY') ?: 'EUR');
+      try { Brick\Money\Currency::of($currency); } catch (Throwable) { stop("ADMIN_CURRENCY is not a currency code: $currency"); }
+
+      Illuminate\Support\Facades\DB::transaction(fn () => app(UserService::class)->createUser(
+          name: getenv('ADMIN_NAME') ?: 'Admin', email: $email, password: $password, timezone: $zone,
+          weekStart: Weekday::Monday, currency: $currency, verifyEmail: true));
+      echo "Solidtime is set up, first admin: $email\n";
+      PHP
+
+  - name: nginx server block (FastCGI to php-fpm on :8080)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/nginx/conf.d"
+      cat > "$d/etc/nginx/conf.d/solidtime.conf" <<'NGINX'
+      server {
+          listen 8080 default_server;
+          listen [::]:8080 default_server;
+          server_name _;
+          root /var/www/solidtime/public;
+          charset utf-8;
+          client_max_body_size 100M;
+          access_log off;
+
+          location ~ /\. { return 403; }
+          location / { try_files $uri /index.php$is_args$args; }
+          # uploads are files, never PHP; Solidtime itself answers the signed links to exports
+          location ^~ /storage/ { try_files $uri /index.php$is_args$args; add_header X-Content-Type-Options nosniff; }
+          location ^~ /build/ { expires 30d; }
+          location = /index.php {
+              include        /etc/nginx/fastcgi_params;
+              fastcgi_param  SCRIPT_FILENAME $document_root/index.php;
+              fastcgi_pass   127.0.0.1:9000;
+              fastcgi_read_timeout 120s;
+          }
+          location ~ \.php$ { return 404; }
+      }
+      NGINX
+  - name: php-fpm pool + php.ini (nonroot, read-only rootfs)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/php/php-fpm.d" "$d/etc/php/conf.d"
+      cat > "$d/etc/php/php-fpm.d/zzz-solidtime.conf" <<'FPM'
+      [global]
+      daemonize = no
+      error_log = /proc/self/fd/2
+
+      [www]
+      listen = 127.0.0.1:9000
+      catch_workers_output = yes
+      decorate_workers_output = no
+      ; APP_KEY, DB_*, APP_URL and the other settings come from the container environment
+      clear_env = no
+      pm = dynamic
+      pm.max_children = 16
+      pm.start_servers = 2
+      pm.min_spare_servers = 1
+      pm.max_spare_servers = 4
+      FPM
+      cat > "$d/etc/php/conf.d/zzz-solidtime.ini" <<'INI'
+      expose_php = Off
+      memory_limit = 512M
+      upload_max_filesize = 100M
+      post_max_size = 100M
+      sys_temp_dir = /tmp
+      upload_tmp_dir = /tmp
+      session.save_path = /tmp
+      display_errors = Off
+      log_errors = On
+      error_log = /proc/self/fd/2
+      date.timezone = UTC
+      opcache.enable = 1
+      opcache.revalidate_freq = 60
+      max_execution_time = 60
+      error_reporting = E_ALL & ~E_DEPRECATED & ~E_USER_DEPRECATED
+      INI
+
+  - name: supervisord (php-fpm + nginx)
+    runs: |
+      set -eu
+      d="${{targets.destdir}}"
+      install -d "$d/etc/solidtime" "$d/etc/supervisor.d"
+      cat > "$d/etc/solidtime/supervisord.conf" <<'SUP'
+      [supervisord]
+      nodaemon=true
+      logfile=/dev/stdout
+      logfile_maxbytes=0
+      pidfile=/tmp/supervisord.pid
+
+      [unix_http_server]
+      file=/tmp/supervisor.sock
+
+      [supervisorctl]
+      serverurl=unix:///tmp/supervisor.sock
+
+      [rpcinterface:supervisor]
+      supervisor.rpcinterface_factory = supervisor.rpcinterface:make_main_rpcinterface
+
+      [include]
+      files = /etc/supervisor.d/*.conf
+      SUP
+      printf '%s\n' '[program:php-fpm]' 'command=/usr/bin/php-fpm --nodaemonize --fpm-config /etc/php/php-fpm.conf' \
+        'autostart=true' 'autorestart=true' 'priority=10' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/php-fpm.conf"
+      printf '%s\n' '[program:nginx]' 'command=/usr/bin/nginx -g "daemon off;"' \
+        'autostart=true' 'autorestart=true' 'priority=20' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/nginx.conf"
+      # imports, exports and the hours spent per project run on the queue
+      printf '%s\n' '[program:worker]' 'command=/usr/bin/php /var/www/solidtime/artisan queue:work --tries=3 --timeout=600 --max-time=3600' \
+        'autostart=true' 'autorestart=true' 'priority=30' 'stopwaitsecs=30' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/worker.conf"
+      # mails about timers that still run, and the cleanup of old exports
+      printf '%s\n' '[program:scheduler]' 'command=/usr/bin/php /var/www/solidtime/artisan schedule:work' \
+        'autostart=true' 'autorestart=true' 'priority=30' 'stdout_logfile=/dev/stdout' 'stdout_logfile_maxbytes=0' \
+        'stderr_logfile=/dev/stderr' 'stderr_logfile_maxbytes=0' > "$d/etc/supervisor.d/scheduler.conf"
+
+test:
+  pipeline:
+    - runs: |
+        set -eu
+        test -f /var/www/solidtime/public/index.php
+        test -s /var/www/solidtime/public/build/manifest.json
+        test -L /var/www/solidtime/storage
+        for e in gd zip intl bcmath pdo_pgsql redis; do php -m | grep -ix "$e" >/dev/null; done
