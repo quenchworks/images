@@ -26,6 +26,21 @@ environment:
     packages:
       - busybox
       - ca-certificates-bundle
+      - composer
+      - php-8.3
+      - php-8.3-config
+      - php-8.3-curl
+      - php-8.3-curl-config
+      - php-8.3-iconv
+      - php-8.3-iconv-config
+      - php-8.3-mbstring
+      - php-8.3-mbstring-config
+      - php-8.3-openssl
+      - php-8.3-openssl-config
+      - php-8.3-phar
+      - php-8.3-phar-config
+      - php-8.3-zip
+      - php-8.3-zip-config
 
 pipeline:
   # The archive has no top-level directory, so it is fetched WITHOUT extraction and
@@ -77,33 +92,35 @@ pipeline:
       # writable at runtime (the chart mounts volumes/tmpfs over these): uploads, cache, tmp, logs
       install -d -m 0755 "$app/images" "$app/cache" "$app/tmp" "$app/administrator/cache" "$app/administrator/logs"
 
-  # phpseclib 3.0.55 (vendored by 5.4.9 and 6.1.4) has CVE-2026-84308 (fixed in 3.0.57) and PKSA-h7cz-q7zq-mdkt (fixed in 3.0.58), a
-  # patch release that adds and removes no class, so the composer classmap stays valid.
-  - uses: fetch
-    with:
-      uri: https://github.com/phpseclib/phpseclib/archive/refs/tags/3.0.58.tar.gz
-      expected-sha256: 3d3f2c29f87434178ff56782d608cbf9a93d0e03552dd53dc24c52cf6d49e012
-      extract: false
-
-  - name: Swap the vendored phpseclib up to 3.0.58 when it is older
+  # The release ships no composer.json or composer.lock, so they come from the tag. They may only be used when they
+  # name exactly the packages of the checksummed release. Packagist knows advisories that Trivy does not list
+  # (images#364): raise every package that has one, in the range Joomla asks for. 2026-12-30, still open after it:
+  # phpmailer (Joomla asks ^6.12, fixed in 7.5.1), webauthn-lib and metadata-service (pinned to 4.5.2), lcobucci/jwt
+  # (^4.3), jwt-library (^3.4), and diactoros on 5.4 (^2.26). config.audit goes, so the log names all of them.
+  - name: Raise the packages that have an open advisory
     runs: |
       set -eu
-      vendor="${{targets.destdir}}/var/www/html/libraries/vendor"
-      have=$(grep -A1 '"name": "phpseclib/phpseclib"' "$vendor/composer/installed.json" | sed -n 's/.*"version": "\([^"]*\)".*/\1/p')
-      echo "vendored svg-sanitize: ${have:-none}"
-      test -n "$have"
-      if [ "$(printf '%s\n' "$have" 3.0.58 | sort -V | head -1)" = "$have" ] && [ "$have" != 3.0.58 ]; then
-        mkdir -p /tmp/phpseclib
-        tar -xzf 3.0.58.tar.gz -C /tmp/phpseclib --strip-components=1
-        rm -rf "$vendor/phpseclib/phpseclib/phpseclib"
-        cp -a /tmp/phpseclib/phpseclib "$vendor/phpseclib/phpseclib/phpseclib"
-        chmod -R u=rwX,go=rX "$vendor/phpseclib/phpseclib/phpseclib"
-        diff -r /tmp/phpseclib/phpseclib "$vendor/phpseclib/phpseclib/phpseclib"
-        ref=d17e0ddaeaf6f22f7e007cbb437d78792fe2a0e4
-        sed -i "/\"name\": \"phpseclib\/phpseclib\"/,/\"type\": \"library\"/{s/\"$have\"/\"3.0.58\"/;s/\"$have.0\"/\"3.0.58.0\"/;s/[0-9a-f]\{40\}/$ref/g}" "$vendor/composer/installed.json"
-        sed -i "/'phpseclib\/phpseclib' => array(/,/),/{s/'$have'/'3.0.58'/;s/'$have.0'/'3.0.58.0'/;s/[0-9a-f]\{40\}/$ref/}" "$vendor/composer/installed.php"
-      fi
-      grep -A1 '"name": "phpseclib/phpseclib"' "$vendor/composer/installed.json" | grep -q '"version": "3.0.58"'
+      cd "${{targets.destdir}}/var/www/html"
+      export COMPOSER_ALLOW_SUPERUSER=1 COMPOSER_HOME=/tmp/composer-home
+      for f in composer.json composer.lock; do
+        wget -q -O "$f" "https://raw.githubusercontent.com/joomla/joomla-cms/${{package.version}}/$f"
+      done
+      php -r '$k = function ($l) { $o = []; foreach ($l as $p) $o[$p["name"]] = $p["version"]." ".($p["dist"]["reference"] ?? $p["source"]["reference"]); ksort($o); return $o; };
+        $a = $k(json_decode(file_get_contents("composer.lock"), true)["packages"]);
+        $b = $k(json_decode(file_get_contents("libraries/vendor/composer/installed.json"), true)["packages"]);
+        if ($a !== $b) { fwrite(STDERR, "composer.lock is not the lock of this release\n"); print_r(array_diff_assoc($a, $b) + array_diff_assoc($b, $a)); exit(1); }
+        $j = json_decode(file_get_contents("composer.json"));
+        $j->repositories = array_values(array_filter($j->repositories ?? [], fn($r) => $r->type !== "vcs"));
+        unset($j->config->audit);
+        file_put_contents("composer.json", json_encode($j, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));'
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      # the platform in composer.json (PHP 8.1 or 8.3) keeps its say; only extensions are ignored
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --no-plugins --ignore-platform-req='ext-*' --optimize-autoloader --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
+      # Joomla leaves this web-reachable helper out of its releases
+      rm -f libraries/vendor/phpmailer/phpmailer/get_oauth_token.php
+      rm -rf composer.json composer.lock /tmp/composer-home
 
   # enshrined/svg-sanitize 0.22.0 (vendored by 5.4.9 and 6.1.4) has CVE-2026-107379/-107380/
   # -107381, fixed in 1.0.0. Upstream calls 1.0.0 a semver relabel; 0.22.0...1.0.0 only
@@ -136,95 +153,6 @@ pipeline:
       # a floor, not a pin: a release that already ships a newer svg-sanitize keeps it
       now=$(grep -A1 '"name": "enshrined/svg-sanitize"' "$vendor/composer/installed.json" | sed -n 's/.*"version": "\([^"]*\)".*/\1/p')
       [ "$(printf '%s\n' "$now" 1.0.0 | sort -V | head -1)" = 1.0.0 ]
-
-  # Vendored Symfony components behind the 2026-11-05 Symfony security release, swapped to the
-  # newest patch of the line each Joomla version ships (patch releases only, and composer.json
-  # requires are identical between the shipped and the new versions, checked 2026-11-10):
-  #   http-client 7.4.7 / 7.4.13 -> 7.4.23 and 6.4.25 -> 6.4.50: CVE-2026-121971 (HIGH), -123119
-  #   validator 6.4.25..6.4.37 -> 6.4.50: CVE-2026-123125
-  #   yaml 6.4.45 -> 6.4.50: CVE-2026-123792 (6.4.41 -> 6.4.45 earlier for CVE-2026-109413)
-  #   http-client 7.4.24 / 6.4.51 (2026-11-26): CVE-2026-133750, -133757, -133758, -134792
-  # fetch saves by basename, so each tarball is renamed before the next v<same>.tar.gz lands.
-  - uses: fetch
-    with:
-      uri: https://github.com/symfony/http-client/archive/refs/tags/v7.4.27.tar.gz
-      expected-sha256: 1641d33eb9f9a987be73e95de4c8995435ccfe7e955a23fedcc205d834818009
-      extract: false
-  - runs: mv v7.4.27.tar.gz symfony-http-client-7.4.27.tar.gz
-
-  - uses: fetch
-    with:
-      uri: https://github.com/symfony/http-client/archive/refs/tags/v6.4.53.tar.gz
-      expected-sha256: e5c1e220028b1f7fba08318a41c6a7d7280b22166d0b3d3ff397e1b25dcdcac8
-      extract: false
-  - runs: mv v6.4.53.tar.gz symfony-http-client-6.4.53.tar.gz
-
-  - uses: fetch
-    with:
-      uri: https://github.com/symfony/validator/archive/refs/tags/v6.4.53.tar.gz
-      expected-sha256: ac88115971cd6ee1081a5c223172363458f881a1af1fd9cb07edb41de96358b7
-      extract: false
-  - runs: mv v6.4.53.tar.gz symfony-validator-6.4.53.tar.gz
-
-  - uses: fetch
-    with:
-      uri: https://github.com/symfony/error-handler/archive/refs/tags/v6.4.53.tar.gz
-      expected-sha256: d8e6c2c901e72ef79dd3d3843571813b63203935413042d2e96d11463c7445bb
-      extract: false
-  - runs: mv v6.4.53.tar.gz symfony-error-handler-6.4.53.tar.gz
-
-  - uses: fetch
-    with:
-      uri: https://github.com/symfony/error-handler/archive/refs/tags/v7.4.27.tar.gz
-      expected-sha256: 31aa6f4ab063fcb0e07fdf751b96c80fd5b42bc2b826b972d827ae2f027338e4
-      extract: false
-  - runs: mv v7.4.27.tar.gz symfony-error-handler-7.4.27.tar.gz
-
-  - uses: fetch
-    with:
-      uri: https://github.com/symfony/yaml/archive/refs/tags/v6.4.50.tar.gz
-      expected-sha256: ff806ffe14b78569d7ffc76180e1beb6ab5f950b41b2fe8b4a093a85cac9678e
-      extract: false
-  - runs: mv v6.4.50.tar.gz symfony-yaml-6.4.50.tar.gz
-
-  - name: Swap the vendored Symfony components up to their fixed patch releases
-    runs: |
-      set -eu
-      vendor="${{targets.destdir}}/var/www/html/libraries/vendor"
-      # swap <package> <line> <version> <commit the tag points at>
-      swap() {
-        pkg=$1 line=$2 new=$3 ref=$4
-        have=$(grep -A1 "\"name\": \"symfony/$pkg\"" "$vendor/composer/installed.json" | sed -n 's/.*"version": "v\([^"]*\)".*/\1/p')
-        case "$have" in "$line".*) ;; *) return 0 ;; esac
-        if [ "$(printf '%s\n' "$have" "$new" | sort -V | head -1)" = "$have" ] && [ "$have" != "$new" ]; then
-          src=/tmp/symfony-$pkg-$new; rm -rf "$src"; mkdir -p "$src"
-          tar -xzf "symfony-$pkg-$new.tar.gz" -C "$src" --strip-components=1
-          cd "$vendor/symfony/$pkg"
-          # Joomla ships trimmed copies: replace what it has, add new sources, skip tests.
-          ( cd "$src" && find . -type f ! -path './Tests/*' ) | while read -r f; do
-            mkdir -p "$(dirname "$f")"; cp "$src/$f" "$f"; cmp "$src/$f" "$f"
-          done
-          cd - >/dev/null
-          sed -i "/\"name\": \"symfony\/$pkg\"/,/\"type\": \"library\"/{s/\"v$have\"/\"v$new\"/;s/\"$have.0\"/\"$new.0\"/;s/[0-9a-f]\{40\}/$ref/g}" "$vendor/composer/installed.json"
-          sed -i "/'symfony\/$pkg' => array(/,/),/{s/'v$have'/'v$new'/;s/'$have.0'/'$new.0'/;s/[0-9a-f]\{40\}/$ref/}" "$vendor/composer/installed.php"
-          echo "symfony/$pkg $have -> $new"
-        fi
-        grep -A1 "\"name\": \"symfony/$pkg\"" "$vendor/composer/installed.json" | grep -q "\"version\": \"v$new\""
-        grep -A1 "'symfony/$pkg' => array(" "$vendor/composer/installed.php" | grep -q "'v$new'"
-      }
-      # 2026-12-16 Symfony release (CVE-2026-149601 to -151726, images#321): http-client, validator and
-      # error-handler to 6.4.53 / 7.4.27; each requires what the vendored release did, and PSR-4 loads added classes
-      swap http-client 7.4 7.4.27 40b38db8b7c00019b9eea10dfa1bb6633a591231
-      swap http-client 6.4 6.4.53 27268e7e681df116a2b6a314855838a9c5491de0
-      swap validator 6.4 6.4.53 7754448abace7fc8e4f97f722efb9c38e6988c79
-      swap error-handler 7.4 7.4.27 8f4b1a67cce4706fe90e591caaeaf3982697d90b
-      swap error-handler 6.4 6.4.53 6a6149ac8f07859e096c79b232ae4269819dbea9
-      swap yaml 6.4 6.4.50 0dddc068a050ce2e3608506cd9def5396ee9c626
-      # every package above must have matched one of its lines
-      for pkg in http-client validator yaml error-handler; do
-        grep -A1 "\"name\": \"symfony/$pkg\"" "$vendor/composer/installed.json" | grep -q -E '"version": "v(7\.4\.27|6\.4\.5[03])"' \
-          || { echo "symfony/$pkg is on a line this recipe does not swap" >&2; exit 1; }
-      done
 
   - name: Install the nginx site config (FastCGI to php-fpm, port 8080, /var/www/html)
     runs: |
