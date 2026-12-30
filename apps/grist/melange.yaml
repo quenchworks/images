@@ -27,6 +27,7 @@ environment:
       - bash                 # buildtools/build.sh
       - build-base           # make + g++ if @gristlabs/sqlite3 has no prebuilt for this arch; gcc for the prewarmer
       - busybox
+      - patch
       - ca-certificates-bundle
       - curl
       - go-1.27              # gvisor go.mod: go 1.27.2
@@ -199,6 +200,10 @@ pipeline:
       echo "4645d674ebf156a4a1595b1c213b043c05bcbce4a2e60f0f6f208a3e907e5b2f  /tmp/tar-src.tgz" | sha256sum -c -
       rm -rf /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked && mkdir -p /tmp/tar-src /tmp/tar-pack /tmp/tar-unpacked
       tar -xzf /tmp/tar-src.tgz -C /tmp/tar-src --strip-components=1
+      # 11 more advisories (CVE-2026-161970 to 162102) are fixed only in tar 8: patches/node-tar-7.patch ports them (images#369)
+      node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar-7.patch",Buffer.from(b)))' "https://raw.githubusercontent.com/quenchworks/images/e1b51298b27c2bd10e8816623ba7c07d6b8d80ac/patches/node-tar-7.patch"
+      echo "4fe6dc75710eb296b5ae401f2f0c0dfd250fece48c456931d8a04c9ec58063ba  /tmp/tar-7.patch" | sha256sum -c -
+      patch -p1 -d /tmp/tar-src -i /tmp/tar-7.patch
       ( cd /tmp/tar-src
         node -e 'const p=require("./package.json");delete p.devDependencies;require("fs").writeFileSync("package.json",JSON.stringify(p,null,2))'
         npm install --no-audit --no-fund --no-save tshy@4.1.4 esbuild@0.28.2 @types/node@25.9.1
@@ -207,10 +212,11 @@ pipeline:
       tar -xzf /tmp/tar-pack/tar-7.5.24.tgz -C /tmp/tar-unpacked
       grep -q 'linkpath excessively deep' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
       grep -q "contains '..' after a path portion" /tmp/tar-unpacked/package/dist/commonjs/index.min.js
-      n=0
+      grep -q 'size or path in a global PAX header' /tmp/tar-unpacked/package/dist/commonjs/index.min.js
+      n=0; t8=''
       for d in $(find node_modules -type d -path '*node_modules/tar'); do
         [ -f "$d/package.json" ] || continue
-        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; *) continue ;; esac
+        case "$(node -p 'require(require("path").resolve(process.argv[1])).version' "$d/package.json")" in 7.*) ;; 8.[01].*|8.2.[0-2]) t8="$t8 $d"; continue ;; *) continue ;; esac
         rm -rf /tmp/nested; [ ! -d "$d/node_modules" ] || mv "$d/node_modules" /tmp/nested
         rm -rf "$d" && mkdir -p "$d" && cp -a /tmp/tar-unpacked/package/. "$d/"
         [ ! -d /tmp/nested ] || mv /tmp/nested "$d/node_modules"
@@ -218,6 +224,14 @@ pipeline:
       done
       [ "$n" -gt 0 ] || { echo "no tar 7 copy in the tree; drop the swap"; exit 1; }
       echo "tar backport swapped into $n copies"
+      # a tar 8 copy goes to 8.2.3 (2026-12-30), which has the fixes of the 14 advisories against 8.0.2 (images#369)
+      if [ -n "$t8" ]; then
+        node -e 'fetch(process.argv[1]).then(r=>r.arrayBuffer()).then(b=>require("fs").writeFileSync("/tmp/tar8.tgz",Buffer.from(b)))' https://registry.npmjs.org/tar/-/tar-8.2.3.tgz
+        echo "6daf1985a393659648aa9a3a7d845fb5157f88cb511437a943008ccecae65ea8  /tmp/tar8.tgz" | sha256sum -c -
+        rm -rf /tmp/tar8 && mkdir -p /tmp/tar8 && tar -xzf /tmp/tar8.tgz -C /tmp/tar8
+        for d in $t8; do find "$d" -mindepth 1 -maxdepth 1 ! -name node_modules -exec rm -rf {} +; cp -a /tmp/tar8/package/. "$d/"; done
+        echo "tar 8.2.3 swapped into:$t8"
+      fi
       # every pin must be what actually got installed, and the patched modules must load
       node -e '
         const want = { dompurify: "3.5.1", "js-yaml": "4.3.2", moment: "2.31.0", "image-size": "2.0.4",
