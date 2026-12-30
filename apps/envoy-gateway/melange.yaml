@@ -70,7 +70,7 @@ pipeline:
       # x/crypto added 2026-09-14: 1.9.1's go.mod requires v0.55.0 (indirect),
       # below the v0.56.0 fix for CVE-2026-56855 / CVE-2026-78662 (x/crypto/ssh
       # DoS). No `replace` covers it, so a plain float reaches the binary.
-      FLOOR="github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.64.0 github.com/google/cel-go@v0.29.2 golang.org/x/mod@v0.42.0 oras.land/oras-go/v2@v2.6.2 google.golang.org/grpc@v1.83.2 golang.org/x/crypto@v0.60.0 go.opentelemetry.io/otel@v1.47.0 go.opentelemetry.io/otel/trace@v1.47.0 go.opentelemetry.io/otel/metric@v1.47.0 go.opentelemetry.io/otel/sdk@v1.47.0 go.opentelemetry.io/otel/sdk/metric@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.47.0 go.opentelemetry.io/otel/exporters/stdout/stdouttrace@v1.47.0 go.opentelemetry.io/otel/exporters/stdout/stdoutmetric@v1.47.0 go.opentelemetry.io/otel/log@v1.47.0 go.opentelemetry.io/otel/sdk/log@v1.47.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.23.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.23.0 go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v0.23.0 go.opentelemetry.io/otel/exporters/prometheus@v0.69.0 github.com/go-jose/go-jose/v4@v4.1.6"
+      FLOOR="github.com/klauspost/compress@v1.20.2 golang.org/x/net@v0.64.0 github.com/google/cel-go@v0.29.2 golang.org/x/mod@v0.42.0 oras.land/oras-go/v2@v2.6.2 google.golang.org/grpc@v1.85.0 golang.org/x/crypto@v0.60.0 go.opentelemetry.io/otel@v1.48.0 go.opentelemetry.io/otel/trace@v1.48.0 go.opentelemetry.io/otel/metric@v1.48.0 go.opentelemetry.io/otel/sdk@v1.48.0 go.opentelemetry.io/otel/sdk/metric@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetricgrpc@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp@v1.48.0 go.opentelemetry.io/otel/exporters/stdout/stdouttrace@v1.48.0 go.opentelemetry.io/otel/exporters/stdout/stdoutmetric@v1.48.0 go.opentelemetry.io/otel/log@v1.48.0 go.opentelemetry.io/otel/sdk/log@v1.48.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploggrpc@v0.24.0 go.opentelemetry.io/otel/exporters/otlp/otlplog/otlploghttp@v0.24.0 go.opentelemetry.io/otel/exporters/stdout/stdoutlog@v1.48.0 go.opentelemetry.io/otel/exporters/prometheus@v0.70.0 github.com/go-jose/go-jose/v4@v4.1.6"
       MODS="$(echo "$FLOOR" | tr ' ' '\n' | cut -d@ -f1)"
       # prints "<mod>@<floor> (<tag> has <ver>)" for every module below its floor
       below_floor() {
@@ -94,6 +94,14 @@ pipeline:
       go list -m -e $MODS
       need="$(go list -m -e $MODS | awk 'NF >= 2 && $NF ~ /^v[0-9]/ { print $1, $NF }' | below_floor go.mod | awk '{ print $1 }')"
       if [ -n "$need" ]; then go get $need; fi
+      # 1.8: the Prometheus exporter 0.70 dropped two deprecated options; this is upstream's own change from 1.9 (same names)
+      f=internal/metrics/register.go
+      if grep -q 'otelprom.WithoutUnits()' $f; then
+        sed -i -e 's/otelprom.WithoutUnits(),/otelprom.WithTranslationStrategy(otlptranslator.UnderscoreEscapingWithoutSuffixes),/' \
+          -e '/otelprom.WithoutCounterSuffixes(),/d' \
+          -e 's|^\t"github.com/prometheus/client_golang/prometheus/promhttp"$|&\n\t"github.com/prometheus/otlptranslator"|' $f
+        gofmt -l $f; grep -q otlptranslator $f
+      fi
       go mod tidy
 
       go build -trimpath \
