@@ -146,6 +146,11 @@ pipeline:
       [ "$(jq -r .version package.json)" = '${{package.version}}' ]
       composer config --global github-protocols https
       composer install --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader
+      # Packagist knows advisories that Trivy does not list (images#364): raise every package that has one, in its range
+      open_advisories() { { composer audit --locked --no-dev --abandoned=ignore --format=json 2>/dev/null || true; } | php -r '$a = json_decode(stream_get_contents(STDIN), true)["advisories"] ?? exit(1); echo implode(" ", array_keys($a));'; }
+      raise="$(open_advisories)" || { echo "Packagist did not answer"; exit 1; }
+      [ -z "$raise" ] || composer update --no-security-blocking --no-dev --no-interaction --no-progress --no-scripts --prefer-dist --optimize-autoloader --with-dependencies $raise
+      left="$(open_advisories)"; echo "raised: ${raise:-none}; advisories left: ${left:-none}"
       APP_KEY=base64:$(head -c 32 /dev/urandom | base64) php artisan package:discover --ansi
       test -s bootstrap/cache/packages.php
       npm ci --ignore-scripts --no-audit --no-fund
