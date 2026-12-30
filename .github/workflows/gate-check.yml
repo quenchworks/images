@@ -1,0 +1,95 @@
+name: gate-check
+# The local gate (scripts/build-image.sh: build, scan, boot test) for many recipes at once, before they reach main.
+# Dispatch it on a probe branch: gate-check.yml --ref probe/<x> -f gates="opa 1.2.3,redis 8.12.2". It publishes nothing.
+
+on:
+  workflow_dispatch:
+    inputs:
+      gates:
+        description: "app version pairs, separated by commas (at most 256)"
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  list:
+    runs-on: ubuntu-24.04
+    outputs:
+      gates: ${{ steps.l.outputs.gates }}
+    steps:
+      - id: l
+        env:
+          GATES: ${{ inputs.gates }}
+        run: |
+          set -euo pipefail
+          tr ',' '\n' <<<"$GATES" | awk 'NF == 2 { print $1, $2 }' > gates.txt
+          if grep -vE '^[a-z0-9][a-z0-9-]* [A-Za-z0-9][A-Za-z0-9._+-]*$' gates.txt; then echo "not an app and a version"; exit 1; fi
+          echo "gates=$(jq -Rcs 'split("\n") | map(select(. != ""))' gates.txt)" >> "$GITHUB_OUTPUT"
+
+  gate:
+    needs: list
+    name: ${{ matrix.gate }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      max-parallel: 14   # leaves runners for the builds that publish
+      matrix:
+        gate: ${{ fromJson(needs.list.outputs.gates) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install melange and apko (native amd64)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # bubblewrap: apt first, else the same noble-updates .deb from other mirrors, checked against the index sha256
+          if ! command -v bwrap >/dev/null && ! { timeout 300 sudo apt-get update -o Acquire::Retries=3 && timeout 300 sudo apt-get install -y bubblewrap; }; then
+            a="$(dpkg --print-architecture)"; deb="bubblewrap_0.9.0-1ubuntu0.3_${a}.deb"
+            case "$a" in
+              amd64) sum=2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094
+                     m="http://archive.ubuntu.com/ubuntu http://security.ubuntu.com/ubuntu https://mirrors.edge.kernel.org/ubuntu https://ftp.uni-stuttgart.de/ubuntu" ;;
+              arm64) sum=dce3a2e5f0302eab717a64fe9c9411fe2d40469e2a7946e0f2ce1420a61025c3
+                     m="http://ports.ubuntu.com/ubuntu-ports https://ftp.tu-chemnitz.de/pub/linux/ubuntu-ports https://mirrors.ocf.berkeley.edu/ubuntu-ports https://mirrors.dotsrc.org/ubuntu-ports" ;;
+            esac
+            ok=0
+            for i in 1 2 3 4 5 6; do
+              for u in $m; do
+                if curl -fsSL -m 120 -o "/tmp/$deb" "$u/pool/main/b/bubblewrap/$deb" && echo "$sum  /tmp/$deb" | sha256sum -c -; then ok=1; break 2; fi
+              done
+              sleep 30
+            done
+            [ "$ok" = 1 ] || { echo "bubblewrap: no mirror reachable"; exit 1; }
+            sudo dpkg -i "/tmp/$deb"
+          fi
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          MELANGE_VER=v0.53.0
+          curl -fsSL "https://github.com/chainguard-dev/melange/releases/download/${MELANGE_VER}/melange_${MELANGE_VER#v}_linux_amd64.tar.gz" \
+            | sudo tar xz --strip-components=1 -C /usr/local/bin
+          APKO_VER=""
+          for i in 1 2 3 4 5; do
+            APKO_VER="$(gh api repos/chainguard-dev/apko/releases/latest --jq .tag_name 2>/dev/null || true)"
+            [ -n "$APKO_VER" ] && break
+            echo "apko lookup attempt $i failed; retrying..." >&2; sleep 5
+          done
+          [ -n "$APKO_VER" ] || { echo "could not resolve latest apko"; exit 1; }
+          curl -fsSL "https://github.com/chainguard-dev/apko/releases/download/${APKO_VER}/apko_${APKO_VER#v}_linux_amd64.tar.gz" \
+            | sudo tar xz --strip-components=1 -C /usr/local/bin
+          melange version | head -1
+          apko version | head -1
+
+      - uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567
+        with:
+          version: v0.74.0
+      - name: Gate
+        env:
+          GATE: ${{ matrix.gate }}
+          PUSH: "0"
+          ARCHES: x86_64
+        run: |
+          set -euo pipefail
+          for i in 1 2 3 4; do trivy image --download-db-only --quiet && break; sleep $((i * 15)); done
+          bash scripts/build-image.sh "${GATE% *}" "${GATE#* }"
