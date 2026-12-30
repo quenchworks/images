@@ -1,0 +1,66 @@
+# Diun runtime: `serve` checks on a schedule and keeps what it saw in /data. Settings come from /etc/diun/diun.yml or from
+# DIUN_* variables. Its gRPC port has no sign-in: here it listens only inside the container (upstream: on every address),
+# where `diun healthcheck`, `diun image` and `diun notif test` use it.
+contents:
+  keyring:
+    - https://packages.wolfi.dev/os/wolfi-signing.rsa.pub
+    - ./melange.rsa.pub
+  repositories:
+    - https://packages.wolfi.dev/os
+    - "@local ./packages"
+  packages:
+    - wolfi-baselayout
+    - ca-certificates-bundle
+    - tzdata
+    - quench-diun@local
+
+accounts:
+  groups:
+    - groupname: diun
+      gid: 1001
+  users:
+    - username: diun
+      uid: 1001
+      gid: 1001
+      homedir: /data
+  run-as: 1001
+
+environment:
+  DIUN_DB_PATH: /data/diun.db
+  GRPC_AUTHORITY: 127.0.0.1:42286
+  PROFILER_PATH: /tmp
+
+entrypoint:
+  command: /usr/bin/diun
+cmd: serve
+
+work-dir: /data
+
+paths:
+  - path: /etc/diun
+    type: directory
+    uid: 0
+    gid: 0
+    permissions: 0o755
+  - path: /data
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o750
+  - path: /tmp
+    type: directory
+    uid: 1001
+    gid: 1001
+    permissions: 0o1777
+
+archs:
+  - x86_64
+  - aarch64
+
+annotations:
+  org.opencontainers.image.source: "https://github.com/quenchworks/images"
+  org.opencontainers.image.url: "https://quench-works.com"
+  org.opencontainers.image.vendor: "Quenchworks"
+  org.opencontainers.image.title: "quench-diun"
+  org.opencontainers.image.licenses: "MIT"
+  org.opencontainers.image.version: "__VER__"
